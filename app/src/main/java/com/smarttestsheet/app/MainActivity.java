@@ -40,7 +40,9 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1;
     private static final int REQ_CREATE_BACKUP = 2;
+    private static final int REQ_OPEN_BACKUP = 3;
     private static final int REQ_POST_NOTIF = 100;
+    private static final int MAX_BACKUP_IMPORT_BYTES = 25 * 1024 * 1024;
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -106,6 +108,34 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     pendingBackupContent = null;
                     evalToast("امکان باز کردن مسیر ذخیره وجود ندارد", "warn");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openBackupFile() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "application/json",
+                        "text/json",
+                        "text/plain",
+                        "application/octet-stream",
+                        "*/*"
+                });
+                try {
+                    startActivityForResult(intent, REQ_OPEN_BACKUP);
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("*/*");
+                        startActivityForResult(Intent.createChooser(fallback, "انتخاب فایل پشتیبان"), REQ_OPEN_BACKUP);
+                    } catch (Exception ignored) {
+                        evalToast("امکان باز کردن انتخاب‌گر فایل وجود ندارد", "warn");
+                    }
                 }
             });
         }
@@ -306,6 +336,30 @@ public class MainActivity extends Activity {
                     json -> deliverGhCallback(callbackId, json)
             );
         }
+
+        @JavascriptInterface
+        public void ghCheckUpdate(String callbackId) {
+            GitHubCommunitySync.checkLatestRelease(json -> deliverGhCallback(callbackId, json));
+        }
+
+        @JavascriptInterface
+        public void openUrl(String url) {
+            if (url == null) return;
+            String trimmed = url.trim();
+            if (!trimmed.startsWith("https://github.com/")
+                    && !trimmed.startsWith("https://objects.githubusercontent.com/")
+                    && !trimmed.startsWith("https://release-assets.githubusercontent.com/")) {
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    startActivity(i);
+                } catch (Exception ignored) {
+                    evalToast("امکان باز کردن لینک دانلود وجود ندارد", "warn");
+                }
+            });
+        }
     }
 
     private void deliverGhCallback(String callbackId, String jsonResult) {
@@ -405,7 +459,17 @@ public class MainActivity extends Activity {
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
                 try {
-                    startActivityForResult(p.createIntent(), REQ_FILE_CHOOSER);
+                    Intent intent = p.createIntent();
+                    String[] accepts = p.getAcceptTypes();
+                    if (accepts != null) {
+                        for (String a : accepts) {
+                            if (a != null && (a.contains("json") || a.equals("*/*") || a.isEmpty())) {
+                                intent.setType("*/*");
+                                break;
+                            }
+                        }
+                    }
+                    startActivityForResult(intent, REQ_FILE_CHOOSER);
                 } catch (Exception e) {
                     fileCb = null;
                     return false;
@@ -566,6 +630,38 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     evalToast("خطا در ذخیره فایل پشتیبان", "err");
+                }
+            }
+        } else if (req == REQ_OPEN_BACKUP) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    if (is == null) {
+                        evalToast("امکان خواندن فایل پشتیبان وجود ندارد", "err");
+                        return;
+                    }
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = is.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_BACKUP_IMPORT_BYTES) {
+                            evalToast("حجم فایل پشتیبان بیش از حد مجاز است", "err");
+                            return;
+                        }
+                        bos.write(buf, 0, n);
+                    }
+                    String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                    String quoted = org.json.JSONObject.quote(text);
+                    if (web != null) {
+                        web.evaluateJavascript(
+                                "window.APP && APP.importBackupText && APP.importBackupText(" + quoted + ")",
+                                null
+                        );
+                    }
+                } catch (Exception e) {
+                    evalToast("خطا در خواندن فایل پشتیبان", "err");
                 }
             }
         } else {

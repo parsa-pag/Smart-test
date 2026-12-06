@@ -32,23 +32,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve release tag
+      - name: Resolve release tag & auto-incrementing version
         id: tag
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
         run: |
+          BASE_VER=$(grep -E 'versionName[[:space:]]*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([0-9]+\.[0-9]+(\.[0-9]+)?)".*/\1/' || true)
+          if [ -z "$BASE_VER" ] || echo "$BASE_VER" | grep -q 'System.getenv'; then
+            BASE_VER="5.2"
+          fi
+          NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ]; then
             TAG="${INPUT_TAG}"
+            VER_NAME="${INPUT_TAG#v}"
           else
-            VER=$(grep -E 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
-            if [ -n "$VER" ]; then
-              TAG="v${VER}"
-            else
-              TAG="v5.1"
-            fi
+            VER_NAME="${BASE_VER}.${GITHUB_RUN_NUMBER}"
+            TAG="v${VER_NAME}"
           fi
+          echo "APP_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VER_NAME}" >> "$GITHUB_ENV"
           echo "name=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: ${TAG}"
+          echo "version_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${TAG}, versionName=${VER_NAME}, versionCode=${NEXT_CODE}"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -78,18 +84,31 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Prepare optional online sync environment
+      - name: Prepare online sync environment
+        id: sync_env
         env:
-          APP_GITHUB_SYNC_TOKEN: ${{ secrets.APP_GITHUB_SYNC_TOKEN }}
+          T1: ${{ secrets.APP_GITHUB_SYNC_TOKEN }}
+          T2: ${{ secrets.GH_SYNC_TOKEN }}
+          T3: ${{ secrets.SYNC_TOKEN }}
+          T4: ${{ secrets.COMMUNITY_SYNC_TOKEN }}
+          T5: ${{ secrets.PAT_TOKEN }}
+          T6: ${{ secrets.GH_TOKEN }}
+          T7: ${{ secrets.ACCESS_TOKEN }}
+          T8: ${{ secrets.TOKEN }}
         run: |
-          if [ -n "${APP_GITHUB_SYNC_TOKEN}" ]; then
-            printf 'GITHUB_SYNC_TOKEN=%s\n' "${APP_GITHUB_SYNC_TOKEN}" > .env
-            echo "Configured .env with APP_GITHUB_SYNC_TOKEN"
+          RAW_TOKEN="${T1:-${T2:-${T3:-${T4:-${T5:-${T6:-${T7:-${T8:-}}}}}}}}"
+          CLEAN_TOKEN="$(printf '%s' "$RAW_TOKEN" | tr -d '\r\n ' | sed -E 's/^["'"'"']+//; s/["'"'"']+$//')"
+          if [ -n "$CLEAN_TOKEN" ] && [ "$CLEAN_TOKEN" != "GITHUB_SYNC_TOKEN_DEFAULT_VALUE" ]; then
+            printf 'GITHUB_SYNC_TOKEN=%s\n' "$CLEAN_TOKEN" > .env
+            echo "status=فعال ✓" >> "$GITHUB_OUTPUT"
+            echo "Configured .env with GitHub Actions sync token (length=${#CLEAN_TOKEN})"
           elif [ -f .env.example ]; then
             cp .env.example .env
-            echo "Using .env.example defaults"
+            echo "status=غیرفعال (توکن APP_GITHUB_SYNC_TOKEN در GitHub Secrets تنظیم نشده)" >> "$GITHUB_OUTPUT"
+            echo "::warning::No GitHub Actions sync secret found. Add APP_GITHUB_SYNC_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions."
           else
             printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n' > .env
+            echo "status=غیرفعال" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Prepare consistent signing keystore
@@ -178,7 +197,10 @@ jobs:
           make_latest: true
           fail_on_unmatched_files: false
           body: |
-            نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }})
+            نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }} • Build ${{ steps.tag.outputs.version_code }})
+
+            - **نصب و آپدیت بدون حذف نسخه قبلی:** بله (امضای ثابت و افزایش خودکار VersionCode)
+            - **همگام‌سازی آنلاین کاربران:** ${{ steps.sync_env.outputs.status }}
 
             ### فایل‌های قابل دانلود:
             - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی، سامسونگ، شیائومی/پوکو و ...)

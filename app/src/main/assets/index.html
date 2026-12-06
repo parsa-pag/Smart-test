@@ -1456,7 +1456,9 @@ function loadDB() {
 }
 
 let DB = loadDB();
+let _isRestoringBackup = false;
 function saveDB() {
+  if (_isRestoringBackup) return;
   try {
     const raw = JSON.stringify(DB);
     abCall('dbPut', DB_KEY, raw);
@@ -3506,7 +3508,7 @@ function renderUsersTab() {
       `}
       ${p.syncState === 'needs_token' ? `
         <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
-          💡 برای انتشار آنلاین پروفایل کاربران در مخزن گیت‌هاب، مدیر پروژه باید <b>GITHUB_SYNC_TOKEN</b> (توکن دسترسی Contents مخزن) را در پنل Secrets تنظیم کند. خواندن لیست عمومی همیشه فعال است.
+          💡 برای انتشار آنلاین پروفایل کاربران در نسخه گیت‌هاب، مدیر پروژه باید در مخزن گیت‌هاب مسیر <b>Settings ← Secrets and variables ← Actions</b> یک Secret با نام <b>APP_GITHUB_SYNC_TOKEN</b> (دارای دسترسی Contents: Read &amp; Write) اضافه کند و دوباره بیلد بگیرد. (در AI Studio نام Secret برابر <b>GITHUB_SYNC_TOKEN</b> است).
         </div>
       ` : ''}
       ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:#fca5a5">⚠ ${esc(UI.usersError)}</div>` : ''}
@@ -4155,9 +4157,28 @@ function renderSettingsView() {
       <p class="xs muted" style="margin-bottom:10px">تمام آزمون‌ها، تاریخچه، سوال‌های سخت، برنامه‌های هفتگی، فلش‌کارت‌ها و تنظیمات در یک فایل JSON ذخیره می‌شوند. همچنین می‌توانی نسخه تک‌فایلی HTML برنامه را مستقیم ذخیره کنی.</p>
       <div class="grid-2" style="margin-bottom:8px">
         <button class="btn btn-primary" onclick="APP.exportBackup()">⬇️ ذخیره پشتیبان</button>
-        <label class="btn btn-soft" style="cursor:pointer">⬆️ بازیابی فایل<input type="file" accept=".json,application/json" hidden onchange="APP.importBackup(this)"></label>
+        <button class="btn btn-soft" onclick="APP.openBackupPicker()">⬆️ بازیابی فایل</button>
       </div>
+      <input id="backupFileIn" type="file" accept=".json,application/json,text/plain,*/*" hidden onchange="APP.importBackup(this)">
       <button class="btn btn-soft btn-full" onclick="APP.downloadSelfHtml()">🌐 دانلود فایل HTML مستقل برنامه (v5 Pro)</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <h3>🔄 بروزرسانی برنامه</h3>
+        <span class="badge num">v${esc((COMMUNITY.getConfig().versionName) || '5.2')}</span>
+      </div>
+      <p class="xs muted" style="margin-bottom:10px">نسخه‌های جدید یونیورسال با امضای ثابت ساخته می‌شوند؛ بنابراین برای آپدیت کافی است فایل جدید را نصب کنی و نیازی به پاک کردن برنامه یا از دست رفتن اطلاعات نیست.</p>
+      <button class="btn btn-primary btn-full" onclick="APP.checkAppUpdate()" ${UI.checkingUpdate ? 'disabled' : ''}>${UI.checkingUpdate ? '⏳ در حال بررسی نسخه جدید...' : '🔍 بررسی و دانلود نسخه جدید از گیت‌هاب'}</button>
+      ${UI.updateInfo ? `
+        <div class="xs" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border-soft);line-height:1.8">
+          ${UI.updateInfo.ok ? (UI.updateInfo.hasUpdate
+            ? `<div>🎉 نسخه جدید <b>${esc(UI.updateInfo.latestTag)}</b> آماده دانلود است! (نسخه فعلی: v${esc(UI.updateInfo.currentVersion)})</div>
+               <button class="btn btn-sm btn-primary btn-full" style="margin-top:8px" onclick="APP.downloadUpdate()">⬇️ دانلود و نصب آپدیت (بدون حذف اطلاعات)</button>`
+            : `<div>✅ برنامه تو به‌روز است! آخرین نسخه منتشرشده: <b>${esc(UI.updateInfo.latestTag || ('v' + UI.updateInfo.currentVersion))}</b></div>`
+          ) : `<div style="color:#fca5a5">⚠ ${esc(UI.updateInfo.error || 'بررسی نسخه جدید ناموفق بود')}</div>`}
+        </div>
+      ` : ''}
     </div>
   `;
 }
@@ -5264,36 +5285,166 @@ window.APP = {
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
     toast('فایل HTML دانلود شد ✓', 'ok');
   },
+  openBackupPicker() {
+    if (AB && typeof AB.openBackupFile === 'function') {
+      AB.openBackupFile();
+      return;
+    }
+    const el = $('#backupFileIn');
+    if (el) {
+      el.value = '';
+      el.click();
+    }
+  },
   importBackup(input) {
-    const file = input.files && input.files[0];
+    const file = input && input.files && input.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        const parsed = JSON.parse(reader.result);
-        window._pendingImport = parsed;
-        confirmBox('بازیابی فایل پشتیبان', 'اطلاعات فعلی برنامه با داده‌های فایل پشتیبان جایگزین می‌شوند. ادامه می‌دهید؟', () => {
-          const p = window._pendingImport;
-          if (p && p.db && p.version === 5) {
-            const rawDb = JSON.stringify(p.db);
-            abCall('dbPut', DB_KEY, rawDb);
-            localStorage.setItem(DB_KEY, rawDb);
-          } else if (p && typeof p === 'object') {
-            Object.keys(p).forEach(k => {
-              const v = typeof p[k] === 'string' ? p[k] : JSON.stringify(p[k]);
-              abCall('dbPut', k, v);
-              localStorage.setItem(k, v);
-            });
-            abCall('dbRemove', DB_KEY);
-            localStorage.removeItem(DB_KEY);
+      if (input) input.value = '';
+      APP.importBackupText(reader.result);
+    };
+    reader.onerror = () => {
+      if (input) input.value = '';
+      toast('خطا در خواندن فایل انتخاب‌شده', 'err');
+    };
+    reader.readAsText(file, 'utf-8');
+  },
+  importBackupText(rawText) {
+    try {
+      const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
+      if (!cleaned) {
+        toast('فایل پشتیبان خالی است', 'err');
+        return;
+      }
+      const parsed = JSON.parse(cleaned);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        toast('ساختار فایل پشتیبان معتبر نیست', 'err');
+        return;
+      }
+
+      let mode = '';
+      let preview = '';
+      if (parsed.db && typeof parsed.db === 'object') {
+        mode = 'v5_wrapped';
+        const d = parsed.db;
+        preview = `آزمون: ${fa((d.exams || []).length)} • کارها: ${fa((d.tasks || []).length)} • جلسات مطالعه: ${fa((d.sessions || []).length)} • فلش‌کارت: ${fa((d.cards || []).length)}`;
+      } else if (Array.isArray(parsed.exams) || Array.isArray(parsed.tasks) || Array.isArray(parsed.sessions) || Array.isArray(parsed.categories) || (parsed.settings && typeof parsed.settings === 'object')) {
+        mode = 'v5_direct';
+        preview = `آزمون: ${fa((parsed.exams || []).length)} • کارها: ${fa((parsed.tasks || []).length)} • جلسات مطالعه: ${fa((parsed.sessions || []).length)} • فلش‌کارت: ${fa((parsed.cards || []).length)}`;
+      } else if (parsed.sts_pl_v1 || parsed.sts_hist_v1 || parsed.sts_cat_v1 || parsed.sts_m3_v1 || parsed.sts_set_v1 || parsed.smart_answer_sheet_pro_v1) {
+        mode = 'legacy';
+        preview = 'فایل پشتیبان نسخه قبلی شناسایی شد و به نسخه جدید تبدیل می‌شود.';
+      } else {
+        toast('این فایل مربوط به پشتیبان برگه تست هوشمند نیست', 'err');
+        return;
+      }
+
+      window._pendingImport = { mode, parsed };
+      confirmBox(
+        'بازیابی فایل پشتیبان',
+        `اطلاعات فعلی برنامه با داده‌های فایل پشتیبان جایگزین می‌شوند.\n(${preview})\nادامه می‌دهید؟`,
+        () => {
+          const item = window._pendingImport;
+          if (!item) return;
+          _isRestoringBackup = true;
+          try {
+            if (item.mode === 'v5_wrapped' || item.mode === 'v5_direct') {
+              const targetDb = item.mode === 'v5_wrapped' ? item.parsed.db : item.parsed;
+              const rawDb = JSON.stringify(targetDb);
+              abCall('dbPut', DB_KEY, rawDb);
+              try { localStorage.setItem(DB_KEY, rawDb); } catch(e) {}
+            } else if (item.mode === 'legacy') {
+              Object.keys(item.parsed).forEach(k => {
+                const v = typeof item.parsed[k] === 'string' ? item.parsed[k] : JSON.stringify(item.parsed[k]);
+                abCall('dbPut', k, v);
+                try { localStorage.setItem(k, v); } catch(e) {}
+              });
+              abCall('dbRemove', DB_KEY);
+              try { localStorage.removeItem(DB_KEY); } catch(e) {}
+            }
+
+            // Reload DB directly into memory so pagehide/onPause can never overwrite restored data
+            DB = loadDB();
+            _isRestoringBackup = false;
+            saveDB();
+
+            buildThemeCSS();
+            applyTheme(DB.settings.theme || 'midnight');
+            applyBrand();
+            NB.applyReminders();
+            NB.syncTimer();
+            NB.syncWidget();
+            closeModal();
+            UI.sub = null;
+            renderAll(false);
+            toast('فایل پشتیبان با موفقیت بازیابی شد ✓', 'ok');
+            if (DB.profile && DB.profile.registered) COMMUNITY.scheduleAutoSync();
+          } catch (err) {
+            _isRestoringBackup = false;
+            toast('خطا در اعمال فایل پشتیبان', 'err');
           }
-          location.reload();
-        }, 'بله، بازیابی کن', false);
-      } catch(e) {
-        toast('فایل پشتیبان معتبر نیست', 'err');
+        },
+        'بله، بازیابی کن',
+        false
+      );
+    } catch(e) {
+      toast('فایل پشتیبان معتبر نیست (فرمت JSON خراب است)', 'err');
+    }
+  },
+  checkAppUpdate() {
+    if (UI.checkingUpdate) return;
+    UI.checkingUpdate = true;
+    UI.updateInfo = null;
+    renderAll(true);
+
+    const onDone = res => {
+      UI.checkingUpdate = false;
+      UI.updateInfo = res || { ok: false, error: 'امکان بررسی نسخه جدید وجود ندارد' };
+      renderAll(true);
+      if (UI.updateInfo.ok) {
+        if (UI.updateInfo.hasUpdate) toast(`نسخه جدید ${UI.updateInfo.latestTag} پیدا شد 🎉`, 'ok');
+        else toast('برنامه تو در آخرین نسخه قرار دارد ✓', 'ok');
+      } else {
+        toast(UI.updateInfo.error || 'خطا در بررسی نسخه جدید', 'warn');
       }
     };
-    reader.readAsText(file);
+
+    if (AB && typeof AB.ghCheckUpdate === 'function') {
+      const cbId = 'gh_' + (++_ghCbSeq);
+      _ghCallbacks[cbId] = onDone;
+      AB.ghCheckUpdate(cbId);
+      return;
+    }
+
+    const cfg = COMMUNITY.getConfig();
+    fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}/releases/latest`)
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+      .then(rel => {
+        const tag = rel.tag_name || '';
+        const asset = (rel.assets || []).find(a => (a.name || '').toLowerCase().endsWith('.apk'));
+        onDone({
+          ok: true,
+          currentVersion: cfg.versionName || '5.2',
+          latestTag: tag,
+          hasUpdate: true,
+          apkUrl: asset ? asset.browser_download_url : '',
+          releaseUrl: rel.html_url || `https://github.com/${cfg.owner}/${cfg.repo}/releases/latest`
+        });
+      })
+      .catch(() => onDone({ ok: false, error: 'اتصال به گیت‌هاب برقرار نشد' }));
+  },
+  downloadUpdate() {
+    const info = UI.updateInfo;
+    if (!info) return;
+    const url = info.apkUrl || info.releaseUrl || info.releasesPage;
+    if (!url) return;
+    if (AB && typeof AB.openUrl === 'function') {
+      AB.openUrl(url);
+      toast('در حال باز کردن لینک دانلود آپدیت...', 'ok');
+    } else {
+      window.open(url, '_blank');
+    }
   }
 };
 

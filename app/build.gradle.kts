@@ -11,8 +11,8 @@ android {
         applicationId = "com.smarttestsheet.app2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "5.1"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 7
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "5.2"
 
         buildConfigField("String", "GITHUB_REPO_OWNER", "\"parsa-pag\"")
         buildConfigField("String", "GITHUB_REPO_NAME", "\"Advanced-test-sheet\"")

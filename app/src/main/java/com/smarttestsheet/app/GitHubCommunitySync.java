@@ -81,6 +81,14 @@ public final class GitHubCommunitySync {
         String raw = BuildConfig.GITHUB_SYNC_TOKEN;
         if (raw == null) return "";
         String trimmed = raw.trim();
+        while ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+                || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+            if (trimmed.length() <= 2) {
+                trimmed = "";
+                break;
+            }
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
         if (trimmed.isEmpty() || DEFAULT_TOKEN_PLACEHOLDER.equals(trimmed)) {
             return "";
         }
@@ -99,9 +107,95 @@ public final class GitHubCommunitySync {
             obj.put("branch", safeBranch());
             obj.put("dir", safeUsersDir());
             obj.put("writeEnabled", isWriteConfigured());
+            obj.put("versionName", BuildConfig.VERSION_NAME);
+            obj.put("versionCode", BuildConfig.VERSION_CODE);
             return obj.toString();
         } catch (Exception e) {
             return "{\"writeEnabled\":false}";
+        }
+    }
+
+    public static void checkLatestRelease(Callback callback) {
+        IO_EXECUTOR.execute(() -> {
+            String result = checkLatestReleaseBlocking();
+            if (callback != null) {
+                callback.onResult(result);
+            }
+        });
+    }
+
+    private static String checkLatestReleaseBlocking() {
+        JSONObject out = new JSONObject();
+        try {
+            String owner = safeOwner();
+            String repo = safeRepo();
+            String token = resolveToken();
+            String url = API_HOST + "/repos/" + owner + "/" + repo + "/releases/latest";
+            HttpResp resp = httpRequest("GET", url, token.isEmpty() ? null : token, null);
+            out.put("currentVersion", BuildConfig.VERSION_NAME);
+            out.put("currentVersionCode", BuildConfig.VERSION_CODE);
+            out.put("releasesPage", "https://github.com/" + owner + "/" + repo + "/releases/latest");
+            if (resp.code >= 200 && resp.code < 300 && resp.body != null && !resp.body.isEmpty()) {
+                JSONObject rel = new JSONObject(resp.body);
+                String tag = rel.optString("tag_name", "");
+                String relName = rel.optString("name", tag);
+                String htmlUrl = rel.optString("html_url", "https://github.com/" + owner + "/" + repo + "/releases/latest");
+                String apkUrl = "";
+                JSONArray assets = rel.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String n = a.optString("name", "").toLowerCase();
+                        String dl = a.optString("browser_download_url", "");
+                        if (n.endsWith(".apk") && dl.startsWith("https://")) {
+                            apkUrl = dl;
+                            if (n.contains("universal")) break;
+                        }
+                    }
+                }
+                String latestClean = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+                boolean hasUpdate = compareVersionStrings(latestClean, BuildConfig.VERSION_NAME) > 0;
+                out.put("ok", true);
+                out.put("latestTag", tag);
+                out.put("latestVersion", latestClean);
+                out.put("releaseName", relName);
+                out.put("releaseUrl", htmlUrl);
+                out.put("apkUrl", apkUrl);
+                out.put("hasUpdate", hasUpdate);
+                return out.toString();
+            }
+            out.put("ok", false);
+            out.put("error", resp.code == 404 ? "هنوز نسخه‌ای در بخش Releases گیت‌هاب منتشر نشده است" : "امکان بررسی بروزرسانی وجود ندارد");
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", "خطا در بررسی نسخه جدید");
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    private static int compareVersionStrings(String a, String b) {
+        if (a == null) a = "";
+        if (b == null) b = "";
+        String[] pa = a.replaceAll("[^0-9.]", "").split("\\.");
+        String[] pb = b.replaceAll("[^0-9.]", "").split("\\.");
+        int len = Math.max(pa.length, pb.length);
+        for (int i = 0; i < len; i++) {
+            int va = (i < pa.length && !pa[i].isEmpty()) ? safeParseInt(pa[i]) : 0;
+            int vb = (i < pb.length && !pb[i].isEmpty()) ? safeParseInt(pb[i]) : 0;
+            if (va != vb) return Integer.compare(va, vb);
+        }
+        return 0;
+    }
+
+    private static int safeParseInt(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (Exception e) {
+            return 0;
         }
     }
 
