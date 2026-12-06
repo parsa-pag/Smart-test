@@ -31,7 +31,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Resolve release tag & auto-incrementing version
         id: tag
@@ -58,7 +58,7 @@ jobs:
           echo "Resolved release: tag=${TAG}, versionName=${VER_NAME}, versionCode=${NEXT_CODE}"
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -81,27 +81,28 @@ jobs:
           fi
 
       - name: Set up Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.7'
 
-      - name: Prepare secure release sync environment (no PAT embedded in APK)
+      - name: Prepare secure release sync environment (SYNC_BACKEND_URL only — no PAT in APK)
         id: sync_env
         env:
           CFG_BACKEND_URL: ${{ secrets.SYNC_BACKEND_URL || vars.SYNC_BACKEND_URL }}
         run: |
+          DEFAULT_BACKEND="https://smart-test-sync-proxy.parsagharib0.workers.dev"
           CLEAN_URL="$(printf '%s' "${CFG_BACKEND_URL}" | tr -d '\r\n ' | sed -E 's/^["'"'"']+//; s/["'"'"']+$//')"
+          if [ -z "$CLEAN_URL" ] || ! printf '%s' "$CLEAN_URL" | grep -qE '^https://'; then
+            CLEAN_URL="$DEFAULT_BACKEND"
+          fi
           {
-            if [ -n "$CLEAN_URL" ] && printf '%s' "$CLEAN_URL" | grep -qE '^https://'; then
-              printf 'SYNC_BACKEND_URL=%s\n' "$CLEAN_URL"
-              echo "status=فعال از طریق سرور امن (بدون توکن در APK) ✓" >> "$GITHUB_OUTPUT"
-            else
-              printf 'SYNC_BACKEND_URL=SYNC_BACKEND_URL_DEFAULT_VALUE\n'
-              echo "status=فقط خواندن لیست عمومی (برای انتشار آنلاین امن، SYNC_BACKEND_URL را تنظیم کنید)" >> "$GITHUB_OUTPUT"
-            fi
+            printf 'SYNC_BACKEND_URL=%s\n' "$CLEAN_URL"
             # Security mandate: NEVER embed a personal GitHub PAT inside public Release APKs
             printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n'
           } > .env
+          echo "backend_url=${CLEAN_URL}" >> "$GITHUB_OUTPUT"
+          echo "status=فعال از طریق سرور امن Cloudflare Worker (بدون توکن در APK) ✓" >> "$GITHUB_OUTPUT"
+          echo "Configured public SYNC_BACKEND_URL=${CLEAN_URL}"
 
       - name: Validate & prepare permanent release keystore (strict — never generates or falls back)
         id: signing
@@ -114,12 +115,18 @@ jobs:
           OUT_KEYSTORE_PATH: ${{ runner.temp }}/sts-ci-upload-key.jks
         run: bash scripts/prepare-release-signing.sh
 
-      - name: Run unit & Robolectric tests (isolated debug config)
+      - name: Run unit tests & build isolated Debug APK
         run: |
+          # Materialize debug.keystore ONLY for debug tasks/unit tests (never used for Release)
           if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
             tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore"
+          elif [ ! -f "${GITHUB_WORKSPACE}/debug.keystore" ]; then
+            keytool -genkeypair -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 365 \
+              -dname "CN=Android Debug,O=Android,C=US" -noprompt >/dev/null 2>&1
           fi
-          gradle :app:testDebugUnitTest --no-daemon --stacktrace
+          gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
           # Remove debug.keystore immediately so Release builds can NEVER fall back to debug signing
           rm -f "${GITHUB_WORKSPACE}/debug.keystore"
 

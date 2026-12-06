@@ -18,6 +18,7 @@ public final class SyncConfig {
     public static final String API_HOST = "https://api.github.com";
     public static final String RAW_HOST = "https://raw.githubusercontent.com";
     public static final String GITHUB_WEB_HOST = "https://github.com";
+    public static final String DEFAULT_BACKEND_URL = "https://smart-test-sync-proxy.parsagharib0.workers.dev";
 
     static final String DEFAULT_TOKEN_PLACEHOLDER = "GITHUB_SYNC_TOKEN_DEFAULT_VALUE";
     static final String DEFAULT_BACKEND_PLACEHOLDER = "SYNC_BACKEND_URL_DEFAULT_VALUE";
@@ -47,7 +48,8 @@ public final class SyncConfig {
     }
 
     public static String backendBaseUrl() {
-        return normalizeHttpsBackendUrl(BuildConfig.SYNC_BACKEND_URL);
+        String configured = normalizeHttpsBackendUrl(BuildConfig.SYNC_BACKEND_URL);
+        return configured.isEmpty() ? DEFAULT_BACKEND_URL : configured;
     }
 
     static String normalizeHttpsBackendUrl(String raw) {

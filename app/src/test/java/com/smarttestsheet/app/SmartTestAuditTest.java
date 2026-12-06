@@ -133,6 +133,13 @@ public class SmartTestAuditTest {
     }
 
     @Test
+    public void testDefaultSyncBackendUrlInjectedIntoReleaseWithoutPat() {
+        assertEquals("https://smart-test-sync-proxy.parsagharib0.workers.dev", SyncConfig.backendBaseUrl());
+        assertEquals("", SyncConfig.resolveDevOnlyGitHubToken(false));
+        assertEquals("backend", SyncConfig.syncMode(false));
+    }
+
+    @Test
     public void testReleaseBuildRefusesEmbeddedGitHubPat() throws Exception {
         // Release build (isDebug = false), no backend URL, even if a dev token exists
         GitHubCommunitySync.setConfigOverridesForTests("", "ghp_SHOULD_NEVER_BE_USED_IN_RELEASE", false);
