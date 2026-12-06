@@ -1637,23 +1637,45 @@ const COMMUNITY = {
     const actCounts = { study: 0, test: 0, review: 0, exam: 0, sum: 0 };
     DB.tasks.forEach(t => { if (actCounts[t.actType] !== undefined) actCounts[t.actType]++; });
 
-    // Subject breakdown (hours + exam avg)
+    // Subject breakdown (overall, today, and this week — including live timer)
     const secByCat = {};
-    evs.forEach(e => { const cid = e.catId || 0; secByCat[cid] = (secByCat[cid] || 0) + e.sec; });
-    if (liveSec > 0 && DB.focus && DB.focus.catId) {
-      secByCat[DB.focus.catId] = (secByCat[DB.focus.catId] || 0) + liveSec;
+    const todaySecByCat = {};
+    const weekSecByCat = {};
+    const weekKeySet = new Set(ws.days.map(d => d.key));
+    evs.forEach(e => {
+      const cid = e.catId || 0;
+      secByCat[cid] = (secByCat[cid] || 0) + e.sec;
+      if (e.date === tk) todaySecByCat[cid] = (todaySecByCat[cid] || 0) + e.sec;
+      if (weekKeySet.has(e.date)) weekSecByCat[cid] = (weekSecByCat[cid] || 0) + e.sec;
+    });
+    if (liveSec > 0 && DB.focus) {
+      const activeCid = DB.focus.catId || 0;
+      secByCat[activeCid] = (secByCat[activeCid] || 0) + liveSec;
+      todaySecByCat[activeCid] = (todaySecByCat[activeCid] || 0) + liveSec;
+      weekSecByCat[activeCid] = (weekSecByCat[activeCid] || 0) + liveSec;
     }
-    const subjects = DB.categories.map(c => {
-      const catExs = DB.exams.filter(x => x.catId === c.id);
-      const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + x.percent, 0) / catExs.length) : null;
-      return {
-        name: String(c.name || 'درس').slice(0, 40),
-        color: safeColor(c.color, '#38bdf8'),
-        sec: Math.round(secByCat[c.id] || 0),
-        examCount: catExs.length,
-        avgPct
-      };
-    }).sort((a, b) => b.sec - a.sec || b.examCount - a.examCount).slice(0, 12);
+    const buildSubjList = (map, onlyPositive) => {
+      const list = DB.categories.map(c => {
+        const catExs = DB.exams.filter(x => x.catId === c.id);
+        const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + x.percent, 0) / catExs.length) : null;
+        return {
+          name: String(c.name || 'درس').slice(0, 40),
+          color: safeColor(c.color, '#38bdf8'),
+          sec: Math.round(map[c.id] || 0),
+          examCount: catExs.length,
+          avgPct
+        };
+      });
+      if ((map[0] || 0) > 0) {
+        list.push({ name: 'عمومی / آزاد', color: '#94a3b8', sec: Math.round(map[0] || 0), examCount: 0, avgPct: null });
+      }
+      return (onlyPositive ? list.filter(x => x.sec > 0) : list)
+        .sort((a, b) => b.sec - a.sec || b.examCount - a.examCount)
+        .slice(0, 12);
+    };
+    const subjects = buildSubjList(secByCat, false);
+    const todaySubjects = buildSubjList(todaySecByCat, true);
+    const weekSubjects = buildSubjList(weekSecByCat, true);
 
     // Last 7 days daily study (includes active live timer for today)
     const daily7 = ws.days.map(d => ({
@@ -1749,6 +1771,8 @@ const COMMUNITY = {
         peakHours,
         actCounts,
         subjects,
+        todaySubjects,
+        weekSubjects,
         daily7
       },
       schedule: {
@@ -2350,6 +2374,7 @@ const UI = {
   moreSub: 'hub',       // hub | cats | catDetail | review | cards | weeklyReport | settings | guide
   usersSub: 'list',     // list | detail
   selectedUserId: '',
+  userDetailRange: 'today', // today | week
   usersSort: 'total',   // total | week | today | exam
   usersSearch: '',
   usersLoading: false,
@@ -3604,113 +3629,119 @@ function renderUserDetailView(userId) {
   const s = u.stats || {};
   const st = u.studyStyle || {};
   const sch = u.schedule || {};
-  const reasons = u.wrongReasons || { k: 0, c: 0, t: 0 };
-  const rsTot = Math.max(1, (reasons.k || 0) + (reasons.c || 0) + (reasons.t || 0));
+  const range = UI.userDetailRange === 'week' ? 'week' : 'today';
   const daily7 = Array.isArray(st.daily7) ? st.daily7 : [];
   const dMax = Math.max(1, ...daily7.map(d => d.sec || 0));
-  const subjects = Array.isArray(st.subjects) ? st.subjects : [];
-  const subjMax = Math.max(1, ...subjects.map(x => x.sec || 0));
   const todayTasks = Array.isArray(sch.todayTasks) ? sch.todayTasks : [];
   const weekDaysArr = Array.isArray(sch.weekDays) ? sch.weekDays : [];
   const weekGoalsArr = Array.isArray(sch.weekGoals) ? sch.weekGoals : [];
   const recentExams = Array.isArray(u.recentExams) ? u.recentExams : [];
-  const peakHoursStr = Array.isArray(st.peakHours) && st.peakHours.length
-    ? st.peakHours.map(h => `ساعت ${fa(h)}`).join('، ')
-    : 'ثبت نشده';
-  const actCounts = st.actCounts || {};
   const isMe = DB.profile.registered && DB.profile.userId === u.userId;
+  const studyingLive = !!(u.studyingNow && (Date.now() - (u.updatedAt || 0) < 25 * 60 * 1000));
+
+  const todayDateStr = sch.todayDate || dateKey();
+  const weekDateSet = new Set(daily7.map(d => d.d).filter(Boolean));
+  if (!weekDateSet.size) weekDays(0).forEach(k => weekDateSet.add(k));
+
+  const todayExams = recentExams.filter(ex => ex && ex.ts && dateKey(ex.ts) === todayDateStr);
+  const weekExams = recentExams.filter(ex => ex && ex.ts && weekDateSet.has(dateKey(ex.ts)));
+
+  const todayDone = todayTasks.filter(t => t && t.done).length;
+  const todayGoalPct = Math.min(100, Math.round(((s.todayStudySec || 0) / Math.max(1, (s.dailyGoalHours || 4) * 3600)) * 100));
+  const todayExamAvg = todayExams.length
+    ? Math.round(todayExams.reduce((a, x) => a + (x.percent || 0), 0) / todayExams.length)
+    : null;
+  const weekExamAvg = weekExams.length
+    ? Math.round(weekExams.reduce((a, x) => a + (x.percent || 0), 0) / weekExams.length)
+    : null;
+
+  const todaySubjects = Array.isArray(st.todaySubjects) ? st.todaySubjects.filter(x => (x.sec || 0) > 0) : [];
+  const todaySubjMax = Math.max(1, ...todaySubjects.map(x => x.sec || 0));
+  const weekSubjects = Array.isArray(st.weekSubjects)
+    ? st.weekSubjects.filter(x => (x.sec || 0) > 0)
+    : (Array.isArray(st.subjects) ? st.subjects.filter(x => (x.sec || 0) > 0) : []);
+  const weekSubjMax = Math.max(1, ...weekSubjects.map(x => x.sec || 0));
+
+  const renderExamRows = (list, emptyMsg) => list.length ? list.map(ex => `
+    <div class="task-row">
+      <div style="width:44px;height:44px;border-radius:50%;border:2.5px solid ${pctColor(ex.percent || 0)};display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:900;flex-shrink:0" class="num">${fa(Math.round(ex.percent || 0))}٪</div>
+      <div class="task-tx">
+        <b>${ex.catName ? `<i class="cat-dot" style="background:${safeColor(ex.catColor)}"></i>` : ''}${esc(ex.title)}</b>
+        <small>${fa(ex.correct || 0)} صحیح • ${fa(ex.wrong || 0)} غلط • ${fa(ex.blank || 0)} نزده • ${fmtJalali(ex.ts)}</small>
+      </div>
+    </div>`).join('') : `<div class="xs muted">${emptyMsg}</div>`;
 
   return subHeader(
     `👤 ${esc(u.displayName)}`,
     isMe ? `<button class="btn btn-xs btn-primary" onclick="APP.syncMyProfile()">☁️ همگام‌سازی</button>` : `<span class="pill-badge num">رتبه #${fa(rank)}</span>`,
     'APP.backToUsersList()'
   ) + `
-    <!-- User Hero Profile Card -->
+    <!-- User Header Card -->
     <div class="card-hero">
-      <div class="row" style="gap:12px;margin-bottom:12px">
-        <div class="user-avatar" style="width:58px;height:58px;font-size:30px;border-radius:18px">
+      <div class="row" style="gap:12px">
+        <div class="user-avatar" style="width:54px;height:54px;font-size:28px;border-radius:16px">
           ${esc(u.avatar || '🎓')}
           ${isUserRecentlyOnline(u) ? '<span class="online-dot"></span>' : ''}
         </div>
         <div style="flex:1;min-width:0">
-          <div class="row" style="gap:6px">
-            <b style="font-size:17px">${esc(u.displayName)}</b>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <b style="font-size:16.5px">${esc(u.displayName)}</b>
             <span class="pill-badge num">رتبه ${fa(rank)}</span>
+            ${studyingLive ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border-color:rgba(16,185,129,0.45)">🔥 در حال مطالعه</span>` : ''}
           </div>
-          ${u.goal ? `<div class="small sec-text" style="margin-top:2px">🎯 ${esc(u.goal)}</div>` : ''}
-          ${u.bio ? `<div class="xs muted" style="margin-top:3px">«${esc(u.bio)}»</div>` : ''}
-          <div class="xs muted" style="margin-top:4px">سطح ${fa(s.level || 1)} • ${fa(s.xp || 0)} XP • آخرین فعالیت: ${fmtRelTime(u.updatedAt)}</div>
+          ${u.goal ? `<div class="xs sec-text" style="margin-top:3px">🎯 ${esc(u.goal)}</div>` : ''}
+          <div class="xs muted" style="margin-top:3px">آخرین بروزرسانی: ${fmtRelTime(u.updatedAt)}</div>
         </div>
       </div>
 
-      <div class="grid-3">
-        <div class="stat-box"><strong class="num" style="color:var(--accent)">${fmtHours(s.totalStudySec || 0)} س</strong><small>کل ساعت مطالعه</small></div>
-        <div class="stat-box"><strong class="num">${fmtHours(s.weekStudySec || 0)} س</strong><small>مطالعه این هفته</small></div>
-        <div class="stat-box"><strong class="num">${fmtHours(s.todayStudySec || 0)} س</strong><small>مطالعه امروز</small></div>
-      </div>
-      <div class="grid-3" style="margin-top:8px">
-        <div class="stat-box"><strong class="num">🔥 ${fa(s.streak || 0)}</strong><small>روز پیاپی</small></div>
-        <div class="stat-box"><strong class="num">${fa(s.weekTaskPct || 0)}٪</strong><small>اجرای برنامه هفته</small></div>
-        <div class="stat-box"><strong class="num" style="color:${s.avgExamPct !== null && s.avgExamPct !== undefined ? pctColor(s.avgExamPct) : 'var(--text)'}">${s.avgExamPct !== null && s.avgExamPct !== undefined ? fa(Math.round(s.avgExamPct)) + '٪' : '—'}</strong><small>میانگین ${fa(s.examCount || 0)} آزمون</small></div>
+      <!-- Daily / Weekly Switcher -->
+      <div class="grid-2" style="margin-top:12px;gap:8px">
+        <button class="btn btn-sm ${range === 'today' ? 'btn-primary' : 'btn-soft'}" onclick="APP.setUserDetailRange('today')">☀️ گزارش روزانه</button>
+        <button class="btn btn-sm ${range === 'week' ? 'btn-primary' : 'btn-soft'}" onclick="APP.setUserDetailRange('week')">📅 گزارش این هفته</button>
       </div>
     </div>
 
-    <!-- Study Method & Habits -->
-    <div class="card">
-      <div class="card-title"><h3>🧠 نحوه درس خواندن و عادت‌های مطالعه</h3></div>
-      <div class="grid-2" style="margin-bottom:10px">
-        <div class="stat-box">
-          <strong>${st.preferredMode === 'pom' ? '🍅 پومودورو' : '⏱ مطالعه آزاد'}</strong>
-          <small>${st.preferredMode === 'pom' ? `${fa(st.pomWork || 25)} دق مطالعه / ${fa(st.pomBreak || 5)} دق استراحت` : `هدف روزانه: ${fa(s.dailyGoalHours || 4)} ساعت`}</small>
-        </div>
-        <div class="stat-box">
-          <strong class="num">${fa(st.avgSessionMin || 0)} دقیقه</strong>
-          <small>میانگین هر جلسه (${fa(s.sessionsCount || 0)} جلسه • 🌳 ${fa(s.forestTrees || 0)})</small>
-        </div>
-      </div>
-      <p class="xs sec-text" style="margin-bottom:8px">⏰ ساعت‌های طلایی مطالعه: <b>${peakHoursStr}</b></p>
-      <div class="chips">
-        ${ACT_TYPES.map(([k, ic, lb]) => `<span class="chip ${(actCounts[k] || 0) > 0 ? 'on' : ''}">${ic} ${lb}: ${fa(actCounts[k] || 0)}</span>`).join('')}
-      </div>
-    </div>
-
-    <!-- 7-Day Study Chart -->
-    ${daily7.length ? `
+    ${range === 'today' ? `
+      <!-- DAILY REPORT ONLY -->
       <div class="card">
-        <div class="card-title"><h3>📊 نمودار ساعت مطالعه ۷ روز اخیر</h3><span class="xs muted">جمع: ${fmtHours(s.weekStudySec || 0)} ساعت</span></div>
-        <div class="u-day-bars">
-          ${daily7.map(d => {
-            const pct = Math.max(6, Math.round(((d.sec || 0) / dMax) * 100));
-            return `
-              <div class="u-day-col">
-                <span class="xs num muted" style="font-size:9.5px">${d.sec > 0 ? fmtHours(d.sec) : '۰'}</span>
-                <div class="u-day-bar" style="height:${pct}%;opacity:${d.sec > 0 ? 1 : 0.25}"></div>
-                <span class="xs muted" style="font-size:9.5px">${esc(String(d.name || '').slice(0, 6))}</span>
-              </div>`;
-          }).join('')}
+        <div class="card-title">
+          <h3>☀️ گزارش امروز</h3>
+          <span class="xs muted">${fmtJalali(todayDateStr)}</span>
+        </div>
+        <div class="grid-3">
+          <div class="stat-box">
+            <strong class="num" style="color:var(--accent)">${fmtHours(s.todayStudySec || 0)} س</strong>
+            <small>مطالعه امروز (${fa(todayGoalPct)}٪ هدف)</small>
+          </div>
+          <div class="stat-box">
+            <strong class="num">${fa(todayDone)} از ${fa(todayTasks.length)}</strong>
+            <small>برنامه امروز</small>
+          </div>
+          <div class="stat-box">
+            <strong class="num" style="color:${todayExamAvg !== null ? pctColor(todayExamAvg) : 'var(--text)'}">${todayExamAvg !== null ? fa(todayExamAvg) + '٪' : fa(todayExams.length)}</strong>
+            <small>${todayExamAvg !== null ? `میانگین ${fa(todayExams.length)} آزمون امروز` : 'آزمون امروز'}</small>
+          </div>
         </div>
       </div>
-    ` : ''}
 
-    <!-- Subjects Breakdown -->
-    ${subjects.length ? `
+      ${todaySubjects.length ? `
+        <div class="card">
+          <div class="card-title"><h3>📚 درس‌های خوانده‌شده امروز</h3></div>
+          ${todaySubjects.map(sb => `
+            <div class="hbar">
+              <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
+              <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / todaySubjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
+              <span class="val num" style="width:68px">${fmtHours(sb.sec || 0)} س</span>
+            </div>`).join('')}
+        </div>
+      ` : ''}
+
       <div class="card">
-        <div class="card-title"><h3>📚 درس‌ها و سهم مطالعه</h3></div>
-        ${subjects.map(sb => `
-          <div class="hbar">
-            <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
-            <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / subjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
-            <span class="val num" style="width:74px">${fmtHours(sb.sec || 0)} س${sb.avgPct !== null && sb.avgPct !== undefined ? ` • ${fa(sb.avgPct)}٪` : ''}</span>
-          </div>`).join('')}
-      </div>
-    ` : ''}
-
-    <!-- User's Study Schedule (Today & Weekly Plan) -->
-    <div class="card">
-      <div class="card-title"><h3>📅 برنامه درسی کاربر</h3><span class="xs muted">${fa(s.doneTasks || 0)} از ${fa(s.totalTasks || 0)} کل کارها</span></div>
-      ${todayTasks.length ? `
-        <b class="xs muted" style="display:block;margin-bottom:6px">برنامه امروز (${sch.todayDate ? fmtJalali(sch.todayDate) : 'امروز'}):</b>
-        ${todayTasks.map(t => `
+        <div class="card-title">
+          <h3>📋 برنامه و کارهای امروز</h3>
+          <span class="xs muted">${fa(todayDone)} از ${fa(todayTasks.length)} انجام شده</span>
+        </div>
+        ${todayTasks.length ? todayTasks.map(t => `
           <div class="task-row ${t.done ? 'done' : ''}">
             <span style="font-size:15px">${t.done ? '✅' : '⬜'}</span>
             <div class="task-tx">
@@ -3718,42 +3749,92 @@ function renderUserDetailView(userId) {
               <small>${t.catName ? esc(t.catName) + ' • ' : ''}${t.mode === 'time' ? `${fa(t.from)} تا ${fa(t.to)}` : `زمان ثبت‌شده: ${fmtHMS(t.spent || 0)}`}${t.testCount ? ` • ${fa(t.testCount)} تست` : ''}</small>
               ${t.desc ? `<small style="opacity:.85">${esc(t.desc)}</small>` : ''}
             </div>
-          </div>`).join('')}
-      ` : '<p class="xs muted" style="margin-bottom:8px">برای امروز برنامه‌ای ثبت نشده است.</p>'}
+          </div>`).join('') : '<div class="xs muted">برای امروز برنامه‌ای ثبت نشده است.</div>'}
+      </div>
 
-      ${weekGoalsArr.length ? `
-        <b class="xs muted" style="display:block;margin:12px 0 6px">🎯 اهداف این هفته:</b>
-        ${weekGoalsArr.map(g => `<div class="xs sec-text" style="padding:4px 0">${g.done ? '✅' : '⬜'} <b>${esc(g.title)}</b>${g.testCount ? ` (${fa(g.testCount)} تست)` : ''}</div>`).join('')}
-      ` : ''}
-
-      ${weekDaysArr.length ? `
-        <b class="xs muted" style="display:block;margin:12px 0 6px">🗓 برنامه هفتگی ثبت‌شده:</b>
-        ${weekDaysArr.map(day => `
-          <div style="padding:7px 9px;border-radius:12px;background:var(--surface-input);margin-bottom:6px">
-            <b class="xs" style="color:var(--accent)">${esc(day.dayName)} (${day.date ? fmtJalali(day.date) : ''})</b>
-            ${(day.tasks || []).map(t => `<div class="xs sec-text" style="margin-top:3px">${t.done ? '✅' : '⬜'} ${esc(t.title)} ${t.mode === 'time' && t.from ? `<span class="muted">(${fa(t.from)}-${fa(t.to)})</span>` : ''}</div>`).join('')}
-          </div>`).join('')}
-      ` : ''}
-    </div>
-
-    <!-- Exam Performance -->
-    <div class="card">
-      <div class="card-title"><h3>📝 عملکرد و آزمون‌های اخیر</h3><span class="xs muted">${fa(s.examCount || 0)} آزمون</span></div>
-      ${recentExams.length ? recentExams.map(ex => `
-        <div class="task-row">
-          <div style="width:44px;height:44px;border-radius:50%;border:2.5px solid ${pctColor(ex.percent || 0)};display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:900;flex-shrink:0" class="num">${fa(Math.round(ex.percent || 0))}٪</div>
-          <div class="task-tx">
-            <b>${ex.catName ? `<i class="cat-dot" style="background:${safeColor(ex.catColor)}"></i>` : ''}${esc(ex.title)}</b>
-            <small>${fa(ex.correct || 0)} صحیح • ${fa(ex.wrong || 0)} غلط • ${fa(ex.blank || 0)} نزده • ${fmtJalali(ex.ts)}</small>
+      <div class="card">
+        <div class="card-title">
+          <h3>📝 آزمون‌های امروز</h3>
+          <span class="xs muted">${fa(todayExams.length)} آزمون</span>
+        </div>
+        ${renderExamRows(todayExams, 'امروز آزمونی ثبت نشده است.')}
+      </div>
+    ` : `
+      <!-- WEEKLY REPORT -->
+      <div class="card">
+        <div class="card-title">
+          <h3>📅 خلاصه گزارش این هفته</h3>
+          <span class="xs muted">🔥 ${fa(s.streak || 0)} روز پیاپی</span>
+        </div>
+        <div class="grid-3">
+          <div class="stat-box">
+            <strong class="num" style="color:var(--accent)">${fmtHours(s.weekStudySec || 0)} س</strong>
+            <small>مطالعه این هفته</small>
           </div>
-        </div>`).join('') : '<div class="xs muted">هنوز آزمونی ثبت نکرده است.</div>'}
-      ${((reasons.k || 0) + (reasons.c || 0) + (reasons.t || 0)) > 0 ? `
-        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-soft)">
-          <b class="xs muted" style="display:block;margin-bottom:6px">تحلیل دلیل غلط‌ها:</b>
-          ${REASON_META.map(([rk, rl, rc]) => `<div class="hbar"><span class="lbl">${rl}</span><div class="trk"><i style="width:${((reasons[rk]||0)/rsTot)*100}%;background:${rc}"></i></div><span class="val num">${fa(reasons[rk]||0)}</span></div>`).join('')}
+          <div class="stat-box">
+            <strong class="num">${fa(s.weekTaskPct || 0)}٪</strong>
+            <small>اجرای برنامه هفته</small>
+          </div>
+          <div class="stat-box">
+            <strong class="num" style="color:${weekExamAvg !== null ? pctColor(weekExamAvg) : 'var(--text)'}">${weekExamAvg !== null ? fa(weekExamAvg) + '٪' : fa(weekExams.length)}</strong>
+            <small>${weekExamAvg !== null ? `میانگین ${fa(weekExams.length)} آزمون هفته` : 'آزمون این هفته'}</small>
+          </div>
+        </div>
+      </div>
+
+      ${daily7.length ? `
+        <div class="card">
+          <div class="card-title"><h3>📊 نمودار ساعت مطالعه این هفته</h3><span class="xs muted">جمع: ${fmtHours(s.weekStudySec || 0)} ساعت</span></div>
+          <div class="u-day-bars">
+            ${daily7.map(d => {
+              const pct = Math.max(6, Math.round(((d.sec || 0) / dMax) * 100));
+              return `
+                <div class="u-day-col">
+                  <span class="xs num muted" style="font-size:9.5px">${d.sec > 0 ? fmtHours(d.sec) : '۰'}</span>
+                  <div class="u-day-bar" style="height:${pct}%;opacity:${d.sec > 0 ? 1 : 0.25}"></div>
+                  <span class="xs muted" style="font-size:9.5px">${esc(String(d.name || '').slice(0, 6))}</span>
+                </div>`;
+            }).join('')}
+          </div>
         </div>
       ` : ''}
-    </div>
+
+      ${weekSubjects.length ? `
+        <div class="card">
+          <div class="card-title"><h3>📚 درس‌های مطالعه شده این هفته</h3></div>
+          ${weekSubjects.map(sb => `
+            <div class="hbar">
+              <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
+              <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / weekSubjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
+              <span class="val num" style="width:74px">${fmtHours(sb.sec || 0)} س${sb.avgPct !== null && sb.avgPct !== undefined ? ` • ${fa(sb.avgPct)}٪` : ''}</span>
+            </div>`).join('')}
+        </div>
+      ` : ''}
+
+      <div class="card">
+        <div class="card-title"><h3>🗓 برنامه و اهداف این هفته</h3></div>
+        ${weekGoalsArr.length ? `
+          <b class="xs muted" style="display:block;margin-bottom:6px">🎯 اهداف هفته:</b>
+          ${weekGoalsArr.map(g => `<div class="xs sec-text" style="padding:4px 0">${g.done ? '✅' : '⬜'} <b>${esc(g.title)}</b>${g.testCount ? ` (${fa(g.testCount)} تست)` : ''}</div>`).join('')}
+        ` : ''}
+        ${weekDaysArr.length ? `
+          <b class="xs muted" style="display:block;margin:${weekGoalsArr.length ? '10px' : '0'} 0 6px">برنامه روزهای هفته:</b>
+          ${weekDaysArr.map(day => `
+            <div style="padding:7px 9px;border-radius:12px;background:var(--surface-input);margin-bottom:6px">
+              <b class="xs" style="color:var(--accent)">${esc(day.dayName)} (${day.date ? fmtJalali(day.date) : ''})</b>
+              ${(day.tasks || []).map(t => `<div class="xs sec-text" style="margin-top:3px">${t.done ? '✅' : '⬜'} ${esc(t.title)} ${t.mode === 'time' && t.from ? `<span class="muted">(${fa(t.from)}-${fa(t.to)})</span>` : ''}</div>`).join('')}
+            </div>`).join('')}
+        ` : (!weekGoalsArr.length ? '<div class="xs muted">برای این هفته برنامه‌ای ثبت نشده است.</div>' : '')}
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <h3>📝 آزمون‌های این هفته</h3>
+          <span class="xs muted">${fa(weekExams.length)} آزمون</span>
+        </div>
+        ${renderExamRows(weekExams, 'در این هفته آزمونی ثبت نشده است.')}
+      </div>
+    `}
   `;
 }
 
@@ -4421,7 +4502,12 @@ window.APP = {
     UI.tab = 'users';
     UI.usersSub = 'detail';
     UI.selectedUserId = userId;
+    UI.userDetailRange = 'today';
     renderAll(false);
+  },
+  setUserDetailRange(r) {
+    UI.userDetailRange = (r === 'week') ? 'week' : 'today';
+    renderAll(true);
   },
   backToUsersList() {
     UI.usersSub = 'list';
