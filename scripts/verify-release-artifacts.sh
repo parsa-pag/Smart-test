@@ -2,10 +2,10 @@
 set -euo pipefail
 
 # Verifies that both the built Universal Release APK and Release AAB:
-#  1) Exist and pass cryptographic signature verification (apksigner + jarsigner)
+#  1) Exist and pass cryptographic signature verification (apksigner v2/v3 + jarsigner)
 #  2) Are signed by the EXACT expected permanent release certificate SHA-256
 #  3) Are NEVER signed with an Android Debug certificate
-#  4) Do NOT bundle any keystore files (.jks, .keystore, .p12, .pk8) inside the APK
+#  4) Do NOT bundle any keystore/env files (.jks, .keystore, .p12, .pk8, .pem, .env)
 
 fail() {
   echo "::error::$1" >&2
@@ -16,45 +16,40 @@ normalize_hex() {
   printf '%s' "$1" | tr -d ':\r\n ' | tr '[:upper:]' '[:lower:]'
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APK_PATH="${1:-app/build/outputs/apk/release/app-release.apk}"
 AAB_PATH="${2:-app/build/outputs/bundle/release/app-release.aab}"
+
 EXPECTED_CERT=$(normalize_hex "${EXPECTED_RELEASE_CERT_SHA256:-}")
 PINNED_CERT=$(normalize_hex "${RELEASE_CERT_SHA256:-}")
 
+# Accept either EXPECTED_RELEASE_CERT_SHA256 or RELEASE_CERT_SHA256, and enforce equality when both are set
+if [ -z "$EXPECTED_CERT" ] && [ -n "$PINNED_CERT" ]; then
+  EXPECTED_CERT="$PINNED_CERT"
+fi
+
 [ -f "$APK_PATH" ] || fail "Release APK not found at: $APK_PATH"
 [ -f "$AAB_PATH" ] || fail "Release AAB not found at: $AAB_PATH"
-[ "${#EXPECTED_CERT}" -eq 64 ] || fail "EXPECTED_RELEASE_CERT_SHA256 is missing or invalid."
+[ "${#EXPECTED_CERT}" -eq 64 ] || fail "EXPECTED_RELEASE_CERT_SHA256 / RELEASE_CERT_SHA256 is missing or invalid."
+if [ -n "$PINNED_CERT" ] && [ "$EXPECTED_CERT" != "$PINNED_CERT" ]; then
+  fail "EXPECTED_RELEASE_CERT_SHA256 (${EXPECTED_CERT}) does not match pinned RELEASE_CERT_SHA256 (${PINNED_CERT})."
+fi
 
 # Locate apksigner from Android SDK build-tools
 SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
 [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ] || fail "apksigner binary not found under ${SDK_ROOT}/build-tools"
 
-# 1. Verify Universal APK signature & certificate SHA-256
+# 1. Verify Universal APK signature (v2/v3) & certificate SHA-256 (supports both Signer #1 and V3.0 Signer formats)
 APK_VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH" 2>&1) || {
   echo "$APK_VERIFY_OUT" >&2
   fail "apksigner verification failed for $APK_PATH"
 }
 echo "$APK_VERIFY_OUT"
 
-if printf '%s\n' "$APK_VERIFY_OUT" | grep -qiE "CN=Android Debug"; then
-  fail "Release APK was signed with an Android Debug certificate! Aborting."
-fi
-
-APK_CERT_SHA256=$(printf '%s\n' "$APK_VERIFY_OUT" | grep -iE 'Signer #1 certificate SHA-256 digest:' | head -n 1 | sed -E 's/.*digest:[[:space:]]*//I')
-APK_CERT_SHA256=$(normalize_hex "$APK_CERT_SHA256")
-
-if [ "${#APK_CERT_SHA256}" -ne 64 ]; then
-  fail "Could not parse Signer #1 certificate SHA-256 digest from apksigner output."
-fi
-
-if [ "$APK_CERT_SHA256" != "$EXPECTED_CERT" ]; then
-  fail "Release APK signer SHA-256 (${APK_CERT_SHA256}) does not match expected permanent keystore certificate (${EXPECTED_CERT})."
-fi
-
-if [ -n "$PINNED_CERT" ] && [ "$APK_CERT_SHA256" != "$PINNED_CERT" ]; then
-  fail "Release APK signer SHA-256 (${APK_CERT_SHA256}) does not match pinned RELEASE_CERT_SHA256 (${PINNED_CERT})."
-fi
+APK_CERT_SHA256=$(printf '%s\n' "$APK_VERIFY_OUT" | python3 "${SCRIPT_DIR}/parse_signing_output.py" apk "$EXPECTED_CERT" "$PINNED_CERT") || {
+  fail "APK signature or certificate SHA-256 verification failed."
+}
 
 # 2. Verify no keystore or private key files leaked into APK or AAB
 LEAKED_FILES=$(python3 - "$APK_PATH" "$AAB_PATH" << 'PY'
@@ -73,7 +68,7 @@ if [ -n "$LEAKED_FILES" ]; then
   fail "Sensitive key/env file(s) found inside release archive: ${LEAKED_FILES}"
 fi
 
-# 3. Verify Release AAB signature and certificate SHA-256
+# 3. Verify Release AAB signature (jarsigner) and certificate SHA-256 (keytool)
 AAB_VERIFY_OUT=$(jarsigner -verify -verbose -certs "$AAB_PATH" 2>&1) || {
   echo "$AAB_VERIFY_OUT" >&2
   fail "jarsigner verification failed for $AAB_PATH"
@@ -83,11 +78,17 @@ if ! printf '%s\n' "$AAB_VERIFY_OUT" | grep -q "jar verified."; then
   fail "Release AAB did not pass jarsigner verification."
 fi
 
-AAB_CERT_SHA256=$(keytool -printcert -jarfile "$AAB_PATH" 2>/dev/null | grep -iE 'SHA256:' | head -n 1 | sed -E 's/.*SHA256:[[:space:]]*//I')
-AAB_CERT_SHA256=$(normalize_hex "$AAB_CERT_SHA256")
+AAB_KEYTOOL_OUT=$(keytool -printcert -jarfile "$AAB_PATH" 2>&1) || {
+  echo "$AAB_KEYTOOL_OUT" >&2
+  fail "keytool -printcert failed for $AAB_PATH"
+}
 
-if [ "$AAB_CERT_SHA256" != "$EXPECTED_CERT" ]; then
-  fail "Release AAB signer SHA-256 (${AAB_CERT_SHA256}) does not match expected permanent keystore certificate (${EXPECTED_CERT})."
+AAB_CERT_SHA256=$(printf '%s\n' "$AAB_KEYTOOL_OUT" | python3 "${SCRIPT_DIR}/parse_signing_output.py" aab "$EXPECTED_CERT" "$PINNED_CERT") || {
+  fail "AAB certificate SHA-256 verification failed."
+}
+
+if [ "$APK_CERT_SHA256" != "$AAB_CERT_SHA256" ]; then
+  fail "APK certificate (${APK_CERT_SHA256}) and AAB certificate (${AAB_CERT_SHA256}) do not match!"
 fi
 
 # 4. Compute release file SHA-256 checksums

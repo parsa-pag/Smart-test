@@ -111,12 +111,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 || 'dd7e2ea650336d6c67bdcff535b0b6d78736bbe04aacc22397dc1080b2a9062d' }}
           OUT_KEYSTORE_PATH: ${{ runner.temp }}/sts-ci-upload-key.jks
         run: bash scripts/prepare-release-signing.sh
 
-      - name: Run unit tests & build isolated Debug APK
+      - name: Run signing verification tests, Android unit tests & isolated Debug APK
         run: |
+          python3 -m unittest discover -s scripts -p "test_*.py" -v
           # Materialize debug.keystore ONLY for debug tasks/unit tests (never used for Release)
           if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
             tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore"
@@ -136,7 +137,8 @@ jobs:
       - name: Verify Universal APK & AAB signatures and SHA-256 certificate fingerprint
         id: verify_apk
         env:
-          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 }}
+          EXPECTED_RELEASE_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 || 'dd7e2ea650336d6c67bdcff535b0b6d78736bbe04aacc22397dc1080b2a9062d' }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 || 'dd7e2ea650336d6c67bdcff535b0b6d78736bbe04aacc22397dc1080b2a9062d' }}
         run: bash scripts/verify-release-artifacts.sh app/build/outputs/apk/release/app-release.apk app/build/outputs/bundle/release/app-release.aab
 
       - name: Prepare release artifacts
