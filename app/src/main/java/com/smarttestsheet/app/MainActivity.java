@@ -24,6 +24,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -31,11 +32,15 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1;
@@ -43,6 +48,14 @@ public class MainActivity extends Activity {
     private static final int REQ_OPEN_BACKUP = 3;
     private static final int REQ_POST_NOTIF = 100;
     private static final int MAX_BACKUP_IMPORT_BYTES = 25 * 1024 * 1024;
+    private static final int MAX_KV_VALUE_BYTES = 16 * 1024 * 1024;
+
+    static final String VIRTUAL_APP_HOST = "appassets.androidplatform.net";
+    static final String VIRTUAL_APP_URL = "https://" + VIRTUAL_APP_HOST + "/assets/index.html";
+
+    private static final Pattern SAFE_KV_KEY = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
+    private static final Pattern SAFE_CALLBACK_ID = Pattern.compile("^[A-Za-z0-9_]{1,40}$");
+    private static final Pattern SAFE_HEX_COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -56,14 +69,14 @@ public class MainActivity extends Activity {
 
     public static boolean isActivityActive() {
         MainActivity act = activeInstance.get();
-        return act != null && !act.isFinishing();
+        return act != null && !act.isFinishing() && !act.isDestroyed();
     }
 
     public static void notifyPendingEvents() {
         MainActivity act = activeInstance.get();
-        if (act != null && !act.isFinishing()) {
+        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
             act.runOnUiThread(() -> {
-                if (act.web != null) {
+                if (act.web != null && !act.isFinishing() && !act.isDestroyed()) {
                     act.web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll()", null);
                 }
             });
@@ -72,19 +85,54 @@ public class MainActivity extends Activity {
 
     public static void notifyAutoSync() {
         MainActivity act = activeInstance.get();
-        if (act != null && !act.isFinishing()) {
+        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
             act.runOnUiThread(() -> {
-                if (act.web != null) {
+                if (act.web != null && !act.isFinishing() && !act.isDestroyed()) {
                     act.web.evaluateJavascript("window.COMMUNITY_CHECK_SYNC&&window.COMMUNITY_CHECK_SYNC()", null);
                 }
             });
         }
     }
 
+    static String sanitizeFilename(String raw, String fallback) {
+        if (raw == null) return fallback;
+        String clean = raw.replaceAll("[/\\\\:*?\"<>|\\x00-\\x1F]", "_").trim();
+        if (clean.isEmpty()) return fallback;
+        return clean.length() > 120 ? clean.substring(0, 120) : clean;
+    }
+
+    static String resolveSafeAssetPath(Uri uri) {
+        if (uri == null) return null;
+        if (!"https".equalsIgnoreCase(uri.getScheme())
+                || !VIRTUAL_APP_HOST.equalsIgnoreCase(uri.getHost())) {
+            return null;
+        }
+        String path = uri.getPath();
+        if (path == null || !path.startsWith("/assets/")) return null;
+        String rel = path.substring("/assets/".length());
+        if (rel.isEmpty() || rel.contains("..") || rel.contains("\\") || rel.startsWith("/")) {
+            return null;
+        }
+        return rel;
+    }
+
+    static String guessMimeType(String assetPath) {
+        String lower = assetPath.toLowerCase();
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".js")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
+    }
+
     public class AndroidBridge {
         @JavascriptInterface
         public void print() {
-            runOnUiThread(() -> {
+            runSafeUi(() -> {
                 PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
                 if (pm != null && web != null) {
                     pm.print("Karname", web.createPrintDocumentAdapter("Karname"),
@@ -95,9 +143,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void saveFile(String filename, String content) {
-            runOnUiThread(() -> {
-                pendingBackupContent = content != null ? content : "{}";
-                String safeName = filename != null && !filename.isEmpty() ? filename : "backup.json";
+            if (content != null && content.length() > MAX_BACKUP_IMPORT_BYTES) return;
+            final String safeName = sanitizeFilename(filename, "backup.json");
+            final String safeContent = content != null ? content : "{}";
+            runSafeUi(() -> {
+                pendingBackupContent = safeContent;
                 String mime = safeName.toLowerCase().endsWith(".html") ? "text/html" : "application/json";
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -114,7 +164,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openBackupFile() {
-            runOnUiThread(() -> {
+            runSafeUi(() -> {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
@@ -142,7 +192,8 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exportSelfHtml(String filename) {
-            runOnUiThread(() -> {
+            final String safeName = sanitizeFilename(filename, "Smart-Test-Sheet-v5-Pro.html");
+            runSafeUi(() -> {
                 try (InputStream is = getAssets().open("index.html");
                      ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[8192];
@@ -151,7 +202,7 @@ public class MainActivity extends Activity {
                         bos.write(buf, 0, n);
                     }
                     String htmlContent = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    saveFile(filename != null && !filename.isEmpty() ? filename : "Smart-Test-Sheet-v5-Pro.html", htmlContent);
+                    saveFile(safeName, htmlContent);
                 } catch (Exception e) {
                     evalToast("خطا در آماده‌سازی فایل HTML", "warn");
                 }
@@ -160,13 +211,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void shareText(String title, String text) {
-            if (text == null || text.isEmpty()) return;
-            runOnUiThread(() -> {
+            if (text == null || text.isEmpty() || text.length() > 200_000) return;
+            final String safeTitle = title != null && title.length() <= 200 ? title : "";
+            runSafeUi(() -> {
                 try {
                     Intent sendIntent = new Intent(Intent.ACTION_SEND);
                     sendIntent.setType("text/plain");
-                    if (title != null && !title.isEmpty()) {
-                        sendIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+                    if (!safeTitle.isEmpty()) {
+                        sendIntent.putExtra(Intent.EXTRA_SUBJECT, safeTitle);
                     }
                     sendIntent.putExtra(Intent.EXTRA_TEXT, text);
                     startActivity(Intent.createChooser(sendIntent, "اشتراک‌گذاری گزارش"));
@@ -178,7 +230,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void haptic(int level) {
-            runOnUiThread(() -> {
+            runSafeUi(() -> {
                 if (web == null) return;
                 int constant = HapticFeedbackConstants.CLOCK_TICK;
                 if (level == 1) {
@@ -192,7 +244,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setKeepScreenOn(boolean keepOn) {
-            runOnUiThread(() -> {
+            runSafeUi(() -> {
                 if (keepOn) {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } else {
@@ -204,7 +256,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void requestNotif() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runOnUiThread(() -> {
+                runSafeUi(() -> {
                     if (!askedNotifThisSession &&
                             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                                     != PackageManager.PERMISSION_GRANTED) {
@@ -220,11 +272,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void notify(String title, String message) {
-            NotificationHelper.showAlertNotification(MainActivity.this, title, message);
+            String safeTitle = title != null && title.length() > 160 ? title.substring(0, 160) : title;
+            String safeMsg = message != null && message.length() > 500 ? message.substring(0, 500) : message;
+            NotificationHelper.showAlertNotification(MainActivity.this, safeTitle, safeMsg);
         }
 
         @JavascriptInterface
         public void timer(String jsonPayload) {
+            if (jsonPayload == null || jsonPayload.length() > 4096) return;
             NotificationHelper.showTimerNotification(MainActivity.this, jsonPayload);
         }
 
@@ -235,6 +290,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void scheduleBreak(double atMillis, String title, String message) {
+            if (Double.isNaN(atMillis) || Double.isInfinite(atMillis) || atMillis <= 0) return;
             NotificationHelper.scheduleBreakAlarm(
                     MainActivity.this, (long) atMillis, title, message
             );
@@ -247,18 +303,23 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void scheduleDaily(String id, int hour, int minute, String title, String message) {
+            if (id == null || !SAFE_KV_KEY.matcher(id).matches()) return;
+            int safeH = Math.max(0, Math.min(23, hour));
+            int safeM = Math.max(0, Math.min(59, minute));
             NotificationHelper.scheduleDailyReminder(
-                    MainActivity.this, id, hour, minute, title, message
+                    MainActivity.this, id, safeH, safeM, title, message
             );
         }
 
         @JavascriptInterface
         public void cancelDaily(String id) {
+            if (id == null || !SAFE_KV_KEY.matcher(id).matches()) return;
             NotificationHelper.cancelDailyReminder(MainActivity.this, id);
         }
 
         @JavascriptInterface
         public void widget(String jsonPayload) {
+            if (jsonPayload == null || jsonPayload.length() > 16384) return;
             SmartStudyWidgetProvider.saveAndUpdate(MainActivity.this, jsonPayload);
         }
 
@@ -269,6 +330,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String dbGet(String key) {
+            if (key == null || !SAFE_KV_KEY.matcher(key).matches()) return null;
             return db.getKv(key);
         }
 
@@ -279,11 +341,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void dbPut(String key, String value) {
+            if (key == null || !SAFE_KV_KEY.matcher(key).matches() || value == null) return;
+            if (value.length() > MAX_KV_VALUE_BYTES) return;
             db.putKv(key, value);
         }
 
         @JavascriptInterface
         public void dbRemove(String key) {
+            if (key == null || !SAFE_KV_KEY.matcher(key).matches()) return;
             db.removeKv(key);
         }
 
@@ -304,17 +369,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setSystemBars(String hexColor, boolean isLight) {
-            runOnUiThread(() -> applySystemBarTheme(hexColor, isLight));
+            if (hexColor == null || !SAFE_HEX_COLOR.matcher(hexColor.trim()).matches()) return;
+            final String safeHex = hexColor.trim();
+            runSafeUi(() -> applySystemBarTheme(safeHex, isLight));
         }
 
         @JavascriptInterface
         public void setBarColor(String hexColor, boolean isLight) {
-            runOnUiThread(() -> applySystemBarTheme(hexColor, isLight));
+            setSystemBars(hexColor, isLight);
         }
 
         @JavascriptInterface
         public void minimizeApp() {
-            runOnUiThread(() -> moveTaskToBack(true));
+            runSafeUi(() -> moveTaskToBack(true));
         }
 
         @JavascriptInterface
@@ -323,12 +390,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean ghHasPendingSync() {
+            return GitHubCommunitySync.hasPendingSync(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public void ghFetchUsers(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
             GitHubCommunitySync.fetchLeaderboard(json -> deliverGhCallback(callbackId, json));
         }
 
         @JavascriptInterface
         public void ghPublishUser(String userId, String profileJson, String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
             GitHubCommunitySync.publishUserProfile(
                     MainActivity.this,
                     userId,
@@ -339,21 +413,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void ghCheckUpdate(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
             GitHubCommunitySync.checkLatestRelease(json -> deliverGhCallback(callbackId, json));
         }
 
         @JavascriptInterface
         public void openUrl(String url) {
-            if (url == null) return;
-            String trimmed = url.trim();
-            if (!trimmed.startsWith("https://github.com/")
-                    && !trimmed.startsWith("https://objects.githubusercontent.com/")
-                    && !trimmed.startsWith("https://release-assets.githubusercontent.com/")) {
+            if (!SyncConfig.isAllowedReleaseDownloadUrl(url)) {
                 return;
             }
-            runOnUiThread(() -> {
+            final String safeUrl = url.trim();
+            runSafeUi(() -> {
                 try {
-                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl));
                     startActivity(i);
                 } catch (Exception ignored) {
                     evalToast("امکان باز کردن لینک دانلود وجود ندارد", "warn");
@@ -362,12 +434,21 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void deliverGhCallback(String callbackId, String jsonResult) {
-        if (callbackId == null || !callbackId.matches("^[A-Za-z0-9_]{1,40}$")) return;
-        final String safeJson = jsonResult != null ? jsonResult : "{}";
+    private void runSafeUi(Runnable action) {
+        if (isFinishing() || isDestroyed()) return;
         runOnUiThread(() -> {
-            if (web == null || isFinishing()) return;
-            String encoded = org.json.JSONObject.quote(safeJson);
+            if (!isFinishing() && !isDestroyed()) {
+                action.run();
+            }
+        });
+    }
+
+    private void deliverGhCallback(String callbackId, String jsonResult) {
+        if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
+        final String safeJson = jsonResult != null ? jsonResult : "{}";
+        runSafeUi(() -> {
+            if (web == null) return;
+            String encoded = JSONObject.quote(safeJson);
             web.evaluateJavascript(
                     "window.__ghCallback && window.__ghCallback('" + callbackId + "', " + encoded + ")",
                     null
@@ -396,7 +477,6 @@ public class MainActivity extends Activity {
         web.setVerticalScrollBarEnabled(false);
         web.setHorizontalScrollBarEnabled(false);
         web.setHapticFeedbackEnabled(true);
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
         rootContainer.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -411,7 +491,7 @@ public class MainActivity extends Activity {
         try {
             CookieManager cm = CookieManager.getInstance();
             cm.setAcceptCookie(true);
-            cm.setAcceptThirdPartyCookies(web, true);
+            cm.setAcceptThirdPartyCookies(web, false);
         } catch (Exception ignored) {
         }
 
@@ -419,10 +499,11 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
-        s.setAllowFileAccessFromFileURLs(true);
-        s.setAllowUniversalAccessFromFileURLs(true);
+        // Hardened WebView: block all file:// and universal cross-origin access; serve assets over virtual HTTPS origin
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setSupportZoom(false);
@@ -441,16 +522,45 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                String relAsset = resolveSafeAssetPath(uri);
+                if (relAsset != null) {
+                    try {
+                        InputStream is = getAssets().open(relAsset);
+                        WebResourceResponse resp = new WebResourceResponse(
+                                guessMimeType(relAsset),
+                                "UTF-8",
+                                is
+                        );
+                        resp.setResponseHeaders(Collections.singletonMap(
+                                "X-Content-Type-Options", "nosniff"
+                        ));
+                        return resp;
+                    } catch (Exception ignored) {
+                        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                                Collections.emptyMap(), null);
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if ("http".equals(u.getScheme()) || "https".equals(u.getScheme())) {
+                Uri u = r != null ? r.getUrl() : null;
+                if (u == null) return true;
+                // Keep app navigation strictly confined to our virtual asset origin
+                if (resolveSafeAssetPath(u) != null) {
+                    return false;
+                }
+                String urlStr = u.toString();
+                if (SyncConfig.isAllowedReleaseDownloadUrl(urlStr)) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, u));
                     } catch (Exception ignored) {
                     }
-                    return true;
                 }
-                return false;
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -479,7 +589,7 @@ public class MainActivity extends Activity {
         });
 
         registerPredictiveBack();
-        web.loadUrl("file:///android_asset/index.html");
+        web.loadUrl(VIRTUAL_APP_URL);
     }
 
     @SuppressWarnings("deprecation")
@@ -549,11 +659,11 @@ public class MainActivity extends Activity {
     }
 
     private void handleBackAction() {
-        if (web != null) {
+        if (web != null && !isFinishing() && !isDestroyed()) {
             web.evaluateJavascript(
                     "(window.handleAndroidBack && window.handleAndroidBack()) || (window.onAndroidBack && window.onAndroidBack()) || false",
                     value -> {
-                        if (!"true".equals(value)) {
+                        if (!"true".equals(value) && !isFinishing() && !isDestroyed()) {
                             moveTaskToBack(true);
                         }
                     }
@@ -571,6 +681,8 @@ public class MainActivity extends Activity {
             web.onResume();
             web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll()", null);
         }
+        // Automatically flush any queued offline profile sync once connectivity returns
+        GitHubCommunitySync.retryPendingSyncIfNeeded(this, json -> notifyAutoSync());
     }
 
     @Override
@@ -599,6 +711,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterPredictiveBack();
+        if (fileCb != null) {
+            fileCb.onReceiveValue(null);
+            fileCb = null;
+        }
+        pendingBackupContent = null;
         if (activeInstance.get() == this) {
             activeInstance.clear();
         }
@@ -606,7 +723,15 @@ public class MainActivity extends Activity {
             db.flush();
         }
         if (web != null) {
-            web.destroy();
+            try {
+                web.stopLoading();
+                web.removeJavascriptInterface("AndroidBridge");
+                if (rootContainer != null) {
+                    rootContainer.removeView(web);
+                }
+                web.destroy();
+            } catch (Exception ignored) {
+            }
             web = null;
         }
         super.onDestroy();
@@ -653,8 +778,8 @@ public class MainActivity extends Activity {
                         bos.write(buf, 0, n);
                     }
                     String text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    String quoted = org.json.JSONObject.quote(text);
-                    if (web != null) {
+                    String quoted = JSONObject.quote(text);
+                    if (web != null && !isFinishing() && !isDestroyed()) {
                         web.evaluateJavascript(
                                 "window.APP && APP.importBackupText && APP.importBackupText(" + quoted + ")",
                                 null
@@ -676,9 +801,10 @@ public class MainActivity extends Activity {
     }
 
     private void evalToast(String message, String type) {
-        if (web == null) return;
-        String safeMsg = message.replace("'", "\\'");
-        web.evaluateJavascript("window.showToast && showToast('" + safeMsg + "','" + type + "')", null);
+        if (web == null || isFinishing() || isDestroyed()) return;
+        String safeMsg = JSONObject.quote(message != null ? message : "");
+        String safeType = JSONObject.quote(type != null ? type : "");
+        web.evaluateJavascript("window.showToast && showToast(" + safeMsg + "," + safeType + ")", null);
     }
 
     @SuppressWarnings("deprecation")

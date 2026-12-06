@@ -19,18 +19,28 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class SmartTestDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "smart_test_sheet.db";
     private static final int DB_VERSION = 3;
     private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
+    static final String PRIMARY_DB_KEY = "sts_v5_db";
+    static final String LAST_GOOD_DB_KEY = "sts_v5_db_last_good";
 
     private static SmartTestDatabase instance;
     private final Context appContext;
     private final SharedPreferences mirrorPrefs;
-    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "sts-sqlite-worker");
+        t.setDaemon(true);
+        return t;
+    });
     private final Object dbLock = new Object();
     private final ConcurrentHashMap<String, String> kvCache = new ConcurrentHashMap<>();
+    private final AtomicReference<String> pendingV5Payload = new AtomicReference<>(null);
+    private final AtomicBoolean v5SyncScheduled = new AtomicBoolean(false);
     private volatile boolean cacheLoaded = false;
 
     public static synchronized SmartTestDatabase getInstance(Context context) {
@@ -177,18 +187,24 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             } catch (Exception ignored) {
             }
 
-            // Ensure mirrorPrefs and SQLite are mutually synced
+            // Ensure mirrorPrefs and SQLite are mutually synced in a single fast transaction
             try {
                 SharedPreferences.Editor editor = mirrorPrefs.edit();
                 SQLiteDatabase db = getWritableDatabase();
                 long now = System.currentTimeMillis();
-                for (Map.Entry<String, String> e : kvCache.entrySet()) {
-                    editor.putString(e.getKey(), e.getValue());
-                    ContentValues cv = new ContentValues();
-                    cv.put("k", e.getKey());
-                    cv.put("v", e.getValue());
-                    cv.put("updated_at", now);
-                    db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                db.beginTransaction();
+                try {
+                    for (Map.Entry<String, String> e : kvCache.entrySet()) {
+                        editor.putString(e.getKey(), e.getValue());
+                        ContentValues cv = new ContentValues();
+                        cv.put("k", e.getKey());
+                        cv.put("v", e.getValue());
+                        cv.put("updated_at", now);
+                        db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
                 }
                 editor.apply();
             } catch (Exception ignored) {
@@ -198,12 +214,34 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         }
     }
 
+    private static boolean isValidJsonObject(String raw) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+        try {
+            new JSONObject(trimmed);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public String getKv(String key) {
         if (key == null || key.isEmpty()) return null;
         ensureCacheLoaded();
         String val = kvCache.get(key);
-        if (val != null) return val;
-        return mirrorPrefs.getString(key, null);
+        if (val == null) {
+            val = mirrorPrefs.getString(key, null);
+        }
+        // Auto-recover from rolling last-known-good snapshot if primary DB JSON was ever corrupted
+        if (PRIMARY_DB_KEY.equals(key) && val != null && !isValidJsonObject(val)) {
+            String backup = kvCache.get(LAST_GOOD_DB_KEY);
+            if (backup == null) backup = mirrorPrefs.getString(LAST_GOOD_DB_KEY, null);
+            if (isValidJsonObject(backup)) {
+                return backup;
+            }
+        }
+        return val;
     }
 
     public String getAllKvJson() {
@@ -211,7 +249,9 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         JSONObject obj = new JSONObject();
         for (Map.Entry<String, String> entry : kvCache.entrySet()) {
             try {
-                obj.put(entry.getKey(), entry.getValue());
+                if (LAST_GOOD_DB_KEY.equals(entry.getKey())) continue;
+                String v = PRIMARY_DB_KEY.equals(entry.getKey()) ? getKv(PRIMARY_DB_KEY) : entry.getValue();
+                if (v != null) obj.put(entry.getKey(), v);
             } catch (Exception ignored) {
             }
         }
@@ -221,36 +261,84 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
     public void putKv(final String key, final String value) {
         if (key == null || value == null) return;
         ensureCacheLoaded();
+
+        // Reject corrupt/truncated JSON writes to primary DB so good user data is never destroyed
+        if (PRIMARY_DB_KEY.equals(key) && !isValidJsonObject(value)) {
+            return;
+        }
+
         String prev = kvCache.put(key, value);
+        if (PRIMARY_DB_KEY.equals(key)) {
+            kvCache.put(LAST_GOOD_DB_KEY, value);
+        }
 
         // Synchronous mirror to SharedPreferences + SQLite app_kv so data is NEVER lost on immediate app exit
         try {
-            mirrorPrefs.edit().putString(key, value).commit();
+            SharedPreferences.Editor ed = mirrorPrefs.edit().putString(key, value);
+            if (PRIMARY_DB_KEY.equals(key)) {
+                ed.putString(LAST_GOOD_DB_KEY, value);
+            }
+            ed.commit();
         } catch (Exception ignored) {
         }
 
         synchronized (dbLock) {
             try {
                 SQLiteDatabase db = getWritableDatabase();
-                ContentValues cv = new ContentValues();
-                cv.put("k", key);
-                cv.put("v", value);
-                cv.put("updated_at", System.currentTimeMillis());
-                db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                long now = System.currentTimeMillis();
+                db.beginTransaction();
+                try {
+                    ContentValues cv = new ContentValues();
+                    cv.put("k", key);
+                    cv.put("v", value);
+                    cv.put("updated_at", now);
+                    db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    if (PRIMARY_DB_KEY.equals(key)) {
+                        ContentValues bcv = new ContentValues();
+                        bcv.put("k", LAST_GOOD_DB_KEY);
+                        bcv.put("v", value);
+                        bcv.put("updated_at", now);
+                        db.insertWithOnConflict("app_kv", null, bcv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
             } catch (Exception ignored) {
             }
         }
 
         if (value.equals(prev)) return;
 
-        dbExecutor.execute(() -> {
-            if ("sts_v5_db".equals(key)) {
-                syncV5NormalizedTables(value);
-            } else if ("sts_cat_v1".equals(key) || "sts_hist_v1".equals(key)
-                    || "sts_pl_v1".equals(key) || "sts_m3_v1".equals(key)) {
-                syncNormalizedTable(key, value);
+        if (PRIMARY_DB_KEY.equals(key)) {
+            // Coalesce rapid successive writes into a single normalized SQLite update
+            pendingV5Payload.set(value);
+            if (v5SyncScheduled.compareAndSet(false, true)) {
+                dbExecutor.execute(() -> {
+                    try {
+                        String latest;
+                        while ((latest = pendingV5Payload.getAndSet(null)) != null) {
+                            syncV5NormalizedTables(latest);
+                        }
+                    } finally {
+                        v5SyncScheduled.set(false);
+                        if (pendingV5Payload.get() != null && v5SyncScheduled.compareAndSet(false, true)) {
+                            dbExecutor.execute(() -> {
+                                try {
+                                    String extra = pendingV5Payload.getAndSet(null);
+                                    if (extra != null) syncV5NormalizedTables(extra);
+                                } finally {
+                                    v5SyncScheduled.set(false);
+                                }
+                            });
+                        }
+                    }
+                });
             }
-        });
+        } else if ("sts_cat_v1".equals(key) || "sts_hist_v1".equals(key)
+                || "sts_pl_v1".equals(key) || "sts_m3_v1".equals(key)) {
+            dbExecutor.execute(() -> syncNormalizedTable(key, value));
+        }
     }
 
     public void removeKv(final String key) {

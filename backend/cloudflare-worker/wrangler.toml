@@ -1,0 +1,9 @@
+name = "smart-test-sync-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_REPO_OWNER = "parsa-pag"
+GITHUB_REPO_NAME = "Smart-test"
+GITHUB_DATA_BRANCH = "main"
+GITHUB_USERS_DIR = "community_users"

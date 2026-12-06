@@ -7,11 +7,12 @@ on:
       - master
     paths-ignore:
       - 'community_users/**'
+      - 'backend/**'
       - 'README.md'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v5.1 - leave empty for auto versionName)'
+        description: 'Release tag (e.g. v5.3 - leave empty for auto versionName)'
         required: false
         default: ''
         type: string
@@ -25,7 +26,7 @@ concurrency:
 
 jobs:
   release:
-    name: Build Universal APK & Publish GitHub Release
+    name: Test, Build Universal APK & Publish GitHub Release
     runs-on: ubuntu-latest
 
     steps:
@@ -84,34 +85,26 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Prepare online sync environment
+      - name: Prepare secure release sync environment (no PAT embedded in APK)
         id: sync_env
         env:
-          T1: ${{ secrets.APP_GITHUB_SYNC_TOKEN }}
-          T2: ${{ secrets.GH_SYNC_TOKEN }}
-          T3: ${{ secrets.SYNC_TOKEN }}
-          T4: ${{ secrets.COMMUNITY_SYNC_TOKEN }}
-          T5: ${{ secrets.PAT_TOKEN }}
-          T6: ${{ secrets.GH_TOKEN }}
-          T7: ${{ secrets.ACCESS_TOKEN }}
-          T8: ${{ secrets.TOKEN }}
+          CFG_BACKEND_URL: ${{ secrets.SYNC_BACKEND_URL || vars.SYNC_BACKEND_URL }}
         run: |
-          RAW_TOKEN="${T1:-${T2:-${T3:-${T4:-${T5:-${T6:-${T7:-${T8:-}}}}}}}}"
-          CLEAN_TOKEN="$(printf '%s' "$RAW_TOKEN" | tr -d '\r\n ' | sed -E 's/^["'"'"']+//; s/["'"'"']+$//')"
-          if [ -n "$CLEAN_TOKEN" ] && [ "$CLEAN_TOKEN" != "GITHUB_SYNC_TOKEN_DEFAULT_VALUE" ]; then
-            printf 'GITHUB_SYNC_TOKEN=%s\n' "$CLEAN_TOKEN" > .env
-            echo "status=فعال ✓" >> "$GITHUB_OUTPUT"
-            echo "Configured .env with GitHub Actions sync token (length=${#CLEAN_TOKEN})"
-          elif [ -f .env.example ]; then
-            cp .env.example .env
-            echo "status=غیرفعال (توکن APP_GITHUB_SYNC_TOKEN در GitHub Secrets تنظیم نشده)" >> "$GITHUB_OUTPUT"
-            echo "::warning::No GitHub Actions sync secret found. Add APP_GITHUB_SYNC_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions."
-          else
-            printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n' > .env
-            echo "status=غیرفعال" >> "$GITHUB_OUTPUT"
-          fi
+          CLEAN_URL="$(printf '%s' "${CFG_BACKEND_URL}" | tr -d '\r\n ' | sed -E 's/^["'"'"']+//; s/["'"'"']+$//')"
+          {
+            if [ -n "$CLEAN_URL" ] && printf '%s' "$CLEAN_URL" | grep -qE '^https://'; then
+              printf 'SYNC_BACKEND_URL=%s\n' "$CLEAN_URL"
+              echo "status=فعال از طریق سرور امن (بدون توکن در APK) ✓" >> "$GITHUB_OUTPUT"
+            else
+              printf 'SYNC_BACKEND_URL=SYNC_BACKEND_URL_DEFAULT_VALUE\n'
+              echo "status=فقط خواندن لیست عمومی (برای انتشار آنلاین امن، SYNC_BACKEND_URL را تنظیم کنید)" >> "$GITHUB_OUTPUT"
+            fi
+            # Security mandate: NEVER embed a personal GitHub PAT inside public Release APKs
+            printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n'
+          } > .env
 
-      - name: Prepare consistent signing keystore
+      - name: Prepare consistent signing keystore (fail-safe — never random)
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -126,15 +119,18 @@ jobs:
               echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
               echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
               echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
-              echo "Signing mode: custom release keystore"
+              echo "mode=custom release keystore" >> "$GITHUB_OUTPUT"
               SIGNED_OK=1
+            else
+              echo "::error::Provided KEYSTORE_BASE64 / STORE_PASSWORD failed verification. Aborting to protect update compatibility."
+              exit 1
             fi
           fi
 
           if [ "$SIGNED_OK" -eq 0 ] && [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
             tr -d '\n\r ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore" || true
             if keytool -list -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android >/dev/null 2>&1; then
-              echo "Signing mode: repository consistent keystore"
+              echo "mode=consistent repository keystore" >> "$GITHUB_OUTPUT"
               SIGNED_OK=1
             else
               rm -f "${GITHUB_WORKSPACE}/debug.keystore"
@@ -142,24 +138,18 @@ jobs:
           fi
 
           if [ "$SIGNED_OK" -eq 0 ]; then
-            TEMP_PASS=$(openssl rand -hex 16)
-            rm -f "$KEYSTORE_FILE"
-            keytool -genkeypair -noprompt \
-              -keystore "$KEYSTORE_FILE" \
-              -alias upload \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$TEMP_PASS" -keypass "$TEMP_PASS" \
-              -dname "CN=SmartTestSheet, O=SmartTestSheet, C=IR"
-            echo "STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
-            echo "Signing mode: generated fallback keystore"
+            echo "::error::No consistent signing keystore available! Configure KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets or keep debug.keystore.base64 intact. Refusing to generate a random keystore that breaks in-place updates."
+            exit 1
           fi
+
+      - name: Run unit & Robolectric tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Universal Release APK & AAB
         run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
-      - name: Verify Universal APK signature
+      - name: Verify Universal APK signature & compute SHA-256 checksum
+        id: verify_apk
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK_PATH"
@@ -167,14 +157,20 @@ jobs:
           if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
             "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH"
           fi
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Universal APK SHA-256: ${APK_SHA256}"
           ls -lh "$APK_PATH"
 
       - name: Prepare release artifacts
         env:
           TAG: ${{ steps.tag.outputs.name }}
+          APK_SHA256: ${{ steps.verify_apk.outputs.sha256 }}
         run: |
           mkdir -p release-artifacts
-          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/SmartTestSheet-${TAG}-universal.apk"
+          APK_OUT="release-artifacts/SmartTestSheet-${TAG}-universal.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          printf '%s  SmartTestSheet-%s-universal.apk\n' "$APK_SHA256" "$TAG" > "${APK_OUT}.sha256"
           if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
             cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
           fi
@@ -199,14 +195,18 @@ jobs:
           body: |
             نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }} • Build ${{ steps.tag.outputs.version_code }})
 
+            - **مخزن رسمی:** `parsa-pag/Smart-test`
             - **نصب و آپدیت بدون حذف نسخه قبلی:** بله (امضای ثابت و افزایش خودکار VersionCode)
             - **همگام‌سازی آنلاین کاربران:** ${{ steps.sync_env.outputs.status }}
+            - **SHA-256:** `${{ steps.verify_apk.outputs.sha256 }}`
 
             ### فایل‌های قابل دانلود:
             - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی، سامسونگ، شیائومی/پوکو و ...)
+            - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk.sha256`** — فایل بررسی اصالت SHA-256
             - **`SmartTestSheet-${{ steps.tag.outputs.name }}.aab`** — بسته استاندارد انتشار در مارکت‌ها
             - **`Smart-Test-Sheet-${{ steps.tag.outputs.name }}.html`** — نسخه مستقل وب/آفلاین
           files: |
             release-artifacts/*.apk
+            release-artifacts/*.sha256
             release-artifacts/*.aab
             release-artifacts/*.html

@@ -15,7 +15,7 @@ android {
         versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "5.2"
 
         buildConfigField("String", "GITHUB_REPO_OWNER", "\"parsa-pag\"")
-        buildConfigField("String", "GITHUB_REPO_NAME", "\"Advanced-test-sheet\"")
+        buildConfigField("String", "GITHUB_REPO_NAME", "\"Smart-test\"")
         buildConfigField("String", "GITHUB_DATA_BRANCH", "\"main\"")
         buildConfigField("String", "GITHUB_USERS_DIR", "\"community_users\"")
     }
@@ -98,6 +98,16 @@ android {
         includeInApk = false
         includeInBundle = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.core)
 }
 
 secrets {

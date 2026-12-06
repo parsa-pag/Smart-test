@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: sync-community-leaderboard
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   aggregate:
@@ -25,36 +25,90 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Aggregate and rank users by study hours
+      - name: Aggregate, validate, deduplicate, and rank users
         run: |
           python3 - <<'PY'
-          import glob, json, os, time
+          import glob, hashlib, json, math, os, re, time
 
-          users = []
+          SAFE_UID = re.compile(r'^u_[A-Za-z0-9_-]{3,48}$')
+
+          def git_blob_sha(raw_bytes: bytes) -> str:
+              header = f'blob {len(raw_bytes)}\0'.encode('utf-8')
+              return hashlib.sha1(header + raw_bytes).hexdigest()
+
+          def clamp_num(v, lo, hi, default=0.0):
+              try:
+                  n = float(v)
+                  if not math.isfinite(n):
+                      return default
+                  return max(lo, min(hi, n))
+              except Exception:
+                  return default
+
+          users_by_id = {}
+          skipped = 0
+
           for path in sorted(glob.glob('community_users/*.json')):
               name = os.path.basename(path)
               if name.startswith('_'):
                   continue
               try:
-                  with open(path, 'r', encoding='utf-8') as f:
-                      data = json.load(f)
-                  if isinstance(data, dict) and data.get('userId') and data.get('displayName'):
-                      users.append(data)
+                  with open(path, 'rb') as f:
+                      raw_bytes = f.read()
+                  data = json.loads(raw_bytes.decode('utf-8'))
+                  if not isinstance(data, dict):
+                      skipped += 1
+                      continue
+                  uid = str(data.get('userId') or '').strip()
+                  display_name = str(data.get('displayName') or '').strip()
+                  if not SAFE_UID.match(uid) or len(display_name) < 1:
+                      skipped += 1
+                      continue
+
+                  # Strip private ownership/bio metadata from public aggregated index
+                  data.pop('ownerHash', None)
+                  data.pop('bio', None)
+
+                  stats = data.get('stats')
+                  if not isinstance(stats, dict):
+                      stats = {}
+                      data['stats'] = stats
+                  today_sec = int(round(clamp_num(stats.get('todayStudySec', 0), 0, 86400, 0)))
+                  week_sec = max(today_sec, int(round(clamp_num(stats.get('weekStudySec', 0), 0, 7 * 86400, 0))))
+                  total_sec = max(week_sec, int(round(clamp_num(stats.get('totalStudySec', 0), 0, 100_000_000, 0))))
+                  stats['todayStudySec'] = today_sec
+                  stats['weekStudySec'] = week_sec
+                  stats['totalStudySec'] = total_sec
+
+                  data['_sha'] = git_blob_sha(raw_bytes)
+                  updated_at = int(clamp_num(data.get('updatedAt', 0), 0, 10**15, 0))
+                  data['updatedAt'] = updated_at
+
+                  prev = users_by_id.get(uid)
+                  if prev is None or updated_at >= int(prev.get('updatedAt', 0)):
+                      users_by_id[uid] = data
               except Exception as exc:
+                  skipped += 1
                   print(f'Skipping {path}: {exc}')
 
+          users = list(users_by_id.values())
+          # Deterministic cross-device sort order matching GitHubCommunitySync.java
           users.sort(
               key=lambda u: (
-                  float((u.get('stats') or {}).get('totalStudySec', 0) or 0),
-                  float((u.get('stats') or {}).get('weekStudySec', 0) or 0),
-                  int(u.get('updatedAt', 0) or 0)
-              ),
-              reverse=True
+                  -int((u.get('stats') or {}).get('totalStudySec', 0)),
+                  -int((u.get('stats') or {}).get('weekStudySec', 0)),
+                  -int((u.get('stats') or {}).get('todayStudySec', 0)),
+                  -int(u.get('updatedAt', 0)),
+                  str(u.get('userId', ''))
+              )
           )
 
           payload = {
-              'version': 1,
+              'version': 2,
+              'repo': 'parsa-pag/Smart-test',
               'updatedAt': int(time.time() * 1000),
               'count': len(users),
               'users': users
@@ -64,17 +118,25 @@ jobs:
           with open('community_users/_index.json', 'w', encoding='utf-8') as f:
               json.dump(payload, f, ensure_ascii=False, separators=(',', ':'))
 
-          print(f'Aggregated {len(users)} community users.')
+          print(f'Aggregated {len(users)} valid users (skipped {skipped}).')
           PY
 
-      - name: Commit updated leaderboard index
+      - name: Commit updated leaderboard index safely
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add community_users/_index.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(community): update ranked users index [skip ci]"
-            git push
-          else
+          if git diff --cached --quiet; then
             echo "No leaderboard changes to commit."
+            exit 0
           fi
+          git commit -m "chore(community): update ranked users index [skip ci]"
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            echo "Push conflict on attempt ${attempt}, rebasing..."
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+          done
+          echo "::error::Failed to push updated leaderboard index after 3 attempts"
+          exit 1

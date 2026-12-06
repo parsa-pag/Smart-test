@@ -1591,7 +1591,7 @@ const COMMUNITY = {
       const raw = abCall('ghConfig');
       if (raw) return JSON.parse(raw);
     } catch(e) {}
-    return { owner: 'parsa-pag', repo: 'Advanced-test-sheet', branch: 'main', dir: 'community_users', writeEnabled: false };
+    return { owner: 'parsa-pag', repo: 'Smart-test', branch: 'main', dir: 'community_users', writeEnabled: false, syncMode: 'readonly' };
   },
   ensureUserId() {
     if (!DB.profile.userId || !/^u_[A-Za-z0-9_-]{3,48}$/.test(DB.profile.userId)) {
@@ -1698,7 +1698,6 @@ const COMMUNITY = {
       const cat = getCategory(t.catId);
       return {
         title: String(t.title || '').slice(0, 70),
-        desc: String(t.desc || '').slice(0, 100),
         catName: cat ? String(cat.name).slice(0, 30) : '',
         catColor: cat ? safeColor(cat.color, '#94a3b8') : '#94a3b8',
         actType: t.actType || 'study',
@@ -1740,7 +1739,6 @@ const COMMUNITY = {
       userId: uidStr,
       displayName: String(p.displayName || '').trim().slice(0, 48),
       goal: String(p.goal || '').trim().slice(0, 56),
-      bio: String(p.bio || '').trim().slice(0, 140),
       avatar: String(p.avatar || '🎓').slice(0, 6),
       registeredAt: p.registeredAt || now,
       updatedAt: now,
@@ -1815,7 +1813,14 @@ const COMMUNITY = {
       if (UI.usersSort === 'exam') return s.avgExamPct !== null && s.avgExamPct !== undefined ? s.avgExamPct : -999;
       return s.totalStudySec || 0;
     };
-    arr.sort((a, b) => metric(b) - metric(a) || ((b.stats && b.stats.totalStudySec) || 0) - ((a.stats && a.stats.totalStudySec) || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    arr.sort((a, b) =>
+      metric(b) - metric(a) ||
+      ((b.stats && b.stats.totalStudySec) || 0) - ((a.stats && a.stats.totalStudySec) || 0) ||
+      ((b.stats && b.stats.weekStudySec) || 0) - ((a.stats && a.stats.weekStudySec) || 0) ||
+      ((b.stats && b.stats.todayStudySec) || 0) - ((a.stats && a.stats.todayStudySec) || 0) ||
+      (b.updatedAt || 0) - (a.updatedAt || 0) ||
+      String(a.userId || '').localeCompare(String(b.userId || ''))
+    );
     return arr;
   },
   fetchAll(silent=false) {
@@ -1886,13 +1891,24 @@ const COMMUNITY = {
       if (res && res.ok) {
         DB.profile.lastSyncedAt = res.syncedAt || Date.now();
         DB.profile.syncState = 'synced';
+        UI.usersError = '';
         saveDB();
-        if (!silent) toast('اطلاعات تو با موفقیت در گیت‌هاب ثبت و آنلاین شد ✓', 'ok');
+        if (!silent) toast('اطلاعات تو با موفقیت در مخزن آنلاین ثبت شد ✓', 'ok');
         COMMUNITY.fetchAll(true);
       } else {
-        DB.profile.syncState = (res && res.code === 'NO_TOKEN') ? 'needs_token' : 'error';
+        const code = (res && res.code) || '';
+        if (code === 'BACKEND_REQUIRED' || code === 'NO_TOKEN') {
+          DB.profile.syncState = 'needs_backend';
+        } else if (code === 'OWNERSHIP_MISMATCH') {
+          DB.profile.syncState = 'conflict';
+        } else if (res && res.queued) {
+          DB.profile.syncState = 'queued';
+        } else {
+          DB.profile.syncState = 'error';
+        }
+        UI.usersError = (res && res.error) || 'همگام‌سازی آنلاین ناموفق بود';
         saveDB();
-        if (!silent) toast((res && res.error) || 'همگام‌سازی آنلاین ناموفق بود', 'warn');
+        if (!silent) toast(UI.usersError, 'warn');
       }
       if (UI.tab === 'users') renderAll(true);
     };
@@ -3452,12 +3468,17 @@ function renderUsersTab() {
     return `${fmtHours(s.totalStudySec || 0)} س`;
   };
 
+  const hasPendingOffline = !!(AB && typeof AB.ghHasPendingSync === 'function' && abCall('ghHasPendingSync'));
   const syncStatusPill = p.registered
-    ? (p.syncState === 'synced'
+    ? (p.syncState === 'synced' && !hasPendingOffline
       ? `<span class="sync-pill live">● همگام‌سازی آنلاین فعال</span>`
-      : (p.syncState === 'needs_token'
-        ? `<span class="sync-pill local">⚠ ذخیره محلی (نیاز به توکن گیت‌هاب)</span>`
-        : `<span class="sync-pill">☁ آماده همگام‌سازی</span>`))
+      : (p.syncState === 'queued' || hasPendingOffline
+        ? `<span class="sync-pill local">⏳ در صف ارسال خودکار (آفلاین)</span>`
+        : (p.syncState === 'needs_backend' || p.syncState === 'needs_token'
+          ? `<span class="sync-pill local">⚠ ذخیره محلی (نیاز به تنظیم سرور همگام‌سازی)</span>`
+          : (p.syncState === 'conflict'
+            ? `<span class="sync-pill local">🔒 شناسه متعلق به دستگاه دیگر</span>`
+            : `<span class="sync-pill">☁ آماده همگام‌سازی</span>`))))
     : `<span class="sync-pill">عضویت رایگان</span>`;
 
   return `
@@ -3531,9 +3552,9 @@ function renderUsersTab() {
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.quickRegisterUser()">🚀 ثبت نام و ورود به لیست کاربران</button>
       `}
-      ${p.syncState === 'needs_token' ? `
+      ${(p.syncState === 'needs_backend' || p.syncState === 'needs_token') ? `
         <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
-          💡 برای انتشار آنلاین پروفایل کاربران در نسخه گیت‌هاب، مدیر پروژه باید در مخزن گیت‌هاب مسیر <b>Settings ← Secrets and variables ← Actions</b> یک Secret با نام <b>APP_GITHUB_SYNC_TOKEN</b> (دارای دسترسی Contents: Read &amp; Write) اضافه کند و دوباره بیلد بگیرد. (در AI Studio نام Secret برابر <b>GITHUB_SYNC_TOKEN</b> است).
+          💡 برای انتشار امن پروفایل در نسخه Release بدون قرار دادن توکن شخصی داخل APK، مدیر پروژه باید سرویس واسط <b>SYNC_BACKEND_URL</b> (در پوشه <code>backend/cloudflare-worker</code>) را راه‌اندازی و در تنظیمات بیلد ثبت کند. پروفایل تو امن روی گوشی ذخیره شده و مشاهده جدول رتبه‌بندی همیشه فعال است.
         </div>
       ` : ''}
       ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:#fca5a5">⚠ ${esc(UI.usersError)}</div>` : ''}
@@ -4255,6 +4276,8 @@ function renderSettingsView() {
         <div class="xs" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border-soft);line-height:1.8">
           ${UI.updateInfo.ok ? (UI.updateInfo.hasUpdate
             ? `<div>🎉 نسخه جدید <b>${esc(UI.updateInfo.latestTag)}</b> آماده دانلود است! (نسخه فعلی: v${esc(UI.updateInfo.currentVersion)})</div>
+               ${UI.updateInfo.apkName ? `<div class="muted" style="margin-top:4px">📦 فایل یونیورسال: <span class="num">${esc(UI.updateInfo.apkName)}</span></div>` : ''}
+               ${UI.updateInfo.expectedSha256 ? `<div class="muted num" style="margin-top:2px;word-break:break-all;font-size:10.5px">🔐 SHA-256: ${esc(UI.updateInfo.expectedSha256)}</div>` : ''}
                <button class="btn btn-sm btn-primary btn-full" style="margin-top:8px" onclick="APP.downloadUpdate()">⬇️ دانلود و نصب آپدیت (بدون حذف اطلاعات)</button>`
             : `<div>✅ برنامه تو به‌روز است! آخرین نسخه منتشرشده: <b>${esc(UI.updateInfo.latestTag || ('v' + UI.updateInfo.currentVersion))}</b></div>`
           ) : `<div style="color:#fca5a5">⚠ ${esc(UI.updateInfo.error || 'بررسی نسخه جدید ناموفق بود')}</div>`}
@@ -5508,12 +5531,30 @@ window.APP = {
       .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
       .then(rel => {
         const tag = rel.tag_name || '';
-        const asset = (rel.assets || []).find(a => (a.name || '').toLowerCase().endsWith('.apk'));
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const apks = assets.filter(a => {
+          const n = (a.name || '').toLowerCase();
+          return n.endsWith('.apk') && !n.includes('debug');
+        });
+        const asset = apks.find(a => (a.name || '').toLowerCase().includes('universal')) || apks[0] || null;
+        const curVer = String(cfg.versionName || '5.2').replace(/^v/i, '');
+        const tagVer = String(tag).replace(/^v/i, '');
+        const cmpVer = (a, b) => {
+          const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number);
+          const pb = b.split(/[^0-9]+/).filter(Boolean).map(Number);
+          for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const d = (pa[i] || 0) - (pb[i] || 0);
+            if (d !== 0) return d;
+          }
+          return 0;
+        };
+        const hasUpdate = !!tagVer && cmpVer(tagVer, curVer) > 0;
         onDone({
           ok: true,
-          currentVersion: cfg.versionName || '5.2',
+          currentVersion: curVer,
           latestTag: tag,
-          hasUpdate: true,
+          hasUpdate,
+          apkName: asset ? asset.name : '',
           apkUrl: asset ? asset.browser_download_url : '',
           releaseUrl: rel.html_url || `https://github.com/${cfg.owner}/${cfg.repo}/releases/latest`
         });
