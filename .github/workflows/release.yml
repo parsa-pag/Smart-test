@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   release:
-    name: Test, Build Universal APK & Publish GitHub Release
+    name: Test, Sign & Publish Universal Release (APK + AAB)
     runs-on: ubuntu-latest
 
     steps:
@@ -63,7 +63,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Ensure Android SDK 35 & Licenses
+      - name: Ensure Android SDK 35 & Build-Tools
         run: |
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
@@ -103,86 +103,54 @@ jobs:
             printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n'
           } > .env
 
-      - name: Prepare consistent signing keystore (fail-safe — never random)
+      - name: Validate & prepare permanent release keystore (strict — never generates or falls back)
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 }}
+          OUT_KEYSTORE_PATH: ${{ runner.temp }}/sts-ci-upload-key.jks
+        run: bash scripts/prepare-release-signing.sh
+
+      - name: Run unit & Robolectric tests (isolated debug config)
         run: |
-          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
-          SIGNED_OK=0
-
-          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
-            printf '%s' "${KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE" || true
-            if keytool -list -keystore "$KEYSTORE_FILE" -storepass "${SECRET_STORE_PASSWORD}" >/dev/null 2>&1; then
-              echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
-              echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
-              echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
-              echo "mode=custom release keystore" >> "$GITHUB_OUTPUT"
-              SIGNED_OK=1
-            else
-              echo "::error::Provided KEYSTORE_BASE64 / STORE_PASSWORD failed verification. Aborting to protect update compatibility."
-              exit 1
-            fi
+          if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+            tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore"
           fi
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace
+          # Remove debug.keystore immediately so Release builds can NEVER fall back to debug signing
+          rm -f "${GITHUB_WORKSPACE}/debug.keystore"
 
-          if [ "$SIGNED_OK" -eq 0 ] && [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
-            tr -d '\n\r ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore" || true
-            if keytool -list -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android >/dev/null 2>&1; then
-              echo "mode=consistent repository keystore" >> "$GITHUB_OUTPUT"
-              SIGNED_OK=1
-            else
-              rm -f "${GITHUB_WORKSPACE}/debug.keystore"
-            fi
-          fi
-
-          if [ "$SIGNED_OK" -eq 0 ]; then
-            echo "::error::No consistent signing keystore available! Configure KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets or keep debug.keystore.base64 intact. Refusing to generate a random keystore that breaks in-place updates."
-            exit 1
-          fi
-
-      - name: Run unit & Robolectric tests
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Build Universal Release APK & AAB
+      - name: Build signed Universal Release APK & AAB
         run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
-      - name: Verify Universal APK signature & compute SHA-256 checksum
+      - name: Verify Universal APK & AAB signatures and SHA-256 certificate fingerprint
         id: verify_apk
-        run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          test -f "$APK_PATH"
-          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
-            "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH"
-          fi
-          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
-          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "Universal APK SHA-256: ${APK_SHA256}"
-          ls -lh "$APK_PATH"
+        env:
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 || vars.RELEASE_CERT_SHA256 }}
+        run: bash scripts/verify-release-artifacts.sh app/build/outputs/apk/release/app-release.apk app/build/outputs/bundle/release/app-release.aab
 
       - name: Prepare release artifacts
         env:
           TAG: ${{ steps.tag.outputs.name }}
-          APK_SHA256: ${{ steps.verify_apk.outputs.sha256 }}
+          APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
         run: |
           mkdir -p release-artifacts
           APK_OUT="release-artifacts/SmartTestSheet-${TAG}-universal.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           printf '%s  SmartTestSheet-%s-universal.apk\n' "$APK_SHA256" "$TAG" > "${APK_OUT}.sha256"
-          if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
-            cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
-          fi
+          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
           if [ -f app/src/main/assets/index.html ]; then
             cp app/src/main/assets/index.html "release-artifacts/Smart-Test-Sheet-${TAG}.html"
           fi
           ls -lh release-artifacts/
 
-      - name: Clean up temporary secrets and keystores
+      - name: Clean up temporary keystores and environment files
         if: always()
         run: |
-          rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks" "${GITHUB_WORKSPACE}/debug.keystore" "${GITHUB_WORKSPACE}/.env"
+          rm -f "${RUNNER_TEMP}/sts-ci-upload-key.jks" "${GITHUB_WORKSPACE}/my-upload-key.jks" "${GITHUB_WORKSPACE}/debug.keystore" "${GITHUB_WORKSPACE}/.env"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -196,12 +164,13 @@ jobs:
             نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }} • Build ${{ steps.tag.outputs.version_code }})
 
             - **مخزن رسمی:** `parsa-pag/Smart-test`
-            - **نصب و آپدیت بدون حذف نسخه قبلی:** بله (امضای ثابت و افزایش خودکار VersionCode)
+            - **نصب و آپدیت بدون حذف نسخه قبلی:** بله (امضای دائمی اختصاصی Release و افزایش خودکار VersionCode)
             - **همگام‌سازی آنلاین کاربران:** ${{ steps.sync_env.outputs.status }}
-            - **SHA-256:** `${{ steps.verify_apk.outputs.sha256 }}`
+            - **Signing Certificate SHA-256:** `${{ steps.verify_apk.outputs.cert_sha256 }}`
+            - **SHA-256:** `${{ steps.verify_apk.outputs.apk_sha256 }}`
 
             ### فایل‌های قابل دانلود:
-            - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی، سامسونگ، شیائومی/پوکو و ...)
+            - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی)
             - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk.sha256`** — فایل بررسی اصالت SHA-256
             - **`SmartTestSheet-${{ steps.tag.outputs.name }}.aab`** — بسته استاندارد انتشار در مارکت‌ها
             - **`Smart-Test-Sheet-${{ steps.tag.outputs.name }}.html`** — نسخه مستقل وب/آفلاین

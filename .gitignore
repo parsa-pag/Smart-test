@@ -17,3 +17,11 @@ local.properties
 .env
 debug.keystore
 *.jks
+*.keystore
+*.p12
+*.pk8
+*.b64
+release-keystore*
+upload-keystore*
+my-upload-key*
+
