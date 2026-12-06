@@ -1,0 +1,423 @@
+package com.smarttestsheet.app;
+
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.HttpsURLConnection;
+
+/**
+ * Native GitHub-backed community leaderboard sync engine.
+ * Keeps GITHUB_SYNC_TOKEN strictly inside native code (never exposed to WebView JS)
+ * and communicates exclusively over HTTPS with api.github.com and raw.githubusercontent.com.
+ */
+public final class GitHubCommunitySync {
+    public interface Callback {
+        void onResult(String jsonResult);
+    }
+
+    private static final String API_HOST = "https://api.github.com";
+    private static final String RAW_HOST = "https://raw.githubusercontent.com";
+    private static final String DEFAULT_TOKEN_PLACEHOLDER = "GITHUB_SYNC_TOKEN_DEFAULT_VALUE";
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
+    private static final Pattern SAFE_USER_ID = Pattern.compile("^u_[A-Za-z0-9_-]{3,48}$");
+    private static final Pattern SAFE_USER_FILE = Pattern.compile("^u_[A-Za-z0-9_-]{3,48}\\.json$");
+    private static final int CONNECT_TIMEOUT_MS = 12000;
+    private static final int READ_TIMEOUT_MS = 15000;
+    private static final int MAX_PROFILE_BYTES = 180 * 1024;
+    private static final int MAX_INDIVIDUAL_FETCHES = 40;
+
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "sts-github-sync");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private GitHubCommunitySync() {}
+
+    private static String safeOwner() {
+        String v = BuildConfig.GITHUB_REPO_OWNER;
+        return (v != null && SAFE_SEGMENT.matcher(v).matches()) ? v : "parsa-pag";
+    }
+
+    private static String safeRepo() {
+        String v = BuildConfig.GITHUB_REPO_NAME;
+        return (v != null && SAFE_SEGMENT.matcher(v).matches()) ? v : "Advanced-test-sheet";
+    }
+
+    private static String safeBranch() {
+        String v = BuildConfig.GITHUB_DATA_BRANCH;
+        return (v != null && SAFE_SEGMENT.matcher(v).matches()) ? v : "main";
+    }
+
+    private static String safeUsersDir() {
+        String v = BuildConfig.GITHUB_USERS_DIR;
+        return (v != null && SAFE_SEGMENT.matcher(v).matches()) ? v : "community_users";
+    }
+
+    private static String resolveToken() {
+        String raw = BuildConfig.GITHUB_SYNC_TOKEN;
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || DEFAULT_TOKEN_PLACEHOLDER.equals(trimmed)) {
+            return "";
+        }
+        return trimmed;
+    }
+
+    public static boolean isWriteConfigured() {
+        return !resolveToken().isEmpty();
+    }
+
+    public static String getConfigJson() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("owner", safeOwner());
+            obj.put("repo", safeRepo());
+            obj.put("branch", safeBranch());
+            obj.put("dir", safeUsersDir());
+            obj.put("writeEnabled", isWriteConfigured());
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"writeEnabled\":false}";
+        }
+    }
+
+    public static void fetchLeaderboard(Callback callback) {
+        IO_EXECUTOR.execute(() -> {
+            String result = fetchLeaderboardBlocking();
+            if (callback != null) {
+                callback.onResult(result);
+            }
+        });
+    }
+
+    public static void publishUserProfile(String userId, String profileJson, Callback callback) {
+        IO_EXECUTOR.execute(() -> {
+            String result = publishUserProfileBlocking(userId, profileJson);
+            if (callback != null) {
+                callback.onResult(result);
+            }
+        });
+    }
+
+    private static String fetchLeaderboardBlocking() {
+        JSONObject out = new JSONObject();
+        try {
+            String owner = safeOwner();
+            String repo = safeRepo();
+            String branch = safeBranch();
+            String dir = safeUsersDir();
+            String token = resolveToken();
+            long now = System.currentTimeMillis();
+
+            Map<String, JSONObject> merged = new LinkedHashMap<>();
+            boolean anySuccess = false;
+            String lastErr = "";
+
+            // 1) Fast CDN read of aggregated _index.json (no API rate limit)
+            String indexUrl = RAW_HOST + "/" + owner + "/" + repo + "/" + branch + "/" + dir + "/_index.json?t=" + now;
+            HttpResp idxResp = httpRequest("GET", indexUrl, null, null);
+            if (idxResp.code >= 200 && idxResp.code < 300 && idxResp.body != null && !idxResp.body.isEmpty()) {
+                try {
+                    JSONObject idxObj = new JSONObject(idxResp.body);
+                    JSONArray arr = idxObj.optJSONArray("users");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject u = arr.optJSONObject(i);
+                            if (u != null) {
+                                String uid = u.optString("userId", "");
+                                String name = u.optString("displayName", "");
+                                if (SAFE_USER_ID.matcher(uid).matches() && !name.trim().isEmpty()) {
+                                    merged.put(uid, u);
+                                }
+                            }
+                        }
+                        anySuccess = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            } else if (idxResp.error != null) {
+                lastErr = idxResp.error;
+            }
+
+            // 2) Live directory listing from GitHub Contents API for instant visibility of newly registered users
+            String dirApiUrl = API_HOST + "/repos/" + owner + "/" + repo + "/contents/" + dir + "?ref=" + branch;
+            HttpResp dirResp = httpRequest("GET", dirApiUrl, token.isEmpty() ? null : token, null);
+            if (dirResp.code >= 200 && dirResp.code < 300 && dirResp.body != null && dirResp.body.trim().startsWith("[")) {
+                anySuccess = true;
+                try {
+                    JSONArray entries = new JSONArray(dirResp.body);
+                    int fetched = 0;
+                    for (int i = 0; i < entries.length() && fetched < MAX_INDIVIDUAL_FETCHES; i++) {
+                        JSONObject item = entries.optJSONObject(i);
+                        if (item == null) continue;
+                        String fileName = item.optString("name", "");
+                        if (!SAFE_USER_FILE.matcher(fileName).matches()) continue;
+
+                        String sha = item.optString("sha", "");
+                        String uid = fileName.substring(0, fileName.length() - 5);
+                        JSONObject existing = merged.get(uid);
+                        if (existing != null && !sha.isEmpty() && sha.equals(existing.optString("_sha", ""))) {
+                            continue;
+                        }
+
+                        String rawFileUrl = RAW_HOST + "/" + owner + "/" + repo + "/" + branch + "/" + dir + "/" + fileName + "?t=" + now;
+                        HttpResp uResp = httpRequest("GET", rawFileUrl, null, null);
+                        fetched++;
+                        if (uResp.code >= 200 && uResp.code < 300 && uResp.body != null) {
+                            try {
+                                JSONObject uObj = new JSONObject(uResp.body);
+                                String uIdInBody = uObj.optString("userId", uid);
+                                if (SAFE_USER_ID.matcher(uIdInBody).matches() && !uObj.optString("displayName", "").trim().isEmpty()) {
+                                    if (!sha.isEmpty()) uObj.put("_sha", sha);
+                                    merged.put(uIdInBody, uObj);
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            } else if (dirResp.code == 404) {
+                // Repository folder not created yet; treat cleanly as empty list
+                anySuccess = true;
+            } else if (!anySuccess && dirResp.error != null) {
+                lastErr = dirResp.error;
+            }
+
+            List<JSONObject> sorted = new ArrayList<>(merged.values());
+            Collections.sort(sorted, new Comparator<JSONObject>() {
+                @Override
+                public int compare(JSONObject a, JSONObject b) {
+                    JSONObject sa = a.optJSONObject("stats");
+                    JSONObject sb = b.optJSONObject("stats");
+                    double ta = sa != null ? sa.optDouble("totalStudySec", 0) : 0;
+                    double tb = sb != null ? sb.optDouble("totalStudySec", 0) : 0;
+                    int cmp = Double.compare(tb, ta);
+                    if (cmp != 0) return cmp;
+                    double wa = sa != null ? sa.optDouble("weekStudySec", 0) : 0;
+                    double wb = sb != null ? sb.optDouble("weekStudySec", 0) : 0;
+                    cmp = Double.compare(wb, wa);
+                    if (cmp != 0) return cmp;
+                    return Long.compare(b.optLong("updatedAt", 0), a.optLong("updatedAt", 0));
+                }
+            });
+
+            JSONArray outArr = new JSONArray();
+            for (JSONObject u : sorted) {
+                outArr.put(u);
+            }
+
+            out.put("ok", anySuccess);
+            out.put("writeEnabled", isWriteConfigured());
+            out.put("updatedAt", now);
+            out.put("users", outArr);
+            if (!anySuccess) {
+                out.put("error", lastErr.isEmpty() ? "اتصال به سرور گیت‌هاب برقرار نشد" : lastErr);
+            }
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("writeEnabled", isWriteConfigured());
+                out.put("users", new JSONArray());
+                out.put("error", "خطا در دریافت لیست کاربران");
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    private static String publishUserProfileBlocking(String userId, String profileJson) {
+        JSONObject out = new JSONObject();
+        try {
+            if (userId == null || !SAFE_USER_ID.matcher(userId).matches()) {
+                out.put("ok", false);
+                out.put("code", "INVALID_ID");
+                out.put("error", "شناسه کاربر نامعتبر است");
+                return out.toString();
+            }
+
+            String token = resolveToken();
+            if (token.isEmpty()) {
+                out.put("ok", false);
+                out.put("code", "NO_TOKEN");
+                out.put("error", "توکن همگام‌سازی گیت‌هاب هنوز در تنظیمات بیلد (Secrets) قرار داده نشده است");
+                return out.toString();
+            }
+
+            if (profileJson == null || profileJson.trim().isEmpty()) {
+                out.put("ok", false);
+                out.put("code", "EMPTY_BODY");
+                out.put("error", "اطلاعات پروفایل خالی است");
+                return out.toString();
+            }
+
+            byte[] rawBytes = profileJson.getBytes(StandardCharsets.UTF_8);
+            if (rawBytes.length > MAX_PROFILE_BYTES) {
+                out.put("ok", false);
+                out.put("code", "TOO_LARGE");
+                out.put("error", "حجم اطلاعات پروفایل بیش از حد مجاز است");
+                return out.toString();
+            }
+
+            // Validate JSON structure before sending to GitHub
+            JSONObject validated = new JSONObject(profileJson);
+            validated.put("userId", userId);
+            validated.put("updatedAt", System.currentTimeMillis());
+            String normalizedJson = validated.toString();
+            String base64Content = Base64.encodeToString(
+                    normalizedJson.getBytes(StandardCharsets.UTF_8),
+                    Base64.NO_WRAP
+            );
+
+            String owner = safeOwner();
+            String repo = safeRepo();
+            String branch = safeBranch();
+            String dir = safeUsersDir();
+            String fileUrl = API_HOST + "/repos/" + owner + "/" + repo + "/contents/" + dir + "/" + userId + ".json";
+
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String existingSha = null;
+                HttpResp getResp = httpRequest("GET", fileUrl + "?ref=" + branch, token, null);
+                if (getResp.code >= 200 && getResp.code < 300 && getResp.body != null) {
+                    try {
+                        JSONObject meta = new JSONObject(getResp.body);
+                        existingSha = meta.optString("sha", null);
+                    } catch (Exception ignored) {
+                    }
+                } else if (getResp.code == 401 || getResp.code == 403) {
+                    out.put("ok", false);
+                    out.put("code", "AUTH_ERROR");
+                    out.put("error", "توکن گیت‌هاب معتبر نیست یا دسترسی نوشتن ندارد");
+                    return out.toString();
+                }
+
+                JSONObject putBody = new JSONObject();
+                putBody.put("message", "sync(community): update " + userId);
+                putBody.put("content", base64Content);
+                putBody.put("branch", branch);
+                if (existingSha != null && !existingSha.isEmpty()) {
+                    putBody.put("sha", existingSha);
+                }
+
+                HttpResp putResp = httpRequest("PUT", fileUrl, token, putBody.toString());
+                if (putResp.code >= 200 && putResp.code < 300) {
+                    out.put("ok", true);
+                    out.put("userId", userId);
+                    out.put("syncedAt", System.currentTimeMillis());
+                    return out.toString();
+                }
+
+                // Retry once on 409 conflict (e.g., concurrent update from another device)
+                if (putResp.code == 409 && attempt == 0) {
+                    continue;
+                }
+
+                out.put("ok", false);
+                out.put("code", "HTTP_" + putResp.code);
+                if (putResp.code == 401 || putResp.code == 403) {
+                    out.put("error", "دسترسی نوشتن در مخزن گیت‌هاب رد شد (توکن را بررسی کن)");
+                } else if (putResp.code == 404) {
+                    out.put("error", "مخزن گیت‌هاب پیدا نشد");
+                } else {
+                    out.put("error", "خطا در همگام‌سازی آنلاین (کد " + putResp.code + ")");
+                }
+                return out.toString();
+            }
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("code", "EXCEPTION");
+                out.put("error", "اتصال اینترنت یا سرور گیت‌هاب برقرار نشد");
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    private static final class HttpResp {
+        final int code;
+        final String body;
+        final String error;
+
+        HttpResp(int code, String body, String error) {
+            this.code = code;
+            this.body = body;
+            this.error = error;
+        }
+    }
+
+    private static HttpResp httpRequest(String method, String urlString, String bearerToken, String jsonBody) {
+        HttpsURLConnection conn = null;
+        try {
+            if (!urlString.startsWith(API_HOST + "/") && !urlString.startsWith(RAW_HOST + "/")) {
+                return new HttpResp(0, null, "آدرس غیرمجاز");
+            }
+            URL url = new URL(urlString);
+            conn = (HttpsURLConnection) url.openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("User-Agent", "SmartTestSheet-Android/" + BuildConfig.VERSION_NAME);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
+
+            if (jsonBody != null) {
+                byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+            }
+
+            int status = conn.getResponseCode();
+            InputStream stream = (status >= 200 && status < 400) ? conn.getInputStream() : conn.getErrorStream();
+            String respBody = readAllUtf8(stream);
+            return new HttpResp(status, respBody, null);
+        } catch (Exception e) {
+            return new HttpResp(0, null, "عدم دسترسی به اینترنت یا سرور گیت‌هاب");
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static String readAllUtf8(InputStream is) {
+        if (is == null) return "";
+        try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+}

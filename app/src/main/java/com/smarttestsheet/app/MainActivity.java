@@ -275,6 +275,34 @@ public class MainActivity extends Activity {
         public void minimizeApp() {
             runOnUiThread(() -> moveTaskToBack(true));
         }
+
+        @JavascriptInterface
+        public String ghConfig() {
+            return GitHubCommunitySync.getConfigJson();
+        }
+
+        @JavascriptInterface
+        public void ghFetchUsers(String callbackId) {
+            GitHubCommunitySync.fetchLeaderboard(json -> deliverGhCallback(callbackId, json));
+        }
+
+        @JavascriptInterface
+        public void ghPublishUser(String userId, String profileJson, String callbackId) {
+            GitHubCommunitySync.publishUserProfile(userId, profileJson, json -> deliverGhCallback(callbackId, json));
+        }
+    }
+
+    private void deliverGhCallback(String callbackId, String jsonResult) {
+        if (callbackId == null || !callbackId.matches("^[A-Za-z0-9_]{1,40}$")) return;
+        final String safeJson = jsonResult != null ? jsonResult : "{}";
+        runOnUiThread(() -> {
+            if (web == null || isFinishing()) return;
+            String encoded = org.json.JSONObject.quote(safeJson);
+            web.evaluateJavascript(
+                    "window.__ghCallback && window.__ghCallback('" + callbackId + "', " + encoded + ")",
+                    null
+            );
+        });
     }
 
     @Override

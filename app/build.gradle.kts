@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application")
+    alias(libs.plugins.secrets)
 }
 
 android {
@@ -10,8 +11,26 @@ android {
         applicationId = "com.smarttestsheet.app2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "5.0"
+        versionCode = 6
+        versionName = "5.1"
+
+        buildConfigField("String", "GITHUB_REPO_OWNER", "\"parsa-pag\"")
+        buildConfigField("String", "GITHUB_REPO_NAME", "\"Advanced-test-sheet\"")
+        buildConfigField("String", "GITHUB_DATA_BRANCH", "\"main\"")
+        buildConfigField("String", "GITHUB_USERS_DIR", "\"community_users\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    splits {
+        abi {
+            isEnable = false
+        }
+        density {
+            isEnable = false
+        }
     }
 
     // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -82,4 +101,9 @@ android {
         includeInApk = false
         includeInBundle = true
     }
+}
+
+secrets {
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
 }

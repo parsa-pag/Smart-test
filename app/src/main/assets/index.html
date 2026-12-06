@@ -179,7 +179,7 @@ button:active { transform: scale(0.96); }
   -webkit-backdrop-filter: var(--blur);
   border-top: 1px solid var(--border-soft);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   align-items: center;
 }
 .nav-item {
@@ -188,15 +188,16 @@ button:active { transform: scale(0.96); }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   height: 100%;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 10.2px;
   font-weight: 700;
   transition: color 0.2s;
+  padding: 0 2px;
 }
 .nav-item .nav-ic {
-  width: 44px; height: 28px;
+  width: 38px; height: 27px;
   border-radius: 999px;
   display: flex; align-items: center; justify-content: center;
   transition: background 0.22s var(--ease), color 0.22s, transform 0.2s;
@@ -785,6 +786,145 @@ button:active { transform: scale(0.96); }
 .sw-wrap input:checked + .sw-track { background: #22c55e; border-color: #22c55e; }
 .sw-wrap input:checked + .sw-track::after { transform: translateX(-20px); }
 
+/* Users & Community Leaderboard */
+.podium-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  align-items: end;
+  margin-top: 10px;
+}
+.podium-card {
+  position: relative;
+  border-radius: 18px;
+  padding: 12px 8px 10px;
+  text-align: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: transform 0.16s, border-color 0.2s, background 0.2s;
+}
+.podium-card:hover { background: var(--surface-hover); }
+.podium-card:active { transform: scale(0.97); }
+.podium-card.r1 {
+  background: linear-gradient(160deg, rgba(245, 158, 11, 0.22), var(--surface-2));
+  border-color: rgba(245, 158, 11, 0.55);
+  padding-top: 16px;
+}
+.podium-card.r2 {
+  background: linear-gradient(160deg, rgba(148, 163, 184, 0.20), var(--surface-2));
+  border-color: rgba(148, 163, 184, 0.45);
+}
+.podium-card.r3 {
+  background: linear-gradient(160deg, rgba(217, 119, 6, 0.20), var(--surface-2));
+  border-color: rgba(217, 119, 6, 0.45);
+}
+.podium-crown { font-size: 18px; line-height: 1; margin-bottom: 4px; }
+.podium-av {
+  width: 44px; height: 44px;
+  border-radius: 15px;
+  margin: 0 auto 6px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 22px;
+}
+.podium-card.r1 .podium-av { width: 52px; height: 52px; font-size: 26px; border-color: #f59e0b; }
+.podium-name { font-size: 12px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.podium-hrs { font-size: 13px; font-weight: 900; color: var(--accent); margin-top: 2px; }
+.podium-sub { font-size: 10px; color: var(--text-3); margin-top: 1px; }
+
+.user-row-card {
+  width: 100%;
+  text-align: right;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin-bottom: 9px;
+  box-shadow: var(--shadow);
+  transition: transform 0.14s, border-color 0.2s, background 0.2s;
+}
+.user-row-card:hover { background: var(--surface-2); }
+.user-row-card.is-me {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface));
+}
+.user-rank-badge {
+  min-width: 30px; height: 30px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 900;
+  flex-shrink: 0;
+}
+.user-rank-badge.r1 { background: rgba(245, 158, 11, 0.22); border-color: rgba(245, 158, 11, 0.55); color: #fbbf24; }
+.user-rank-badge.r2 { background: rgba(148, 163, 184, 0.22); border-color: rgba(148, 163, 184, 0.5); color: #cbd5e1; }
+.user-rank-badge.r3 { background: rgba(217, 119, 6, 0.22); border-color: rgba(217, 119, 6, 0.5); color: #fb923c; }
+.user-avatar {
+  width: 44px; height: 44px;
+  border-radius: 15px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 21px;
+  position: relative;
+  flex-shrink: 0;
+}
+.online-dot {
+  position: absolute;
+  bottom: -2px; left: -2px;
+  width: 11px; height: 11px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid var(--bg-solid);
+}
+.user-me-tag {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  margin-right: 4px;
+}
+.avatar-pick {
+  width: 42px; height: 42px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  font-size: 20px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.avatar-pick.sel {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: scale(1.06);
+}
+.sync-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-weight: 800;
+  padding: 3px 9px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.sync-pill.live { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: #4ade80; }
+.sync-pill.local { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #fbbf24; }
+.u-day-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  align-items: end;
+  height: 92px;
+  margin-top: 8px;
+}
+.u-day-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
+.u-day-bar { width: 100%; max-width: 24px; border-radius: 8px 8px 4px 4px; background: var(--accent-bg); min-height: 4px; }
+
 /* Print Area */
 #printRoot { display: none; }
 @media print {
@@ -855,6 +995,12 @@ button:active { transform: scale(0.96); }
       </span>
       <span>آمار</span>
     </button>
+    <button class="nav-item" data-tab="users" onclick="APP.goTab('users')">
+      <span class="nav-ic">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </span>
+      <span>کاربران</span>
+    </button>
     <button class="nav-item" data-tab="more" onclick="APP.goTab('more')">
       <span id="moreBadge" class="nav-badge" style="display:none">۰</span>
       <span class="nav-ic">
@@ -874,6 +1020,7 @@ button:active { transform: scale(0.96); }
     <button class="drawer-item" onclick="APP.goTab('today')">🏠 صفحه امروز</button>
     <button class="drawer-item" onclick="APP.goTab('plan')">📅 برنامه ۷ روزه</button>
     <button class="drawer-item" onclick="APP.goTab('exam')">📝 پاسخ‌برگ آزمون</button>
+    <button class="drawer-item" onclick="APP.goTab('users')">👥 کاربران و رتبه‌بندی آنلاین</button>
     <button class="drawer-item" onclick="APP.openMore('cats')">🗂 دسته‌بندی درس‌ها</button>
     <button class="drawer-item" onclick="APP.openMore('review')">🧠 مرور سوال‌های سخت</button>
     <button class="drawer-item" onclick="APP.openMore('cards')">🃏 فلش‌کارت لایتنر</button>
@@ -1127,6 +1274,21 @@ function makeDefaultDB() {
     exams: [],
     activeExam: makeDefaultExam(true, 0),
     cards: [],
+    profile: {
+      userId: '',
+      displayName: '',
+      goal: '',
+      bio: '',
+      avatar: '🎓',
+      registered: false,
+      registeredAt: 0,
+      lastSyncedAt: 0,
+      syncState: 'idle'
+    },
+    communityCache: {
+      updatedAt: 0,
+      users: []
+    },
     ui: { collapsed: {} },
     meta: { rvDone: 0, fcDone: 0, drafts: {} }
   };
@@ -1157,6 +1319,11 @@ function loadDB() {
         ...p,
         settings: { ...def.settings, ...(p.settings || {}), custom: { ...def.settings.custom, ...((p.settings||{}).custom || {}) }, reminders: { ...((p.settings||{}).reminders || {}) } },
         activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
+        profile: { ...def.profile, ...(p.profile || {}) },
+        communityCache: {
+          updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
+          users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
+        },
         ui: { collapsed: {}, ...(p.ui || {}) },
         meta: { rvDone: 0, fcDone: 0, drafts: {}, ...(p.meta || {}) },
         categories: Array.isArray(p.categories) ? p.categories : [],
@@ -1378,6 +1545,329 @@ const NB = {
       NB.lastWidgetJson = payload;
       abCall('widget', payload);
     }
+  }
+};
+
+/* ==================== GITHUB COMMUNITY USERS SYNC ENGINE ==================== */
+const USER_AVATARS = ['🎓','🚀','🔥','📚','⚡','🧠','🌟','🏆','🎯','🦁','💎','🌙'];
+const _ghCallbacks = {};
+let _ghCbSeq = 1;
+window.__ghCallback = function(cbId, payloadStr) {
+  const fn = _ghCallbacks[cbId];
+  if (!fn) return;
+  delete _ghCallbacks[cbId];
+  let parsed = { ok: false, error: 'پاسخ نامعتبر' };
+  try { parsed = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : (payloadStr || {}); } catch(e) {}
+  try { fn(parsed); } catch(e) {}
+};
+
+function safeColor(c, fb='#38bdf8') {
+  return (typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.trim())) ? c.trim() : fb;
+}
+
+function fmtRelTime(ts) {
+  if (!ts || ts <= 0) return 'نامشخص';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 2) return 'هم‌اکنون آنلاین';
+  if (diffMin < 15) return `${fa(diffMin)} دقیقه پیش • آنلاین`;
+  if (diffMin < 60) return `${fa(diffMin)} دقیقه پیش`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${fa(diffHr)} ساعت پیش`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${fa(diffDay)} روز پیش`;
+  return fmtJalali(ts);
+}
+
+function isUserRecentlyOnline(u) {
+  return !!(u && u.updatedAt && (Date.now() - u.updatedAt) < 15 * 60 * 1000);
+}
+
+const COMMUNITY = {
+  autoSyncTimer: null,
+  getConfig() {
+    try {
+      const raw = abCall('ghConfig');
+      if (raw) return JSON.parse(raw);
+    } catch(e) {}
+    return { owner: 'parsa-pag', repo: 'Advanced-test-sheet', branch: 'main', dir: 'community_users', writeEnabled: false };
+  },
+  ensureUserId() {
+    if (!DB.profile.userId || !/^u_[A-Za-z0-9_-]{3,48}$/.test(DB.profile.userId)) {
+      const rand = Math.random().toString(36).slice(2, 8);
+      DB.profile.userId = 'u_' + Date.now().toString(36) + '_' + rand;
+      saveDB();
+    }
+    return DB.profile.userId;
+  },
+  buildMySnapshot() {
+    const p = DB.profile;
+    const uidStr = COMMUNITY.ensureUserId();
+    const now = Date.now();
+    const tk = dateKey();
+    const evs = allStudyEvents();
+    const g = calcGamification();
+    const ws = weekSummary(0);
+    const todaySec = Math.round(dayStudySec(tk));
+
+    // Peak study hours (top 3 golden hours)
+    const hrBuckets = new Array(24).fill(0);
+    evs.forEach(e => { if (e.hour >= 0 && e.hour < 24) hrBuckets[e.hour] += e.sec; });
+    const peakHours = hrBuckets
+      .map((s, h) => ({ h, s }))
+      .filter(x => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 3)
+      .map(x => x.h);
+
+    // Study style & method
+    let pomCount = 0, freeCount = 0, sessTotalSec = 0;
+    DB.sessions.forEach(s => {
+      if (s.mode === 'pom') pomCount++; else freeCount++;
+      sessTotalSec += (s.durationSec || 0);
+    });
+    const avgSessionMin = DB.sessions.length ? Math.round((sessTotalSec / DB.sessions.length) / 60) : 0;
+
+    // Activity breakdown
+    const actCounts = { study: 0, test: 0, review: 0, exam: 0, sum: 0 };
+    DB.tasks.forEach(t => { if (actCounts[t.actType] !== undefined) actCounts[t.actType]++; });
+
+    // Subject breakdown (hours + exam avg)
+    const secByCat = {};
+    evs.forEach(e => { const cid = e.catId || 0; secByCat[cid] = (secByCat[cid] || 0) + e.sec; });
+    const subjects = DB.categories.map(c => {
+      const catExs = DB.exams.filter(x => x.catId === c.id);
+      const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + x.percent, 0) / catExs.length) : null;
+      return {
+        name: String(c.name || 'درس').slice(0, 40),
+        color: safeColor(c.color, '#38bdf8'),
+        sec: Math.round(secByCat[c.id] || 0),
+        examCount: catExs.length,
+        avgPct
+      };
+    }).sort((a, b) => b.sec - a.sec || b.examCount - a.examCount).slice(0, 12);
+
+    // Last 7 days daily study
+    const daily7 = ws.days.map(d => ({
+      d: d.key,
+      name: d.name,
+      sec: Math.round(d.sec)
+    }));
+
+    // Exam stats & reasons
+    const examAvg = DB.exams.length
+      ? Math.round(DB.exams.reduce((a, x) => a + x.percent, 0) / DB.exams.length)
+      : null;
+    const bestExam = DB.exams.length
+      ? Math.round(Math.max(...DB.exams.map(x => x.percent)))
+      : null;
+    const reasons = { k: 0, c: 0, t: 0 };
+    DB.exams.forEach(x => Object.values(x.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
+
+    const mapTask = t => {
+      const cat = getCategory(t.catId);
+      return {
+        title: String(t.title || '').slice(0, 70),
+        desc: String(t.desc || '').slice(0, 100),
+        catName: cat ? String(cat.name).slice(0, 30) : '',
+        catColor: cat ? safeColor(cat.color, '#94a3b8') : '#94a3b8',
+        actType: t.actType || 'study',
+        mode: t.mode || 'time',
+        from: t.from || '',
+        to: t.to || '',
+        spent: Math.round(t.spent || 0),
+        testCount: t.testCount || 0,
+        done: !!t.done,
+        date: t.date || ''
+      };
+    };
+
+    const todayList = dayTasks(tk).slice(0, 15).map(mapTask);
+    const weekDaysList = weekDays(0).map((dk, idx) => ({
+      date: dk,
+      dayName: DAY_NAMES[idx],
+      tasks: dayTasks(dk).slice(0, 8).map(mapTask)
+    })).filter(d => d.tasks.length > 0);
+    const goalsList = weekGoals(0).slice(0, 12).map(mapTask);
+
+    const recentExams = DB.exams.slice(0, 10).map(x => {
+      const cat = getCategory(x.catId);
+      return {
+        title: String(x.title || `آزمون ${x.count} سوالی`).slice(0, 60),
+        catName: cat ? String(cat.name).slice(0, 30) : '',
+        catColor: cat ? safeColor(cat.color, '#38bdf8') : '#38bdf8',
+        percent: Math.round((x.percent || 0) * 10) / 10,
+        correct: x.correct || 0,
+        wrong: x.wrong || 0,
+        blank: x.blank || 0,
+        count: x.count || 0,
+        ts: x.ts || now
+      };
+    });
+
+    return {
+      schemaVersion: 1,
+      userId: uidStr,
+      displayName: String(p.displayName || '').trim().slice(0, 48),
+      goal: String(p.goal || '').trim().slice(0, 56),
+      bio: String(p.bio || '').trim().slice(0, 140),
+      avatar: String(p.avatar || '🎓').slice(0, 6),
+      registeredAt: p.registeredAt || now,
+      updatedAt: now,
+      stats: {
+        totalStudySec: Math.round(g.totalSec),
+        weekStudySec: Math.round(ws.totalSec),
+        todayStudySec: todaySec,
+        dailyGoalHours: DB.settings.dailyGoalHours || 4,
+        streak: calcStreak(),
+        level: g.level,
+        xp: g.xp,
+        examCount: DB.exams.length,
+        avgExamPct: examAvg,
+        bestExamPct: bestExam,
+        doneTasks: g.doneTasks,
+        totalTasks: DB.tasks.length,
+        weekTaskPct: Math.round(ws.taskPct),
+        forestTrees: DB.sessions.filter(s => (s.durationSec || 0) >= 900).length,
+        sessionsCount: DB.sessions.length
+      },
+      studyStyle: {
+        preferredMode: pomCount > freeCount ? 'pom' : 'free',
+        pomWork: DB.settings.pomWork || 25,
+        pomBreak: DB.settings.pomBreak || 5,
+        avgSessionMin,
+        peakHours,
+        actCounts,
+        subjects,
+        daily7
+      },
+      schedule: {
+        todayDate: tk,
+        todayTasks: todayList,
+        weekDays: weekDaysList,
+        weekGoals: goalsList
+      },
+      recentExams,
+      wrongReasons: reasons
+    };
+  },
+  upsertLocalCache(snap) {
+    if (!snap || !snap.userId || !snap.displayName) return;
+    const list = (DB.communityCache && Array.isArray(DB.communityCache.users)) ? DB.communityCache.users.slice() : [];
+    const idx = list.findIndex(u => u && u.userId === snap.userId);
+    if (idx >= 0) list[idx] = snap;
+    else list.push(snap);
+    DB.communityCache = { updatedAt: Date.now(), users: list };
+    saveDB();
+  },
+  getMergedUsers() {
+    const SAFE_UID_RE = /^u_[A-Za-z0-9_-]{3,48}$/;
+    const map = new Map();
+    ((DB.communityCache && DB.communityCache.users) || []).forEach(u => {
+      if (u && typeof u.userId === 'string' && SAFE_UID_RE.test(u.userId) && u.displayName) map.set(u.userId, u);
+    });
+    if (DB.profile.registered && DB.profile.displayName) {
+      const mine = COMMUNITY.buildMySnapshot();
+      const prev = map.get(mine.userId);
+      if (!prev || mine.updatedAt >= (prev.updatedAt || 0)) {
+        map.set(mine.userId, mine);
+      }
+    }
+    const arr = Array.from(map.values());
+    const metric = u => {
+      const s = u.stats || {};
+      if (UI.usersSort === 'week') return s.weekStudySec || 0;
+      if (UI.usersSort === 'today') return s.todayStudySec || 0;
+      if (UI.usersSort === 'exam') return s.avgExamPct !== null && s.avgExamPct !== undefined ? s.avgExamPct : -999;
+      return s.totalStudySec || 0;
+    };
+    arr.sort((a, b) => metric(b) - metric(a) || ((b.stats && b.stats.totalStudySec) || 0) - ((a.stats && a.stats.totalStudySec) || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    return arr;
+  },
+  fetchAll(silent=false) {
+    if (UI.usersLoading) return;
+    UI.usersLoading = true;
+    UI.usersError = '';
+    if (UI.tab === 'users') renderAll(true);
+
+    const onDone = res => {
+      UI.usersLoading = false;
+      UI.usersFetchedOnce = true;
+      if (typeof res.writeEnabled === 'boolean') UI.usersWriteEnabled = res.writeEnabled;
+      if (res && res.ok && Array.isArray(res.users)) {
+        const map = new Map();
+        res.users.forEach(u => { if (u && u.userId && u.displayName) map.set(u.userId, u); });
+        if (DB.profile.registered && DB.profile.displayName) {
+          const mine = COMMUNITY.buildMySnapshot();
+          const remoteMine = map.get(mine.userId);
+          if (!remoteMine || (DB.profile.lastSyncedAt || 0) <= (remoteMine.updatedAt || 0)) {
+            map.set(mine.userId, mine);
+          }
+        }
+        DB.communityCache = { updatedAt: Date.now(), users: Array.from(map.values()) };
+        saveDB();
+        if (!silent) toast(`لیست ${fa(DB.communityCache.users.length)} کاربر بروزرسانی شد ✓`, 'ok');
+      } else {
+        UI.usersError = (res && res.error) || 'اتصال به سرور گیت‌هاب برقرار نشد';
+        if (!silent) toast(UI.usersError, 'warn');
+      }
+      if (UI.tab === 'users') renderAll(true);
+    };
+
+    if (AB && typeof AB.ghFetchUsers === 'function') {
+      const cbId = 'gh_' + (++_ghCbSeq);
+      _ghCallbacks[cbId] = onDone;
+      AB.ghFetchUsers(cbId);
+      return;
+    }
+
+    // Standalone HTML browser fallback (reads public raw GitHub index)
+    const cfg = COMMUNITY.getConfig();
+    const url = `https://raw.githubusercontent.com/${cfg.owner}/${cfg.repo}/${cfg.branch}/${cfg.dir}/_index.json?t=${Date.now()}`;
+    fetch(url, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+      .then(data => onDone({ ok: true, writeEnabled: false, users: Array.isArray(data && data.users) ? data.users : [] }))
+      .catch(() => onDone({ ok: false, writeEnabled: false, error: 'دریافت آنلاین لیست کاربران انجام نشد' }));
+  },
+  syncMine(silent=false) {
+    if (!DB.profile.registered || !DB.profile.displayName) return;
+    const snap = COMMUNITY.buildMySnapshot();
+    COMMUNITY.upsertLocalCache(snap);
+
+    if (!AB || typeof AB.ghPublishUser !== 'function') {
+      DB.profile.syncState = 'local';
+      saveDB();
+      if (!silent) toast('پروفایل به صورت محلی ذخیره شد (برای همگام‌سازی آنلاین نسخه اندروید لازم است)', 'warn');
+      if (UI.tab === 'users') renderAll(true);
+      return;
+    }
+
+    UI.usersSyncing = true;
+    if (UI.tab === 'users') renderAll(true);
+
+    const cbId = 'gh_' + (++_ghCbSeq);
+    _ghCallbacks[cbId] = res => {
+      UI.usersSyncing = false;
+      if (res && res.ok) {
+        DB.profile.lastSyncedAt = res.syncedAt || Date.now();
+        DB.profile.syncState = 'synced';
+        saveDB();
+        if (!silent) toast('اطلاعات تو با موفقیت در گیت‌هاب ثبت و آنلاین شد ✓', 'ok');
+        COMMUNITY.fetchAll(true);
+      } else {
+        DB.profile.syncState = (res && res.code === 'NO_TOKEN') ? 'needs_token' : 'error';
+        saveDB();
+        if (!silent) toast((res && res.error) || 'همگام‌سازی آنلاین ناموفق بود', 'warn');
+      }
+      if (UI.tab === 'users') renderAll(true);
+    };
+    AB.ghPublishUser(snap.userId, JSON.stringify(snap), cbId);
+  },
+  scheduleAutoSync() {
+    if (!DB.profile.registered || !DB.profile.displayName) return;
+    if (COMMUNITY.autoSyncTimer) clearTimeout(COMMUNITY.autoSyncTimer);
+    COMMUNITY.autoSyncTimer = setTimeout(() => {
+      COMMUNITY.syncMine(true);
+    }, 4500);
   }
 };
 
@@ -1814,8 +2304,17 @@ function growthTag(cur, prev, isDiffPoints=false) {
 
 /* ==================== VIEW & INTERACTION STATE ==================== */
 const UI = {
-  tab: 'today',         // today | plan | exam | stats | more
+  tab: 'today',         // today | plan | exam | stats | users | more
   moreSub: 'hub',       // hub | cats | catDetail | review | cards | weeklyReport | settings | guide
+  usersSub: 'list',     // list | detail
+  selectedUserId: '',
+  usersSort: 'total',   // total | week | today | exam
+  usersSearch: '',
+  usersLoading: false,
+  usersSyncing: false,
+  usersError: '',
+  usersFetchedOnce: false,
+  usersWriteEnabled: COMMUNITY.getConfig().writeEnabled,
   catId: 0,
   catTab: 'hist',       // hist | hard
   hardFilter: 'all',    // all | hard | very
@@ -1923,7 +2422,10 @@ function stopFocusSession(atTs) {
   saveDB();
   NB.syncWidget();
   renderAll(true);
-  if (sec >= 5) toast(`به ساعت مطالعه اضافه شد: ${fmtHMS(sec)}`, 'ok');
+  if (sec >= 5) {
+    toast(`به ساعت مطالعه اضافه شد: ${fmtHMS(sec)}`, 'ok');
+    COMMUNITY.scheduleAutoSync();
+  }
 }
 
 function startBreakSession(mins, atTs) {
@@ -2856,7 +3358,358 @@ function renderStatsTab() {
   `;
 }
 
-/* ==================== TAB 5: MORE (بیشتر + زیرصفحه‌ها) ==================== */
+/* ==================== TAB 5: USERS (کاربران و رتبه‌بندی آنلاین گیت‌هاب) ==================== */
+function renderUsersTab() {
+  if (UI.usersSub === 'detail' && UI.selectedUserId) {
+    return renderUserDetailView(UI.selectedUserId);
+  }
+
+  const allUsers = COMMUNITY.getMergedUsers();
+  const p = DB.profile;
+  const myRankIdx = p.registered ? allUsers.findIndex(u => u.userId === p.userId) : -1;
+  const totalCommunitySec = allUsers.reduce((acc, u) => acc + ((u.stats && u.stats.totalStudySec) || 0), 0);
+  const onlineNowCount = allUsers.filter(isUserRecentlyOnline).length;
+  const top3 = allUsers.slice(0, 3);
+  const podiumOrder = top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3;
+  const podiumRanks = top3.length === 3 ? [2, 1, 3] : top3.map((_, i) => i + 1);
+
+  const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
+  const fmtMetric = u => {
+    const s = u.stats || {};
+    if (UI.usersSort === 'week') return `${fmtHours(s.weekStudySec || 0)} س`;
+    if (UI.usersSort === 'today') return `${fmtHours(s.todayStudySec || 0)} س`;
+    if (UI.usersSort === 'exam') return (s.avgExamPct !== null && s.avgExamPct !== undefined) ? `${fa(Math.round(s.avgExamPct))}٪` : '—';
+    return `${fmtHours(s.totalStudySec || 0)} س`;
+  };
+
+  const syncStatusPill = p.registered
+    ? (p.syncState === 'synced'
+      ? `<span class="sync-pill live">● همگام‌سازی آنلاین فعال</span>`
+      : (p.syncState === 'needs_token'
+        ? `<span class="sync-pill local">⚠ ذخیره محلی (نیاز به توکن گیت‌هاب)</span>`
+        : `<span class="sync-pill">☁ آماده همگام‌سازی</span>`))
+    : `<span class="sync-pill">عضویت رایگان</span>`;
+
+  return `
+    <!-- Top Ranked Summary & Podium Report -->
+    <div class="card-hero">
+      <div class="row-between" style="margin-bottom:10px">
+        <div>
+          <b style="font-size:16px">🏆 جدول رتبه‌بندی و گزارش کاربران</b>
+          <div class="xs sec-text" style="margin-top:2px">رتبه‌بندی آنلاین بر اساس بیشترین ساعت مطالعه • ذخیره روی گیت‌هاب</div>
+        </div>
+        <button class="btn btn-xs btn-soft" onclick="APP.refreshUsers()" ${UI.usersLoading ? 'disabled' : ''}>
+          ${UI.usersLoading ? '⏳ ...' : '🔄 بروزرسانی'}
+        </button>
+      </div>
+
+      <div class="grid-3" style="margin-bottom:10px">
+        <div class="stat-box"><strong class="num">${fa(allUsers.length)}</strong><small>کاربر ثبت‌نامی</small></div>
+        <div class="stat-box"><strong class="num" style="color:var(--accent)">${fmtHours(totalCommunitySec)} س</strong><small>مجموع کل مطالعه</small></div>
+        <div class="stat-box"><strong class="num" style="color:#22c55e">${myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount)}</strong><small>${myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر'}</small></div>
+      </div>
+
+      ${top3.length > 0 ? `
+        <div class="xs muted" style="margin-top:4px">🥇 نفرات برتر (${metricLabel}) — برای دیدن برنامه و روش درس خواندن لمس کن:</div>
+        <div class="podium-grid">
+          ${podiumOrder.map((u, idx) => {
+            const rk = podiumRanks[idx];
+            const crown = rk === 1 ? '👑' : rk === 2 ? '🥈' : '🥉';
+            return `
+              <div class="podium-card r${rk}" onclick="APP.openUserDetail('${esc(u.userId)}')">
+                <div class="podium-crown">${crown}</div>
+                <div class="podium-av">${esc(u.avatar || '🎓')}</div>
+                <div class="podium-name">${esc(u.displayName)}</div>
+                <div class="podium-hrs num">${fmtMetric(u)}</div>
+                <div class="podium-sub num">رتبه ${fa(rk)} • 🔥 ${fa((u.stats && u.stats.streak) || 0)}</div>
+              </div>`;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="empty-box" style="margin-top:8px">
+          ${UI.usersLoading ? '⏳ در حال دریافت لیست آنلاین کاربران از گیت‌هاب...' : 'اولین نفری باش که اسمت را ثبت می‌کنی و صدر جدول را می‌گیری! 🚀'}
+        </div>
+      `}
+    </div>
+
+    <!-- Registration / My Profile Card -->
+    <div class="card">
+      <div class="card-title">
+        <h3>${p.registered ? `${esc(p.avatar || '🎓')} پروفایل من: ${esc(p.displayName)}` : '✨ ثبت نام در لیست کاربران'}</h3>
+        ${syncStatusPill}
+      </div>
+      ${p.registered ? `
+        <p class="xs sec-text" style="margin-bottom:10px">
+          ${p.goal ? `هدف: <b>${esc(p.goal)}</b> • ` : ''}
+          ${p.lastSyncedAt ? `آخرین همگام‌سازی: <b>${fmtRelTime(p.lastSyncedAt)}</b>` : 'با زدن دکمه همگام‌سازی، برنامه و ساعت مطالعه‌ات آنلاین می‌شود.'}
+        </p>
+        <div class="grid-3">
+          <button class="btn btn-sm btn-primary" onclick="APP.syncMyProfile()" ${UI.usersSyncing ? 'disabled' : ''}>${UI.usersSyncing ? '⏳ در حال ارسال...' : '☁️ همگام‌سازی'}</button>
+          <button class="btn btn-sm btn-soft" onclick="APP.openUserDetail('${esc(p.userId)}')">👁 صفحه من</button>
+          <button class="btn btn-sm btn-soft" onclick="APP.openProfileModal()">✎ ویرایش نام</button>
+        </div>
+      ` : `
+        <p class="xs sec-text" style="margin-bottom:10px">نام خودت را وارد کن تا در لیست آنلاین کاربران قرار بگیری، رتبه ساعت مطالعه‌ات مشخص شود و دیگران هم بتوانند از برنامه و روش مطالعه تو الهام بگیرند.</p>
+        <div class="field">
+          <label>نام و نام خانوادگی (یا نام نمایشی)</label>
+          <input id="quickUserNameIn" class="input" maxlength="48" placeholder="مثلاً: پارسا، سارا، محمد..." value="${esc(p.displayName)}">
+        </div>
+        <div class="field">
+          <label>رشته یا هدف تحصیلی (اختیاری)</label>
+          <input id="quickUserGoalIn" class="input" maxlength="56" placeholder="مثلاً: کنکور تجربی ۱۴۰۵ • پزشکی">
+        </div>
+        <button class="btn btn-primary btn-full" onclick="APP.quickRegisterUser()">🚀 ثبت نام و ورود به لیست کاربران</button>
+      `}
+      ${p.syncState === 'needs_token' ? `
+        <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
+          💡 برای انتشار آنلاین پروفایل کاربران در مخزن گیت‌هاب، مدیر پروژه باید <b>GITHUB_SYNC_TOKEN</b> (توکن دسترسی Contents مخزن) را در پنل Secrets تنظیم کند. خواندن لیست عمومی همیشه فعال است.
+        </div>
+      ` : ''}
+      ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:#fca5a5">⚠ ${esc(UI.usersError)}</div>` : ''}
+    </div>
+
+    <!-- Sort & Search Bar -->
+    <div class="card" style="padding:12px">
+      <div class="chips" style="margin-bottom:9px">
+        ${[['total','⏱ کل ساعت مطالعه'],['week','📅 این هفته'],['today','☀️ امروز'],['exam','🎯 میانگین آزمون']].map(([sk, sl]) =>
+          `<button class="chip ${UI.usersSort === sk ? 'on' : ''}" onclick="APP.setUsersSort('${sk}')">${sl}</button>`
+        ).join('')}
+      </div>
+      <input class="input" placeholder="🔍 جستجوی کاربر بر اساس نام یا هدف..." value="${esc(UI.usersSearch)}" oninput="APP.setUsersSearch(this.value)">
+    </div>
+
+    <!-- Full Ranked Users List -->
+    <div id="usersListWrap">${renderUsersListInner(allUsers)}</div>
+  `;
+}
+
+function renderUsersListInner(allUsers) {
+  const list = allUsers || COMMUNITY.getMergedUsers();
+  const q = (UI.usersSearch || '').trim().toLowerCase();
+  const filtered = q
+    ? list.filter(u =>
+        String(u.displayName || '').toLowerCase().includes(q) ||
+        String(u.goal || '').toLowerCase().includes(q) ||
+        String(u.bio || '').toLowerCase().includes(q))
+    : list;
+  const p = DB.profile;
+  const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
+  const fmtMetric = u => {
+    const s = u.stats || {};
+    if (UI.usersSort === 'week') return `${fmtHours(s.weekStudySec || 0)} س`;
+    if (UI.usersSort === 'today') return `${fmtHours(s.todayStudySec || 0)} س`;
+    if (UI.usersSort === 'exam') return (s.avgExamPct !== null && s.avgExamPct !== undefined) ? `${fa(Math.round(s.avgExamPct))}٪` : '—';
+    return `${fmtHours(s.totalStudySec || 0)} س`;
+  };
+  return `
+    <div class="row-between" style="margin:6px 4px 10px">
+      <b class="small">👥 لیست کامل کاربران (${fa(filtered.length)} نفر)</b>
+      <span class="xs muted">مرتب‌شده بر اساس ${metricLabel}</span>
+    </div>
+    ${filtered.length ? filtered.map(u => {
+      const rank = list.findIndex(x => x.userId === u.userId) + 1;
+      const rkCls = rank === 1 ? 'r1' : rank === 2 ? 'r2' : rank === 3 ? 'r3' : '';
+      const s = u.stats || {};
+      const st = u.studyStyle || {};
+      const isMe = p.registered && u.userId === p.userId;
+      const online = isUserRecentlyOnline(u);
+      const topSubj = (st.subjects && st.subjects[0]) ? st.subjects[0].name : '';
+      return `
+        <button class="user-row-card ${isMe ? 'is-me' : ''}" onclick="APP.openUserDetail('${esc(u.userId)}')">
+          <div class="user-rank-badge num ${rkCls}">${fa(rank)}</div>
+          <div class="user-avatar">
+            ${esc(u.avatar || '🎓')}
+            ${online ? '<span class="online-dot" title="آنلاین"></span>' : ''}
+          </div>
+          <div style="flex:1;min-width:0">
+            <div class="row" style="gap:4px">
+              <b style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.displayName)}</b>
+              ${isMe ? '<span class="user-me-tag">من</span>' : ''}
+            </div>
+            <div class="xs sec-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+              ${u.goal ? `${esc(u.goal)} • ` : ''}${st.preferredMode === 'pom' ? '🍅 پومودورو' : '⏱ مطالعه آزاد'}${topSubj ? ` • ${esc(topSubj)}` : ''}
+            </div>
+            <div class="xs muted" style="margin-top:2px">
+              امروز: <b class="num">${fmtHours(s.todayStudySec || 0)} س</b> • هفته: <b class="num">${fmtHours(s.weekStudySec || 0)} س</b>${s.examCount ? ` • آزمون: <b class="num">${fa(s.examCount)}</b>` : ''} • 🔥 ${fa(s.streak || 0)}
+            </div>
+          </div>
+          <div style="text-align:left;flex-shrink:0">
+            <div class="num" style="font-size:15px;font-weight:900;color:var(--accent)">${fmtMetric(u)}</div>
+            <div class="xs muted">جزئیات ‹</div>
+          </div>
+        </button>`;
+    }).join('') : `
+      <div class="empty-box">${q ? 'کاربری با این عبارت پیدا نشد.' : 'هنوز کاربری در لیست ثبت نشده است.'}</div>
+    `}
+  `;
+}
+
+function renderUserDetailView(userId) {
+  const allUsers = COMMUNITY.getMergedUsers();
+  const rank = allUsers.findIndex(u => u.userId === userId) + 1;
+  const u = allUsers[rank - 1];
+  if (!u) {
+    return subHeader('👤 پروفایل کاربر', '', 'APP.backToUsersList()') +
+      '<div class="empty-box">اطلاعات این کاربر یافت نشد.</div>';
+  }
+
+  const s = u.stats || {};
+  const st = u.studyStyle || {};
+  const sch = u.schedule || {};
+  const reasons = u.wrongReasons || { k: 0, c: 0, t: 0 };
+  const rsTot = Math.max(1, (reasons.k || 0) + (reasons.c || 0) + (reasons.t || 0));
+  const daily7 = Array.isArray(st.daily7) ? st.daily7 : [];
+  const dMax = Math.max(1, ...daily7.map(d => d.sec || 0));
+  const subjects = Array.isArray(st.subjects) ? st.subjects : [];
+  const subjMax = Math.max(1, ...subjects.map(x => x.sec || 0));
+  const todayTasks = Array.isArray(sch.todayTasks) ? sch.todayTasks : [];
+  const weekDaysArr = Array.isArray(sch.weekDays) ? sch.weekDays : [];
+  const weekGoalsArr = Array.isArray(sch.weekGoals) ? sch.weekGoals : [];
+  const recentExams = Array.isArray(u.recentExams) ? u.recentExams : [];
+  const peakHoursStr = Array.isArray(st.peakHours) && st.peakHours.length
+    ? st.peakHours.map(h => `ساعت ${fa(h)}`).join('، ')
+    : 'ثبت نشده';
+  const actCounts = st.actCounts || {};
+  const isMe = DB.profile.registered && DB.profile.userId === u.userId;
+
+  return subHeader(
+    `👤 ${esc(u.displayName)}`,
+    isMe ? `<button class="btn btn-xs btn-primary" onclick="APP.syncMyProfile()">☁️ همگام‌سازی</button>` : `<span class="pill-badge num">رتبه #${fa(rank)}</span>`,
+    'APP.backToUsersList()'
+  ) + `
+    <!-- User Hero Profile Card -->
+    <div class="card-hero">
+      <div class="row" style="gap:12px;margin-bottom:12px">
+        <div class="user-avatar" style="width:58px;height:58px;font-size:30px;border-radius:18px">
+          ${esc(u.avatar || '🎓')}
+          ${isUserRecentlyOnline(u) ? '<span class="online-dot"></span>' : ''}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div class="row" style="gap:6px">
+            <b style="font-size:17px">${esc(u.displayName)}</b>
+            <span class="pill-badge num">رتبه ${fa(rank)}</span>
+          </div>
+          ${u.goal ? `<div class="small sec-text" style="margin-top:2px">🎯 ${esc(u.goal)}</div>` : ''}
+          ${u.bio ? `<div class="xs muted" style="margin-top:3px">«${esc(u.bio)}»</div>` : ''}
+          <div class="xs muted" style="margin-top:4px">سطح ${fa(s.level || 1)} • ${fa(s.xp || 0)} XP • آخرین فعالیت: ${fmtRelTime(u.updatedAt)}</div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="stat-box"><strong class="num" style="color:var(--accent)">${fmtHours(s.totalStudySec || 0)} س</strong><small>کل ساعت مطالعه</small></div>
+        <div class="stat-box"><strong class="num">${fmtHours(s.weekStudySec || 0)} س</strong><small>مطالعه این هفته</small></div>
+        <div class="stat-box"><strong class="num">${fmtHours(s.todayStudySec || 0)} س</strong><small>مطالعه امروز</small></div>
+      </div>
+      <div class="grid-3" style="margin-top:8px">
+        <div class="stat-box"><strong class="num">🔥 ${fa(s.streak || 0)}</strong><small>روز پیاپی</small></div>
+        <div class="stat-box"><strong class="num">${fa(s.weekTaskPct || 0)}٪</strong><small>اجرای برنامه هفته</small></div>
+        <div class="stat-box"><strong class="num" style="color:${s.avgExamPct !== null && s.avgExamPct !== undefined ? pctColor(s.avgExamPct) : 'var(--text)'}">${s.avgExamPct !== null && s.avgExamPct !== undefined ? fa(Math.round(s.avgExamPct)) + '٪' : '—'}</strong><small>میانگین ${fa(s.examCount || 0)} آزمون</small></div>
+      </div>
+    </div>
+
+    <!-- Study Method & Habits -->
+    <div class="card">
+      <div class="card-title"><h3>🧠 نحوه درس خواندن و عادت‌های مطالعه</h3></div>
+      <div class="grid-2" style="margin-bottom:10px">
+        <div class="stat-box">
+          <strong>${st.preferredMode === 'pom' ? '🍅 پومودورو' : '⏱ مطالعه آزاد'}</strong>
+          <small>${st.preferredMode === 'pom' ? `${fa(st.pomWork || 25)} دق مطالعه / ${fa(st.pomBreak || 5)} دق استراحت` : `هدف روزانه: ${fa(s.dailyGoalHours || 4)} ساعت`}</small>
+        </div>
+        <div class="stat-box">
+          <strong class="num">${fa(st.avgSessionMin || 0)} دقیقه</strong>
+          <small>میانگین هر جلسه (${fa(s.sessionsCount || 0)} جلسه • 🌳 ${fa(s.forestTrees || 0)})</small>
+        </div>
+      </div>
+      <p class="xs sec-text" style="margin-bottom:8px">⏰ ساعت‌های طلایی مطالعه: <b>${peakHoursStr}</b></p>
+      <div class="chips">
+        ${ACT_TYPES.map(([k, ic, lb]) => `<span class="chip ${(actCounts[k] || 0) > 0 ? 'on' : ''}">${ic} ${lb}: ${fa(actCounts[k] || 0)}</span>`).join('')}
+      </div>
+    </div>
+
+    <!-- 7-Day Study Chart -->
+    ${daily7.length ? `
+      <div class="card">
+        <div class="card-title"><h3>📊 نمودار ساعت مطالعه ۷ روز اخیر</h3><span class="xs muted">جمع: ${fmtHours(s.weekStudySec || 0)} ساعت</span></div>
+        <div class="u-day-bars">
+          ${daily7.map(d => {
+            const pct = Math.max(6, Math.round(((d.sec || 0) / dMax) * 100));
+            return `
+              <div class="u-day-col">
+                <span class="xs num muted" style="font-size:9.5px">${d.sec > 0 ? fmtHours(d.sec) : '۰'}</span>
+                <div class="u-day-bar" style="height:${pct}%;opacity:${d.sec > 0 ? 1 : 0.25}"></div>
+                <span class="xs muted" style="font-size:9.5px">${esc(String(d.name || '').slice(0, 6))}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+    ` : ''}
+
+    <!-- Subjects Breakdown -->
+    ${subjects.length ? `
+      <div class="card">
+        <div class="card-title"><h3>📚 درس‌ها و سهم مطالعه</h3></div>
+        ${subjects.map(sb => `
+          <div class="hbar">
+            <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
+            <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / subjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
+            <span class="val num" style="width:74px">${fmtHours(sb.sec || 0)} س${sb.avgPct !== null && sb.avgPct !== undefined ? ` • ${fa(sb.avgPct)}٪` : ''}</span>
+          </div>`).join('')}
+      </div>
+    ` : ''}
+
+    <!-- User's Study Schedule (Today & Weekly Plan) -->
+    <div class="card">
+      <div class="card-title"><h3>📅 برنامه درسی کاربر</h3><span class="xs muted">${fa(s.doneTasks || 0)} از ${fa(s.totalTasks || 0)} کل کارها</span></div>
+      ${todayTasks.length ? `
+        <b class="xs muted" style="display:block;margin-bottom:6px">برنامه امروز (${sch.todayDate ? fmtJalali(sch.todayDate) : 'امروز'}):</b>
+        ${todayTasks.map(t => `
+          <div class="task-row ${t.done ? 'done' : ''}">
+            <span style="font-size:15px">${t.done ? '✅' : '⬜'}</span>
+            <div class="task-tx">
+              <b>${t.catName ? `<i class="cat-dot" style="background:${safeColor(t.catColor, '#94a3b8')}"></i>` : ''}${esc(t.title)}</b>
+              <small>${t.catName ? esc(t.catName) + ' • ' : ''}${t.mode === 'time' ? `${fa(t.from)} تا ${fa(t.to)}` : `زمان ثبت‌شده: ${fmtHMS(t.spent || 0)}`}${t.testCount ? ` • ${fa(t.testCount)} تست` : ''}</small>
+              ${t.desc ? `<small style="opacity:.85">${esc(t.desc)}</small>` : ''}
+            </div>
+          </div>`).join('')}
+      ` : '<p class="xs muted" style="margin-bottom:8px">برای امروز برنامه‌ای ثبت نشده است.</p>'}
+
+      ${weekGoalsArr.length ? `
+        <b class="xs muted" style="display:block;margin:12px 0 6px">🎯 اهداف این هفته:</b>
+        ${weekGoalsArr.map(g => `<div class="xs sec-text" style="padding:4px 0">${g.done ? '✅' : '⬜'} <b>${esc(g.title)}</b>${g.testCount ? ` (${fa(g.testCount)} تست)` : ''}</div>`).join('')}
+      ` : ''}
+
+      ${weekDaysArr.length ? `
+        <b class="xs muted" style="display:block;margin:12px 0 6px">🗓 برنامه هفتگی ثبت‌شده:</b>
+        ${weekDaysArr.map(day => `
+          <div style="padding:7px 9px;border-radius:12px;background:var(--surface-input);margin-bottom:6px">
+            <b class="xs" style="color:var(--accent)">${esc(day.dayName)} (${day.date ? fmtJalali(day.date) : ''})</b>
+            ${(day.tasks || []).map(t => `<div class="xs sec-text" style="margin-top:3px">${t.done ? '✅' : '⬜'} ${esc(t.title)} ${t.mode === 'time' && t.from ? `<span class="muted">(${fa(t.from)}-${fa(t.to)})</span>` : ''}</div>`).join('')}
+          </div>`).join('')}
+      ` : ''}
+    </div>
+
+    <!-- Exam Performance -->
+    <div class="card">
+      <div class="card-title"><h3>📝 عملکرد و آزمون‌های اخیر</h3><span class="xs muted">${fa(s.examCount || 0)} آزمون</span></div>
+      ${recentExams.length ? recentExams.map(ex => `
+        <div class="task-row">
+          <div style="width:44px;height:44px;border-radius:50%;border:2.5px solid ${pctColor(ex.percent || 0)};display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:900;flex-shrink:0" class="num">${fa(Math.round(ex.percent || 0))}٪</div>
+          <div class="task-tx">
+            <b>${ex.catName ? `<i class="cat-dot" style="background:${safeColor(ex.catColor)}"></i>` : ''}${esc(ex.title)}</b>
+            <small>${fa(ex.correct || 0)} صحیح • ${fa(ex.wrong || 0)} غلط • ${fa(ex.blank || 0)} نزده • ${fmtJalali(ex.ts)}</small>
+          </div>
+        </div>`).join('') : '<div class="xs muted">هنوز آزمونی ثبت نکرده است.</div>'}
+      ${((reasons.k || 0) + (reasons.c || 0) + (reasons.t || 0)) > 0 ? `
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-soft)">
+          <b class="xs muted" style="display:block;margin-bottom:6px">تحلیل دلیل غلط‌ها:</b>
+          ${REASON_META.map(([rk, rl, rc]) => `<div class="hbar"><span class="lbl">${rl}</span><div class="trk"><i style="width:${((reasons[rk]||0)/rsTot)*100}%;background:${rc}"></i></div><span class="val num">${fa(reasons[rk]||0)}</span></div>`).join('')}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+/* ==================== TAB 6: MORE (بیشتر + زیرصفحه‌ها) ==================== */
 function renderMoreTab() {
   if (UI.moreSub === 'cats') return renderCategoriesView();
   if (UI.moreSub === 'catDetail') return renderCategoryDetailView();
@@ -2868,8 +3721,14 @@ function renderMoreTab() {
 
   const dueR = getDueHardQuestions().length;
   const dueF = getDueFlashcards().length;
+  const usersCnt = COMMUNITY.getMergedUsers().length;
   return `
     <b style="display:block;font-size:16px;margin-bottom:12px">امکانات و مدیریت برنامه</b>
+    <button class="menu-tile" onclick="APP.goTab('users')">
+      <div class="menu-ic">👥</div>
+      <div style="flex:1"><b>کاربران و جدول رتبه‌بندی آنلاین</b><div class="xs muted">${fa(usersCnt)} کاربر • مقایسه ساعت مطالعه، برنامه و روش درس خواندن</div></div>
+      <span class="muted">‹</span>
+    </button>
     <button class="menu-tile" onclick="APP.openMore('cats')">
       <div class="menu-ic">🗂</div>
       <div style="flex:1"><b>دسته‌بندی درس‌ها و تاریخچه</b><div class="xs muted">${fa(DB.categories.length)} درس • میانگین درصد، تاریخچه و سوال‌های سخت</div></div>
@@ -3291,6 +4150,7 @@ function renderAll(preserveScroll=false) {
   else if (UI.tab === 'plan') html = renderPlanTab();
   else if (UI.tab === 'exam') html = renderExamTab();
   else if (UI.tab === 'stats') html = renderStatsTab();
+  else if (UI.tab === 'users') html = renderUsersTab();
   else html = renderMoreTab();
 
   main.innerHTML = html;
@@ -3474,7 +4334,94 @@ window.APP = {
     APP.closeDrawer();
     UI.tab = tab;
     if (tab === 'more') UI.moreSub = 'hub';
+    if (tab === 'users') {
+      UI.usersSub = 'list';
+      if (!UI.usersFetchedOnce) COMMUNITY.fetchAll(true);
+    }
     renderAll(false);
+  },
+
+  // Community Users & GitHub Leaderboard Actions
+  refreshUsers() { COMMUNITY.fetchAll(false); },
+  syncMyProfile() { COMMUNITY.syncMine(false); },
+  setUsersSort(s) { UI.usersSort = s; renderAll(true); },
+  setUsersSearch(v) {
+    UI.usersSearch = String(v || '');
+    const wrap = $('#usersListWrap');
+    if (wrap) wrap.innerHTML = renderUsersListInner();
+  },
+  openUserDetail(userId) {
+    UI.tab = 'users';
+    UI.usersSub = 'detail';
+    UI.selectedUserId = userId;
+    renderAll(false);
+  },
+  backToUsersList() {
+    UI.usersSub = 'list';
+    UI.selectedUserId = '';
+    renderAll(false);
+  },
+  quickRegisterUser() {
+    const name = (($('#quickUserNameIn') || {}).value || '').trim();
+    const goal = (($('#quickUserGoalIn') || {}).value || '').trim();
+    if (name.length < 2) { toast('لطفاً نام خود را حداقل ۲ حرف وارد کن', 'warn'); return; }
+    COMMUNITY.ensureUserId();
+    DB.profile.displayName = name.slice(0, 48);
+    DB.profile.goal = goal.slice(0, 56);
+    DB.profile.registered = true;
+    if (!DB.profile.registeredAt) DB.profile.registeredAt = Date.now();
+    saveDB();
+    COMMUNITY.syncMine(false);
+    renderAll(true);
+  },
+  openProfileModal() {
+    const p = DB.profile;
+    window._pfAvatar = p.avatar || '🎓';
+    openModal(`
+      <h3>👤 ویرایش پروفایل کاربری</h3>
+      <div class="field">
+        <label>انتخاب آواتار</label>
+        <div class="chips">
+          ${USER_AVATARS.map(av => `<button type="button" class="avatar-pick ${window._pfAvatar === av ? 'sel' : ''}" onclick="APP.pickProfileAvatar('${av}', this)">${av}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field">
+        <label>نام نمایشی در لیست کاربران</label>
+        <input id="pfNameIn" class="input" maxlength="48" value="${esc(p.displayName)}" placeholder="نام و نام خانوادگی">
+      </div>
+      <div class="field">
+        <label>رشته یا هدف تحصیلی</label>
+        <input id="pfGoalIn" class="input" maxlength="56" value="${esc(p.goal)}" placeholder="مثلاً: کنکور ریاضی ۱۴۰۵">
+      </div>
+      <div class="field">
+        <label>شعار یا معرفی کوتاه (اختیاری)</label>
+        <textarea id="pfBioIn" class="textarea" rows="2" maxlength="140" placeholder="مثلاً: روزی ۸ ساعت مطالعه پیوسته 💪">${esc(p.bio)}</textarea>
+      </div>
+      <div class="grid-2">
+        <button class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>
+        <button class="btn btn-primary" onclick="APP.saveProfileModal()">ذخیره و همگام‌سازی</button>
+      </div>
+    `);
+  },
+  pickProfileAvatar(av, btn) {
+    window._pfAvatar = av;
+    btn.parentNode.querySelectorAll('.avatar-pick').forEach(x => x.classList.remove('sel'));
+    btn.classList.add('sel');
+  },
+  saveProfileModal() {
+    const name = (($('#pfNameIn') || {}).value || '').trim();
+    if (name.length < 2) { toast('نام نمایشی باید حداقل ۲ حرف باشد', 'warn'); return; }
+    COMMUNITY.ensureUserId();
+    DB.profile.displayName = name.slice(0, 48);
+    DB.profile.goal = (($('#pfGoalIn') || {}).value || '').trim().slice(0, 56);
+    DB.profile.bio = (($('#pfBioIn') || {}).value || '').trim().slice(0, 140);
+    DB.profile.avatar = window._pfAvatar || '🎓';
+    DB.profile.registered = true;
+    if (!DB.profile.registeredAt) DB.profile.registeredAt = Date.now();
+    closeModal();
+    saveDB();
+    COMMUNITY.syncMine(false);
+    renderAll(true);
   },
   openMore(sub) {
     closePopMenu();
@@ -3583,6 +4530,7 @@ window.APP = {
     t.doneDay = t.done ? dateKey() : null;
     saveDB();
     renderAll(true);
+    COMMUNITY.scheduleAutoSync();
   },
   togglePlanSelect() { UI.planSelectMode = !UI.planSelectMode; UI.planPicked.clear(); renderAll(true); },
   pickPlanTask(id) { UI.planPicked.has(id) ? UI.planPicked.delete(id) : UI.planPicked.add(id); renderAll(true); },
@@ -3968,6 +4916,7 @@ window.APP = {
     syncActiveExamToHistory();
     saveDB();
     renderAll(false);
+    COMMUNITY.scheduleAutoSync();
   },
   setReportFilter(f) { DB.activeExam.reportFilter = f; saveDB(); renderAll(true); },
   retakeExam() {
@@ -4331,6 +5280,7 @@ window.handleAndroidBack = function() {
   if ($('#diffPop')) { closePopMenu(); return true; }
   if ($('#modalBg').classList.contains('on')) { closeModal(); return true; }
   if ($('#drawer').classList.contains('on')) { APP.closeDrawer(); return true; }
+  if (UI.tab === 'users' && UI.usersSub === 'detail') { APP.backToUsersList(); return true; }
   if (UI.tab === 'more' && UI.moreSub === 'catDetail') { APP.openMore('cats'); return true; }
   if (UI.tab === 'more' && UI.moreSub !== 'hub') { APP.openMore('hub'); return true; }
   if (UI.tab !== 'today') { APP.goTab('today'); return true; }
@@ -4397,7 +5347,10 @@ NB.requestNotif();
 NB.applyReminders();
 NB.syncTimer();
 NATIVE.poll();
-setTimeout(() => NB.syncWidget(), 400);
+setTimeout(() => {
+  NB.syncWidget();
+  COMMUNITY.fetchAll(true);
+}, 450);
 
 })();
 

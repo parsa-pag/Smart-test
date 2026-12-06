@@ -1,0 +1,80 @@
+name: Sync Community Users Leaderboard
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'community_users/*.json'
+      - '!community_users/_index.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-community-leaderboard
+  cancel-in-progress: true
+
+jobs:
+  aggregate:
+    name: Build Ranked community_users/_index.json
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Aggregate and rank users by study hours
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, time
+
+          users = []
+          for path in sorted(glob.glob('community_users/*.json')):
+              name = os.path.basename(path)
+              if name.startswith('_'):
+                  continue
+              try:
+                  with open(path, 'r', encoding='utf-8') as f:
+                      data = json.load(f)
+                  if isinstance(data, dict) and data.get('userId') and data.get('displayName'):
+                      users.append(data)
+              except Exception as exc:
+                  print(f'Skipping {path}: {exc}')
+
+          users.sort(
+              key=lambda u: (
+                  float((u.get('stats') or {}).get('totalStudySec', 0) or 0),
+                  float((u.get('stats') or {}).get('weekStudySec', 0) or 0),
+                  int(u.get('updatedAt', 0) or 0)
+              ),
+              reverse=True
+          )
+
+          payload = {
+              'version': 1,
+              'updatedAt': int(time.time() * 1000),
+              'count': len(users),
+              'users': users
+          }
+
+          os.makedirs('community_users', exist_ok=True)
+          with open('community_users/_index.json', 'w', encoding='utf-8') as f:
+              json.dump(payload, f, ensure_ascii=False, separators=(',', ':'))
+
+          print(f'Aggregated {len(users)} community users.')
+          PY
+
+      - name: Commit updated leaderboard index
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add community_users/_index.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(community): update ranked users index [skip ci]"
+            git push
+          else
+            echo "No leaderboard changes to commit."
+          fi
