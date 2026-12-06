@@ -1,0 +1,6 @@
+{
+  "name": "برگه تست هوشمند",
+  "description": "پاسخ‌برگ الکترونیکی، کلیدزنی سریع و کارنامه تحلیلی آزمون‌های چهارگزینه‌ای با چهار تم رنگی و تاریخچه آزمون‌ها",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,642 @@
+package com.smarttestsheet.app;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.DatabaseUtils;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+public class SmartTestDatabase extends SQLiteOpenHelper {
+    private static final String DB_NAME = "smart_test_sheet.db";
+    private static final int DB_VERSION = 3;
+    private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
+
+    private static SmartTestDatabase instance;
+    private final Context appContext;
+    private final SharedPreferences mirrorPrefs;
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private final Object dbLock = new Object();
+    private final ConcurrentHashMap<String, String> kvCache = new ConcurrentHashMap<>();
+    private volatile boolean cacheLoaded = false;
+
+    public static synchronized SmartTestDatabase getInstance(Context context) {
+        if (instance == null) {
+            instance = new SmartTestDatabase(context.getApplicationContext());
+        }
+        return instance;
+    }
+
+    private SmartTestDatabase(Context context) {
+        super(context, DB_NAME, null, DB_VERSION);
+        this.appContext = context.getApplicationContext();
+        this.mirrorPrefs = this.appContext.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE);
+    }
+
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        db.enableWriteAheadLogging();
+    }
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS app_kv (" +
+                        "k TEXT PRIMARY KEY, " +
+                        "v TEXT NOT NULL, " +
+                        "updated_at INTEGER NOT NULL)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS categories (" +
+                        "id INTEGER PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "color TEXT NOT NULL)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS exam_history (" +
+                        "id TEXT PRIMARY KEY, " +
+                        "category_id INTEGER NOT NULL DEFAULT 0, " +
+                        "title TEXT, " +
+                        "question_count INTEGER NOT NULL DEFAULT 0, " +
+                        "start_number INTEGER NOT NULL DEFAULT 1, " +
+                        "correct_count INTEGER NOT NULL DEFAULT 0, " +
+                        "wrong_count INTEGER NOT NULL DEFAULT 0, " +
+                        "blank_count INTEGER NOT NULL DEFAULT 0, " +
+                        "percent REAL NOT NULL DEFAULT 0, " +
+                        "avg_q_time REAL NOT NULL DEFAULT 0, " +
+                        "reasons_json TEXT, " +
+                        "timestamp INTEGER NOT NULL)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS hard_questions (" +
+                        "exam_id TEXT NOT NULL, " +
+                        "question_num INTEGER NOT NULL, " +
+                        "level TEXT NOT NULL, " +
+                        "note TEXT, " +
+                        "user_ans INTEGER NOT NULL DEFAULT 0, " +
+                        "key_ans INTEGER NOT NULL DEFAULT 0, " +
+                        "rev_box INTEGER NOT NULL DEFAULT 0, " +
+                        "next_review INTEGER NOT NULL DEFAULT 0, " +
+                        "graduated INTEGER NOT NULL DEFAULT 0, " +
+                        "PRIMARY KEY (exam_id, question_num))"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS tasks (" +
+                        "id INTEGER PRIMARY KEY, " +
+                        "kind TEXT, " +
+                        "date_key TEXT, " +
+                        "title TEXT NOT NULL, " +
+                        "description TEXT, " +
+                        "mode TEXT, " +
+                        "activity_type TEXT, " +
+                        "category_id INTEGER NOT NULL DEFAULT 0, " +
+                        "test_count INTEGER NOT NULL DEFAULT 0, " +
+                        "repeat_weekly INTEGER NOT NULL DEFAULT 0, " +
+                        "from_time TEXT, " +
+                        "to_time TEXT, " +
+                        "done INTEGER NOT NULL DEFAULT 0, " +
+                        "done_day TEXT, " +
+                        "spent_seconds INTEGER NOT NULL DEFAULT 0)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS study_sessions (" +
+                        "started_at INTEGER PRIMARY KEY, " +
+                        "duration_seconds INTEGER NOT NULL DEFAULT 0, " +
+                        "category_id INTEGER NOT NULL DEFAULT 0, " +
+                        "task_id INTEGER NOT NULL DEFAULT 0)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS flashcards (" +
+                        "id INTEGER PRIMARY KEY, " +
+                        "front_text TEXT NOT NULL, " +
+                        "back_text TEXT NOT NULL, " +
+                        "category_id INTEGER NOT NULL DEFAULT 0, " +
+                        "box INTEGER NOT NULL DEFAULT 0, " +
+                        "next_review INTEGER NOT NULL DEFAULT 0)"
+        );
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        onCreate(db);
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE flashcards ADD COLUMN category_id INTEGER NOT NULL DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void ensureCacheLoaded() {
+        if (cacheLoaded) return;
+        synchronized (dbLock) {
+            if (cacheLoaded) return;
+            try {
+                Map<String, ?> allPrefs = mirrorPrefs.getAll();
+                if (allPrefs != null) {
+                    for (Map.Entry<String, ?> entry : allPrefs.entrySet()) {
+                        if (entry.getKey() != null && entry.getValue() instanceof String) {
+                            kvCache.put(entry.getKey(), (String) entry.getValue());
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            try {
+                SQLiteDatabase db = getReadableDatabase();
+                try (Cursor c = db.rawQuery("SELECT k, v FROM app_kv", null)) {
+                    while (c.moveToNext()) {
+                        String k = c.getString(0);
+                        String v = c.getString(1);
+                        if (k != null && v != null) {
+                            kvCache.put(k, v);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            // Ensure mirrorPrefs and SQLite are mutually synced
+            try {
+                SharedPreferences.Editor editor = mirrorPrefs.edit();
+                SQLiteDatabase db = getWritableDatabase();
+                long now = System.currentTimeMillis();
+                for (Map.Entry<String, String> e : kvCache.entrySet()) {
+                    editor.putString(e.getKey(), e.getValue());
+                    ContentValues cv = new ContentValues();
+                    cv.put("k", e.getKey());
+                    cv.put("v", e.getValue());
+                    cv.put("updated_at", now);
+                    db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+                editor.apply();
+            } catch (Exception ignored) {
+            }
+
+            cacheLoaded = true;
+        }
+    }
+
+    public String getKv(String key) {
+        if (key == null || key.isEmpty()) return null;
+        ensureCacheLoaded();
+        String val = kvCache.get(key);
+        if (val != null) return val;
+        return mirrorPrefs.getString(key, null);
+    }
+
+    public String getAllKvJson() {
+        ensureCacheLoaded();
+        JSONObject obj = new JSONObject();
+        for (Map.Entry<String, String> entry : kvCache.entrySet()) {
+            try {
+                obj.put(entry.getKey(), entry.getValue());
+            } catch (Exception ignored) {
+            }
+        }
+        return obj.toString();
+    }
+
+    public void putKv(final String key, final String value) {
+        if (key == null || value == null) return;
+        ensureCacheLoaded();
+        String prev = kvCache.put(key, value);
+
+        // Synchronous mirror to SharedPreferences + SQLite app_kv so data is NEVER lost on immediate app exit
+        try {
+            mirrorPrefs.edit().putString(key, value).commit();
+        } catch (Exception ignored) {
+        }
+
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getWritableDatabase();
+                ContentValues cv = new ContentValues();
+                cv.put("k", key);
+                cv.put("v", value);
+                cv.put("updated_at", System.currentTimeMillis());
+                db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (value.equals(prev)) return;
+
+        dbExecutor.execute(() -> {
+            if ("sts_v5_db".equals(key)) {
+                syncV5NormalizedTables(value);
+            } else if ("sts_cat_v1".equals(key) || "sts_hist_v1".equals(key)
+                    || "sts_pl_v1".equals(key) || "sts_m3_v1".equals(key)) {
+                syncNormalizedTable(key, value);
+            }
+        });
+    }
+
+    public void removeKv(final String key) {
+        if (key == null) return;
+        ensureCacheLoaded();
+        kvCache.remove(key);
+        try {
+            mirrorPrefs.edit().remove(key).commit();
+        } catch (Exception ignored) {
+        }
+
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getWritableDatabase();
+                db.delete("app_kv", "k = ?", new String[]{key});
+            } catch (Exception ignored) {
+            }
+        }
+
+        dbExecutor.execute(() -> clearNormalizedForKey(key));
+    }
+
+    public void clearAll() {
+        ensureCacheLoaded();
+        kvCache.clear();
+        try {
+            mirrorPrefs.edit().clear().commit();
+        } catch (Exception ignored) {
+        }
+
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    db.delete("app_kv", null, null);
+                    db.delete("categories", null, null);
+                    db.delete("exam_history", null, null);
+                    db.delete("hard_questions", null, null);
+                    db.delete("tasks", null, null);
+                    db.delete("study_sessions", null, null);
+                    db.delete("flashcards", null, null);
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public void flush() {
+        try {
+            Future<?> barrier = dbExecutor.submit(() -> {});
+            barrier.get(800, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public String optimizeDatabase() {
+        flush();
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getWritableDatabase();
+                try (Cursor c = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                    c.moveToFirst();
+                }
+                db.execSQL("VACUUM");
+            } catch (Exception ignored) {
+            }
+        }
+        return getDatabaseStatsJson();
+    }
+
+    public String getDatabaseStatsJson() {
+        flush();
+        JSONObject obj = new JSONObject();
+        synchronized (dbLock) {
+            SQLiteDatabase db = getReadableDatabase();
+            try {
+                obj.put("kv", DatabaseUtils.queryNumEntries(db, "app_kv"));
+                obj.put("categories", DatabaseUtils.queryNumEntries(db, "categories"));
+                obj.put("exams", DatabaseUtils.queryNumEntries(db, "exam_history"));
+                obj.put("hardQuestions", DatabaseUtils.queryNumEntries(db, "hard_questions"));
+                obj.put("tasks", DatabaseUtils.queryNumEntries(db, "tasks"));
+                obj.put("sessions", DatabaseUtils.queryNumEntries(db, "study_sessions"));
+                obj.put("flashcards", DatabaseUtils.queryNumEntries(db, "flashcards"));
+                File dbFile = appContext.getDatabasePath(DB_NAME);
+                long size = dbFile.exists() ? dbFile.length() : 0L;
+                File walFile = new File(dbFile.getPath() + "-wal");
+                if (walFile.exists()) size += walFile.length();
+                obj.put("sizeBytes", size);
+            } catch (Exception ignored) {
+            }
+        }
+        return obj.toString();
+    }
+
+    private void syncV5NormalizedTables(String jsonValue) {
+        synchronized (dbLock) {
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                JSONObject root = new JSONObject(jsonValue);
+
+                db.delete("categories", null, null);
+                JSONArray cats = root.optJSONArray("categories");
+                if (cats != null) {
+                    for (int i = 0; i < cats.length(); i++) {
+                        JSONObject item = cats.optJSONObject(i);
+                        if (item == null) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", item.optLong("id"));
+                        cv.put("name", item.optString("name", ""));
+                        cv.put("color", item.optString("color", "#3b82f6"));
+                        db.insertWithOnConflict("categories", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+
+                db.delete("exam_history", null, null);
+                db.delete("hard_questions", null, null);
+                JSONArray exams = root.optJSONArray("exams");
+                if (exams != null) {
+                    for (int i = 0; i < exams.length(); i++) {
+                        JSONObject item = exams.optJSONObject(i);
+                        if (item == null) continue;
+                        String examId = item.optString("id", "");
+                        if (examId.isEmpty()) continue;
+
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", examId);
+                        cv.put("category_id", item.optLong("catId", 0));
+                        cv.put("title", item.optString("title", ""));
+                        cv.put("question_count", item.optInt("count", 0));
+                        cv.put("start_number", item.optInt("startNum", 1));
+                        cv.put("correct_count", item.optInt("correct", 0));
+                        cv.put("wrong_count", item.optInt("wrong", 0));
+                        cv.put("blank_count", item.optInt("blank", 0));
+                        cv.put("percent", item.optDouble("percent", 0.0));
+                        cv.put("avg_q_time", item.optDouble("avgQSec", 0.0));
+                        JSONObject reasons = item.optJSONObject("reasons");
+                        cv.put("reasons_json", reasons != null ? reasons.toString() : "{}");
+                        cv.put("timestamp", item.optLong("ts", 0));
+                        db.insertWithOnConflict("exam_history", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+
+                        JSONArray hardArr = item.optJSONArray("hardMarks");
+                        if (hardArr != null) {
+                            for (int j = 0; j < hardArr.length(); j++) {
+                                JSONObject h = hardArr.optJSONObject(j);
+                                if (h == null) continue;
+                                ContentValues hcv = new ContentValues();
+                                hcv.put("exam_id", examId);
+                                hcv.put("question_num", h.optInt("q", 0));
+                                hcv.put("level", h.optString("level", "hard"));
+                                hcv.put("note", h.optString("note", ""));
+                                hcv.put("user_ans", h.optInt("userAns", 0));
+                                hcv.put("key_ans", h.optInt("keyAns", 0));
+                                hcv.put("rev_box", h.optInt("reviewBox", 0));
+                                hcv.put("next_review", h.optLong("nextReviewTs", 0));
+                                hcv.put("graduated", h.optBoolean("mastered", false) ? 1 : 0);
+                                db.insertWithOnConflict("hard_questions", null, hcv, SQLiteDatabase.CONFLICT_REPLACE);
+                            }
+                        }
+                    }
+                }
+
+                db.delete("tasks", null, null);
+                JSONArray tasksArr = root.optJSONArray("tasks");
+                if (tasksArr != null) {
+                    for (int i = 0; i < tasksArr.length(); i++) {
+                        JSONObject t = tasksArr.optJSONObject(i);
+                        if (t == null) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", t.optLong("id"));
+                        cv.put("kind", t.optString("kind", "day"));
+                        cv.put("date_key", t.optString("date", ""));
+                        cv.put("title", t.optString("title", ""));
+                        cv.put("description", t.optString("desc", ""));
+                        cv.put("mode", t.optString("mode", "time"));
+                        cv.put("activity_type", t.optString("actType", "study"));
+                        cv.put("category_id", t.optLong("catId", 0));
+                        cv.put("test_count", t.optInt("testCount", 0));
+                        cv.put("repeat_weekly", t.optBoolean("repeatWeekly", false) ? 1 : 0);
+                        cv.put("from_time", t.optString("from", "15:00"));
+                        cv.put("to_time", t.optString("to", "16:00"));
+                        cv.put("done", t.optBoolean("done", false) ? 1 : 0);
+                        cv.put("done_day", t.isNull("doneDay") ? null : t.optString("doneDay", null));
+                        cv.put("spent_seconds", t.optLong("spent", 0));
+                        db.insertWithOnConflict("tasks", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+
+                db.delete("study_sessions", null, null);
+                JSONArray ssArr = root.optJSONArray("sessions");
+                if (ssArr != null) {
+                    for (int i = 0; i < ssArr.length(); i++) {
+                        JSONObject s = ssArr.optJSONObject(i);
+                        if (s == null) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("started_at", s.optLong("startTs", s.optLong("id", System.currentTimeMillis() + i)));
+                        cv.put("duration_seconds", s.optLong("durationSec", 0));
+                        cv.put("category_id", s.optLong("catId", 0));
+                        cv.put("task_id", s.optLong("taskId", 0));
+                        db.insertWithOnConflict("study_sessions", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+
+                db.delete("flashcards", null, null);
+                JSONArray cards = root.optJSONArray("cards");
+                if (cards != null) {
+                    for (int i = 0; i < cards.length(); i++) {
+                        JSONObject c = cards.optJSONObject(i);
+                        if (c == null) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", c.optLong("id"));
+                        cv.put("front_text", c.optString("front", ""));
+                        cv.put("back_text", c.optString("back", ""));
+                        cv.put("category_id", c.optLong("catId", 0));
+                        cv.put("box", c.optInt("box", 0));
+                        cv.put("next_review", c.optLong("nextTs", 0));
+                        db.insertWithOnConflict("flashcards", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
+    private void clearNormalizedForKey(String key) {
+        synchronized (dbLock) {
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                if ("sts_cat_v1".equals(key)) {
+                    db.delete("categories", null, null);
+                } else if ("sts_hist_v1".equals(key)) {
+                    db.delete("exam_history", null, null);
+                    db.delete("hard_questions", null, null);
+                } else if ("sts_pl_v1".equals(key)) {
+                    db.delete("tasks", null, null);
+                    db.delete("study_sessions", null, null);
+                } else if ("sts_m3_v1".equals(key)) {
+                    db.delete("flashcards", null, null);
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
+    private void syncNormalizedTable(String key, String jsonValue) {
+        synchronized (dbLock) {
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                if ("sts_cat_v1".equals(key)) {
+                    db.delete("categories", null, null);
+                    JSONArray arr = new JSONArray(jsonValue);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", item.optLong("id"));
+                        cv.put("name", item.optString("n", ""));
+                        cv.put("color", item.optString("c", "#94a3b8"));
+                        db.insertWithOnConflict("categories", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                } else if ("sts_hist_v1".equals(key)) {
+                    db.delete("exam_history", null, null);
+                    db.delete("hard_questions", null, null);
+                    JSONArray arr = new JSONArray(jsonValue);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        String examId = item.optString("id", "");
+                        if (examId.isEmpty()) continue;
+
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", examId);
+                        cv.put("category_id", item.optLong("cat", 0));
+                        cv.put("title", item.optString("title", ""));
+                        cv.put("question_count", item.optInt("n", 0));
+                        cv.put("start_number", item.optInt("s", 1));
+                        cv.put("correct_count", item.optInt("c", 0));
+                        cv.put("wrong_count", item.optInt("w", 0));
+                        cv.put("blank_count", item.optInt("b", 0));
+                        cv.put("percent", item.optDouble("p", 0.0));
+                        cv.put("avg_q_time", item.optDouble("qa", 0.0));
+                        JSONObject reasons = item.optJSONObject("rs");
+                        cv.put("reasons_json", reasons != null ? reasons.toString() : "{}");
+                        cv.put("timestamp", item.optLong("ts", 0));
+                        db.insertWithOnConflict("exam_history", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+
+                        JSONArray hardArr = item.optJSONArray("hard");
+                        if (hardArr != null) {
+                            for (int j = 0; j < hardArr.length(); j++) {
+                                JSONObject h = hardArr.optJSONObject(j);
+                                if (h == null) continue;
+                                ContentValues hcv = new ContentValues();
+                                hcv.put("exam_id", examId);
+                                hcv.put("question_num", h.optInt("q", 0));
+                                hcv.put("level", h.optString("l", "hard"));
+                                hcv.put("note", h.optString("note", ""));
+                                hcv.put("user_ans", h.optInt("u", 0));
+                                hcv.put("key_ans", h.optInt("k", 0));
+                                JSONObject rv = h.optJSONObject("rv");
+                                hcv.put("rev_box", rv != null ? rv.optInt("b", 0) : 0);
+                                hcv.put("next_review", rv != null ? rv.optLong("n", 0) : 0);
+                                hcv.put("graduated", h.optInt("g", 0));
+                                db.insertWithOnConflict("hard_questions", null, hcv, SQLiteDatabase.CONFLICT_REPLACE);
+                            }
+                        }
+                    }
+                } else if ("sts_pl_v1".equals(key)) {
+                    db.delete("tasks", null, null);
+                    db.delete("study_sessions", null, null);
+                    JSONObject root = new JSONObject(jsonValue);
+
+                    JSONArray tasksArr = root.optJSONArray("tasks");
+                    if (tasksArr != null) {
+                        for (int i = 0; i < tasksArr.length(); i++) {
+                            JSONObject t = tasksArr.optJSONObject(i);
+                            if (t == null) continue;
+                            ContentValues cv = new ContentValues();
+                            cv.put("id", t.optLong("id"));
+                            cv.put("kind", t.optString("kind", "day"));
+                            cv.put("date_key", t.optString("date", ""));
+                            cv.put("title", t.optString("title", ""));
+                            cv.put("description", t.optString("desc", ""));
+                            cv.put("mode", t.optString("mode", "time"));
+                            cv.put("activity_type", t.optString("type", "study"));
+                            cv.put("category_id", t.optLong("cat", 0));
+                            cv.put("test_count", t.optInt("tests", 0));
+                            cv.put("repeat_weekly", t.optInt("rep", 0));
+                            cv.put("from_time", t.optString("from", "00:00"));
+                            cv.put("to_time", t.optString("to", "00:00"));
+                            cv.put("done", t.optBoolean("done", false) ? 1 : 0);
+                            cv.put("done_day", t.isNull("doneDay") ? null : t.optString("doneDay", null));
+                            cv.put("spent_seconds", t.optLong("spent", 0));
+                            db.insertWithOnConflict("tasks", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        }
+                    }
+
+                    JSONArray ssArr = root.optJSONArray("ss");
+                    if (ssArr != null) {
+                        for (int i = 0; i < ssArr.length(); i++) {
+                            JSONObject s = ssArr.optJSONObject(i);
+                            if (s == null) continue;
+                            ContentValues cv = new ContentValues();
+                            cv.put("started_at", s.optLong("t"));
+                            cv.put("duration_seconds", s.optLong("s", 0));
+                            cv.put("category_id", s.optLong("c", 0));
+                            cv.put("task_id", s.optLong("k", 0));
+                            db.insertWithOnConflict("study_sessions", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        }
+                    }
+                } else if ("sts_m3_v1".equals(key)) {
+                    db.delete("flashcards", null, null);
+                    JSONObject root = new JSONObject(jsonValue);
+                    JSONArray cards = root.optJSONArray("cards");
+                    if (cards != null) {
+                        for (int i = 0; i < cards.length(); i++) {
+                            JSONObject c = cards.optJSONObject(i);
+                            if (c == null) continue;
+                            ContentValues cv = new ContentValues();
+                            cv.put("id", c.optLong("id"));
+                            cv.put("front_text", c.optString("f", ""));
+                            cv.put("back_text", c.optString("b", ""));
+                            cv.put("category_id", c.optLong("c", 0));
+                            cv.put("box", c.optInt("bx", 0));
+                            cv.put("next_review", c.optLong("n", 0));
+                            db.insertWithOnConflict("flashcards", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        }
+                    }
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+}
