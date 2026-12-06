@@ -8,12 +8,10 @@ on:
     paths-ignore:
       - 'community_users/**'
       - 'README.md'
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'نام تگ نسخه انتشار (مثلاً v5.1 — خالی بگذارید تا خودکار از versionName خوانده شود)'
+        description: 'Release tag (e.g. v5.1 - leave empty for auto versionName)'
         required: false
         default: ''
         type: string
@@ -36,13 +34,13 @@ jobs:
 
       - name: Resolve release tag
         id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
           else
-            VER=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            VER=$(grep -E 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
             if [ -n "$VER" ]; then
               TAG="v${VER}"
             else
@@ -58,8 +56,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Ensure Android SDK 35 & Licenses
+        run: |
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for p in "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/cmdline-tools/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"; do
+            if [ -x "$p" ]; then
+              SDKMANAGER="$p"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          fi
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -67,75 +79,104 @@ jobs:
           gradle-version: '8.7'
 
       - name: Prepare optional online sync environment
+        env:
+          APP_GITHUB_SYNC_TOKEN: ${{ secrets.APP_GITHUB_SYNC_TOKEN }}
         run: |
-          if [ -n "${{ secrets.APP_GITHUB_SYNC_TOKEN }}" ]; then
-            printf 'GITHUB_SYNC_TOKEN=%s\n' "${{ secrets.APP_GITHUB_SYNC_TOKEN }}" > .env
+          if [ -n "${APP_GITHUB_SYNC_TOKEN}" ]; then
+            printf 'GITHUB_SYNC_TOKEN=%s\n' "${APP_GITHUB_SYNC_TOKEN}" > .env
             echo "Configured .env with APP_GITHUB_SYNC_TOKEN"
-          else
+          elif [ -f .env.example ]; then
             cp .env.example .env
-            echo "Using default .env.example (set APP_GITHUB_SYNC_TOKEN repo secret to enable write sync)"
+            echo "Using .env.example defaults"
+          else
+            printf 'GITHUB_SYNC_TOKEN=GITHUB_SYNC_TOKEN_DEFAULT_VALUE\n' > .env
           fi
 
       - name: Prepare consistent signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE"
-            echo "STORE_PASSWORD=${{ secrets.STORE_PASSWORD }}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "Signing mode: custom release keystore"
-          elif [ -f "${{ github.workspace }}/debug.keystore.base64" ]; then
-            tr -d '\n\r ' < "${{ github.workspace }}/debug.keystore.base64" | base64 -d > "${{ github.workspace }}/debug.keystore"
-            echo "Signing mode: repository consistent keystore (compatible upgrades)"
-          else
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          SIGNED_OK=0
+
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            printf '%s' "${KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE" || true
+            if keytool -list -keystore "$KEYSTORE_FILE" -storepass "${SECRET_STORE_PASSWORD}" >/dev/null 2>&1; then
+              echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
+              echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+              echo "Signing mode: custom release keystore"
+              SIGNED_OK=1
+            fi
+          fi
+
+          if [ "$SIGNED_OK" -eq 0 ] && [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+            tr -d '\n\r ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 -d > "${GITHUB_WORKSPACE}/debug.keystore" || true
+            if keytool -list -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android >/dev/null 2>&1; then
+              echo "Signing mode: repository consistent keystore"
+              SIGNED_OK=1
+            else
+              rm -f "${GITHUB_WORKSPACE}/debug.keystore"
+            fi
+          fi
+
+          if [ "$SIGNED_OK" -eq 0 ]; then
             TEMP_PASS=$(openssl rand -hex 16)
+            rm -f "$KEYSTORE_FILE"
             keytool -genkeypair -noprompt \
               -keystore "$KEYSTORE_FILE" \
               -alias upload \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$TEMP_PASS" -keypass "$TEMP_PASS" \
               -dname "CN=SmartTestSheet, O=SmartTestSheet, C=IR"
-            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
             echo "Signing mode: generated fallback keystore"
           fi
 
       - name: Build Universal Release APK & AAB
-        run: gradle :app:assembleRelease :app:bundleRelease --stacktrace
+        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
       - name: Verify Universal APK signature
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK_PATH"
-          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)
-          if [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
             "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH"
           fi
           ls -lh "$APK_PATH"
 
       - name: Prepare release artifacts
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
           mkdir -p release-artifacts
-          TAG="${{ steps.tag.outputs.name }}"
           cp app/build/outputs/apk/release/app-release.apk "release-artifacts/SmartTestSheet-${TAG}-universal.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
-          if [ -f "app/src/main/assets/index.html" ]; then
+          if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
+            cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
+          fi
+          if [ -f app/src/main/assets/index.html ]; then
             cp app/src/main/assets/index.html "release-artifacts/Smart-Test-Sheet-${TAG}.html"
           fi
+          ls -lh release-artifacts/
 
       - name: Clean up temporary secrets and keystores
         if: always()
         run: |
-          rm -f "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore" "${{ github.workspace }}/.env"
+          rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks" "${GITHUB_WORKSPACE}/debug.keystore" "${GITHUB_WORKSPACE}/.env"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
           name: "برگه تست هوشمند ${{ steps.tag.outputs.name }} (Universal APK)"
           make_latest: true
+          fail_on_unmatched_files: false
           body: |
             نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }})
 

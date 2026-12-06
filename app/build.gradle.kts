@@ -28,9 +28,6 @@ android {
         abi {
             isEnable = false
         }
-        density {
-            isEnable = false
-        }
     }
 
     // Do not remove or modify these signingConfigs. They are necessary for building, installing,
