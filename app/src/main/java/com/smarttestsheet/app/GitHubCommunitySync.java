@@ -1,5 +1,7 @@
 package com.smarttestsheet.app;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -42,6 +44,10 @@ public final class GitHubCommunitySync {
     private static final int READ_TIMEOUT_MS = 15000;
     private static final int MAX_PROFILE_BYTES = 180 * 1024;
     private static final int MAX_INDIVIDUAL_FETCHES = 40;
+    private static final String SYNC_CACHE_PREFS = "sts_community_sync_cache";
+    private static final String KEY_LAST_USER_ID = "last_user_id";
+    private static final String KEY_LAST_SNAPSHOT = "last_snapshot_json";
+    private static final String KEY_LAST_SYNCED_AT = "last_synced_at";
 
     private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "sts-github-sync");
@@ -109,12 +115,138 @@ public final class GitHubCommunitySync {
     }
 
     public static void publishUserProfile(String userId, String profileJson, Callback callback) {
+        publishUserProfile(null, userId, profileJson, callback);
+    }
+
+    public static void publishUserProfile(Context context, String userId, String profileJson, Callback callback) {
+        final Context appCtx = context != null ? context.getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
-            String result = publishUserProfileBlocking(userId, profileJson);
+            String result = publishUserProfileBlocking(appCtx, userId, profileJson);
             if (callback != null) {
                 callback.onResult(result);
             }
         });
+    }
+
+    /**
+     * Runs silently in the background every 20 minutes while a study timer is active,
+     * advancing the cached snapshot's live timer totals and publishing them to GitHub.
+     */
+    public static void syncBackgroundTimerTick(Context context, Runnable onFinished) {
+        final Context appCtx = context != null ? context.getApplicationContext() : null;
+        IO_EXECUTOR.execute(() -> {
+            boolean keepScheduling = false;
+            try {
+                if (appCtx != null && isWriteConfigured()) {
+                    String dbRaw = SmartTestDatabase.getInstance(appCtx).getKv("sts_v5_db");
+                    if (dbRaw != null && !dbRaw.isEmpty()) {
+                        JSONObject root = new JSONObject(dbRaw);
+                        JSONObject profile = root.optJSONObject("profile");
+                        JSONObject focus = root.optJSONObject("focus");
+                        boolean registered = profile != null
+                                && profile.optBoolean("registered", false)
+                                && !profile.optString("displayName", "").trim().isEmpty();
+                        boolean runningWork = focus != null
+                                && "work".equals(focus.optString("phase", ""))
+                                && !focus.optBoolean("isPaused", false);
+
+                        if (registered && runningWork) {
+                            keepScheduling = true;
+                            String userId = profile.optString("userId", "");
+                            SharedPreferences prefs = appCtx.getSharedPreferences(SYNC_CACHE_PREFS, Context.MODE_PRIVATE);
+                            String cachedUid = prefs.getString(KEY_LAST_USER_ID, "");
+                            String cachedSnapRaw = prefs.getString(KEY_LAST_SNAPSHOT, "");
+                            long lastSyncedAt = prefs.getLong(KEY_LAST_SYNCED_AT, 0L);
+
+                            if (!userId.isEmpty() && userId.equals(cachedUid)
+                                    && cachedSnapRaw != null && !cachedSnapRaw.isEmpty()) {
+                                long now = System.currentTimeMillis();
+                                long baseTs = Math.max(lastSyncedAt, focus.optLong("startedAt", 0L));
+                                long deltaSec = (baseTs > 0L && now > baseTs) ? Math.round((now - baseTs) / 1000.0) : 0L;
+
+                                if (deltaSec >= 30L && deltaSec <= 86400L) {
+                                    JSONObject snap = new JSONObject(cachedSnapRaw);
+                                    snap.put("updatedAt", now);
+                                    snap.put("studyingNow", true);
+
+                                    JSONObject stats = snap.optJSONObject("stats");
+                                    if (stats != null) {
+                                        stats.put("totalStudySec", Math.round(stats.optDouble("totalStudySec", 0) + deltaSec));
+                                        stats.put("weekStudySec", Math.round(stats.optDouble("weekStudySec", 0) + deltaSec));
+                                        stats.put("todayStudySec", Math.round(stats.optDouble("todayStudySec", 0) + deltaSec));
+                                    }
+
+                                    JSONObject style = snap.optJSONObject("studyStyle");
+                                    if (style != null) {
+                                        JSONArray daily7 = style.optJSONArray("daily7");
+                                        if (daily7 != null && daily7.length() > 0) {
+                                            JSONObject todayItem = daily7.optJSONObject(daily7.length() - 1);
+                                            if (todayItem != null) {
+                                                todayItem.put("sec", Math.round(todayItem.optDouble("sec", 0) + deltaSec));
+                                            }
+                                        }
+
+                                        long activeCatId = focus.optLong("catId", 0L);
+                                        String catName = resolveCategoryName(root, activeCatId);
+                                        JSONArray subjects = style.optJSONArray("subjects");
+                                        if (subjects != null && catName != null && !catName.isEmpty()) {
+                                            for (int i = 0; i < subjects.length(); i++) {
+                                                JSONObject subj = subjects.optJSONObject(i);
+                                                if (subj != null && catName.equals(subj.optString("name", ""))) {
+                                                    subj.put("sec", Math.round(subj.optDouble("sec", 0) + deltaSec));
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    publishUserProfileBlocking(appCtx, userId, snap.toString());
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (appCtx != null) {
+                    if (keepScheduling) {
+                        NotificationHelper.scheduleTimerAutoSync(appCtx);
+                    } else {
+                        NotificationHelper.cancelTimerAutoSync(appCtx);
+                    }
+                }
+                if (onFinished != null) {
+                    onFinished.run();
+                }
+            }
+        });
+    }
+
+    private static String resolveCategoryName(JSONObject dbRoot, long catId) {
+        if (catId <= 0L) return "عمومی";
+        JSONArray cats = dbRoot.optJSONArray("categories");
+        if (cats == null) return "عمومی";
+        for (int i = 0; i < cats.length(); i++) {
+            JSONObject c = cats.optJSONObject(i);
+            if (c != null && c.optLong("id", -1L) == catId) {
+                String n = c.optString("name", "").trim();
+                return n.isEmpty() ? "عمومی" : n;
+            }
+        }
+        return "عمومی";
+    }
+
+    private static void saveLastPublishedSnapshot(Context context, String userId, String normalizedJson, long syncedAt) {
+        if (context == null || userId == null || normalizedJson == null) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(SYNC_CACHE_PREFS, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putString(KEY_LAST_USER_ID, userId)
+                    .putString(KEY_LAST_SNAPSHOT, normalizedJson)
+                    .putLong(KEY_LAST_SYNCED_AT, syncedAt)
+                    .apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private static String fetchLeaderboardBlocking() {
@@ -244,7 +376,7 @@ public final class GitHubCommunitySync {
         return out.toString();
     }
 
-    private static String publishUserProfileBlocking(String userId, String profileJson) {
+    private static String publishUserProfileBlocking(Context context, String userId, String profileJson) {
         JSONObject out = new JSONObject();
         try {
             if (userId == null || !SAFE_USER_ID.matcher(userId).matches()) {
@@ -319,9 +451,11 @@ public final class GitHubCommunitySync {
 
                 HttpResp putResp = httpRequest("PUT", fileUrl, token, putBody.toString());
                 if (putResp.code >= 200 && putResp.code < 300) {
+                    long syncedAt = System.currentTimeMillis();
+                    saveLastPublishedSnapshot(context, userId, normalizedJson, syncedAt);
                     out.put("ok", true);
                     out.put("userId", userId);
-                    out.put("syncedAt", System.currentTimeMillis());
+                    out.put("syncedAt", syncedAt);
                     return out.toString();
                 }
 

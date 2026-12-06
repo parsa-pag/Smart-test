@@ -1607,7 +1607,11 @@ const COMMUNITY = {
     const evs = allStudyEvents();
     const g = calcGamification();
     const ws = weekSummary(0);
+    const liveSec = Math.round(liveFocusSec());
     const todaySec = Math.round(dayStudySec(tk));
+    const studyingNow = !!(DB.focus && DB.focus.phase === 'work' && !DB.focus.isPaused);
+    const activeFocusTask = (studyingNow && DB.focus.taskId) ? DB.tasks.find(x => x.id === DB.focus.taskId) : null;
+    const studyingTitle = studyingNow ? String((activeFocusTask && activeFocusTask.title) || 'مطالعه آزاد').slice(0, 48) : '';
 
     // Peak study hours (top 3 golden hours)
     const hrBuckets = new Array(24).fill(0);
@@ -1634,6 +1638,9 @@ const COMMUNITY = {
     // Subject breakdown (hours + exam avg)
     const secByCat = {};
     evs.forEach(e => { const cid = e.catId || 0; secByCat[cid] = (secByCat[cid] || 0) + e.sec; });
+    if (liveSec > 0 && DB.focus && DB.focus.catId) {
+      secByCat[DB.focus.catId] = (secByCat[DB.focus.catId] || 0) + liveSec;
+    }
     const subjects = DB.categories.map(c => {
       const catExs = DB.exams.filter(x => x.catId === c.id);
       const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + x.percent, 0) / catExs.length) : null;
@@ -1646,11 +1653,11 @@ const COMMUNITY = {
       };
     }).sort((a, b) => b.sec - a.sec || b.examCount - a.examCount).slice(0, 12);
 
-    // Last 7 days daily study
+    // Last 7 days daily study (includes active live timer for today)
     const daily7 = ws.days.map(d => ({
       d: d.key,
       name: d.name,
-      sec: Math.round(d.sec)
+      sec: Math.round(d.sec + (d.key === tk ? liveSec : 0))
     }));
 
     // Exam stats & reasons
@@ -1713,9 +1720,11 @@ const COMMUNITY = {
       avatar: String(p.avatar || '🎓').slice(0, 6),
       registeredAt: p.registeredAt || now,
       updatedAt: now,
+      studyingNow,
+      studyingTitle,
       stats: {
         totalStudySec: Math.round(g.totalSec),
-        weekStudySec: Math.round(ws.totalSec),
+        weekStudySec: Math.round(ws.totalSec + liveSec),
         todayStudySec: todaySec,
         dailyGoalHours: DB.settings.dailyGoalHours || 4,
         streak: calcStreak(),
@@ -1842,6 +1851,7 @@ const COMMUNITY = {
     }
 
     UI.usersSyncing = true;
+    COMMUNITY.lastAttemptAt = Date.now();
     if (UI.tab === 'users') renderAll(true);
 
     const cbId = 'gh_' + (++_ghCbSeq);
@@ -1862,12 +1872,42 @@ const COMMUNITY = {
     };
     AB.ghPublishUser(snap.userId, JSON.stringify(snap), cbId);
   },
+  AUTO_SYNC_INTERVAL_MS: 20 * 60 * 1000,
+  RETRY_COOLDOWN_MS: 3 * 60 * 1000,
+  lastAttemptAt: 0,
+  periodicHandle: null,
   scheduleAutoSync() {
     if (!DB.profile.registered || !DB.profile.displayName) return;
     if (COMMUNITY.autoSyncTimer) clearTimeout(COMMUNITY.autoSyncTimer);
     COMMUNITY.autoSyncTimer = setTimeout(() => {
       COMMUNITY.syncMine(true);
     }, 4500);
+  },
+  checkPeriodicSync() {
+    const now = Date.now();
+    const lastFetch = (DB.communityCache && DB.communityCache.updatedAt) || 0;
+    const isRegistered = !!(DB.profile.registered && DB.profile.displayName);
+
+    if (isRegistered && !UI.usersSyncing) {
+      const lastSync = DB.profile.lastSyncedAt || 0;
+      const dueForSync = (now - lastSync) >= COMMUNITY.AUTO_SYNC_INTERVAL_MS;
+      const pastCooldown = (now - COMMUNITY.lastAttemptAt) >= COMMUNITY.RETRY_COOLDOWN_MS;
+      if (dueForSync && pastCooldown) {
+        COMMUNITY.syncMine(true);
+        return;
+      }
+    }
+
+    // Keep other users' timers and rankings fresh every 20 minutes even when idle
+    if (!UI.usersLoading && (now - lastFetch) >= COMMUNITY.AUTO_SYNC_INTERVAL_MS) {
+      COMMUNITY.fetchAll(true);
+    }
+  },
+  startAutoSyncLoop() {
+    if (COMMUNITY.periodicHandle) return;
+    COMMUNITY.periodicHandle = setInterval(() => {
+      COMMUNITY.checkPeriodicSync();
+    }, 60 * 1000);
   }
 };
 
@@ -2393,6 +2433,7 @@ function startFocusSession(taskId) {
   NB.syncTimer();
   NB.syncWidget();
   renderAll(true);
+  COMMUNITY.scheduleAutoSync();
   toast(isPom ? 'جلسه پومودورو شروع شد 🍅' : 'زمان‌سنج مطالعه شروع شد ⏱', 'ok');
 }
 
@@ -2424,15 +2465,16 @@ function stopFocusSession(atTs) {
   renderAll(true);
   if (sec >= 5) {
     toast(`به ساعت مطالعه اضافه شد: ${fmtHMS(sec)}`, 'ok');
-    COMMUNITY.scheduleAutoSync();
   }
+  COMMUNITY.scheduleAutoSync();
 }
 
 function startBreakSession(mins, atTs) {
   const m = Number(mins);
   if (!(m > 0 && m <= 180)) { toast('مدت استراحت را بین ۱ تا ۱۸۰ دقیقه وارد کن', 'warn'); return; }
   const prev = DB.focus || { taskId: UI.focusSelectedTask || 0, catId: 0, isPom: false, cycle: 0 };
-  if (DB.focus && DB.focus.phase === 'work') logActiveFocusChunk(atTs);
+  const wasWork = !!(DB.focus && DB.focus.phase === 'work');
+  if (wasWork) logActiveFocusChunk(atTs);
   const now = atTs || Date.now();
   DB.focus = {
     phase: 'break',
@@ -2451,6 +2493,7 @@ function startBreakSession(mins, atTs) {
   NB.scheduleBreak(DB.focus.endAt);
   NB.syncWidget();
   renderAll(true);
+  if (wasWork) COMMUNITY.scheduleAutoSync();
   toast(`استراحت ${fa(m)} دقیقه‌ای شروع شد ☕`, 'ok');
 }
 
@@ -3439,10 +3482,11 @@ function renderUsersTab() {
         ${syncStatusPill}
       </div>
       ${p.registered ? `
-        <p class="xs sec-text" style="margin-bottom:10px">
+        <p class="xs sec-text" style="margin-bottom:4px">
           ${p.goal ? `هدف: <b>${esc(p.goal)}</b> • ` : ''}
-          ${p.lastSyncedAt ? `آخرین همگام‌سازی: <b>${fmtRelTime(p.lastSyncedAt)}</b>` : 'با زدن دکمه همگام‌سازی، برنامه و ساعت مطالعه‌ات آنلاین می‌شود.'}
+          ${p.lastSyncedAt ? `آخرین همگام‌سازی: <b>${fmtRelTime(p.lastSyncedAt)}</b>` : 'در انتظار اولین همگام‌سازی خودکار...'}
         </p>
+        <p class="xs muted" style="margin-bottom:10px">⏱ همگام‌سازی خودکار تایمر و آمار هر ۲۰ دقیقه (و پس از پایان هر مطالعه/آزمون) فعال است.</p>
         <div class="grid-3">
           <button class="btn btn-sm btn-primary" onclick="APP.syncMyProfile()" ${UI.usersSyncing ? 'disabled' : ''}>${UI.usersSyncing ? '⏳ در حال ارسال...' : '☁️ همگام‌سازی'}</button>
           <button class="btn btn-sm btn-soft" onclick="APP.openUserDetail('${esc(p.userId)}')">👁 صفحه من</button>
@@ -3513,6 +3557,7 @@ function renderUsersListInner(allUsers) {
       const st = u.studyStyle || {};
       const isMe = p.registered && u.userId === p.userId;
       const online = isUserRecentlyOnline(u);
+      const activeStudy = !!(u.studyingNow && u.updatedAt && (Date.now() - u.updatedAt) < 25 * 60 * 1000);
       const topSubj = (st.subjects && st.subjects[0]) ? st.subjects[0].name : '';
       return `
         <button class="user-row-card ${isMe ? 'is-me' : ''}" onclick="APP.openUserDetail('${esc(u.userId)}')">
@@ -3525,6 +3570,7 @@ function renderUsersListInner(allUsers) {
             <div class="row" style="gap:4px">
               <b style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.displayName)}</b>
               ${isMe ? '<span class="user-me-tag">من</span>' : ''}
+              ${activeStudy ? '<span class="sync-pill live" style="padding:1px 6px;font-size:9.5px">🔥 در حال مطالعه</span>' : ''}
             </div>
             <div class="xs sec-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
               ${u.goal ? `${esc(u.goal)} • ` : ''}${st.preferredMode === 'pom' ? '🍅 پومودورو' : '⏱ مطالعه آزاد'}${topSubj ? ` • ${esc(topSubj)}` : ''}
@@ -5288,12 +5334,16 @@ window.handleAndroidBack = function() {
 };
 window.onAndroidBack = window.handleAndroidBack;
 window.showToast = (msg, type) => toast(msg, type === 'success' ? 'ok' : type === 'warning' ? 'warn' : type === 'error' ? 'err' : (type || ''));
+window.COMMUNITY_CHECK_SYNC = () => COMMUNITY.checkPeriodicSync();
 
 /* ==================== GLOBAL EVENTS & KEYBOARD SHORTCUTS ==================== */
 document.addEventListener('click', closePopMenu);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) saveDB();
-  else NATIVE.poll();
+  else {
+    NATIVE.poll();
+    COMMUNITY.checkPeriodicSync();
+  }
 });
 window.addEventListener('pagehide', saveDB);
 
@@ -5347,9 +5397,11 @@ NB.requestNotif();
 NB.applyReminders();
 NB.syncTimer();
 NATIVE.poll();
+COMMUNITY.startAutoSyncLoop();
 setTimeout(() => {
   NB.syncWidget();
   COMMUNITY.fetchAll(true);
+  COMMUNITY.checkPeriodicSync();
 }, 450);
 
 })();

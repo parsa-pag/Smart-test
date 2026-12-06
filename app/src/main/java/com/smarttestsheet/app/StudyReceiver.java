@@ -13,6 +13,7 @@ public class StudyReceiver extends BroadcastReceiver {
     public static final String ACTION_TIMER_END = "com.smarttestsheet.app.ACTION_TIMER_END";
     public static final String ACTION_BREAK_ALARM = "com.smarttestsheet.app.ACTION_BREAK_ALARM";
     public static final String ACTION_DAILY_REMINDER = "com.smarttestsheet.app.ACTION_DAILY_REMINDER";
+    public static final String ACTION_TIMER_AUTO_SYNC = "com.smarttestsheet.app.ACTION_TIMER_AUTO_SYNC";
 
     public static final String EXTRA_BREAK_MIN = "extra_break_min";
     public static final String EXTRA_REMINDER_ID = "extra_reminder_id";
@@ -99,6 +100,17 @@ public class StudyReceiver extends BroadcastReceiver {
                 NotificationHelper.showAlertNotification(context, title, msg);
                 if (id != null && !id.isEmpty()) {
                     NotificationHelper.rescheduleNextDayReminder(context, id, hour, minute, title, msg);
+                }
+                break;
+            }
+
+            case ACTION_TIMER_AUTO_SYNC: {
+                if (MainActivity.isActivityActive()) {
+                    MainActivity.notifyAutoSync();
+                    NotificationHelper.scheduleTimerAutoSync(context);
+                } else {
+                    final PendingResult pendingResult = goAsync();
+                    GitHubCommunitySync.syncBackgroundTimerTick(context, pendingResult::finish);
                 }
                 break;
             }

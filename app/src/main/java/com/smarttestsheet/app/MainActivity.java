@@ -68,6 +68,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    public static void notifyAutoSync() {
+        MainActivity act = activeInstance.get();
+        if (act != null && !act.isFinishing()) {
+            act.runOnUiThread(() -> {
+                if (act.web != null) {
+                    act.web.evaluateJavascript("window.COMMUNITY_CHECK_SYNC&&window.COMMUNITY_CHECK_SYNC()", null);
+                }
+            });
+        }
+    }
+
     public class AndroidBridge {
         @JavascriptInterface
         public void print() {
@@ -288,7 +299,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void ghPublishUser(String userId, String profileJson, String callbackId) {
-            GitHubCommunitySync.publishUserProfile(userId, profileJson, json -> deliverGhCallback(callbackId, json));
+            GitHubCommunitySync.publishUserProfile(
+                    MainActivity.this,
+                    userId,
+                    profileJson,
+                    json -> deliverGhCallback(callbackId, json)
+            );
         }
     }
 

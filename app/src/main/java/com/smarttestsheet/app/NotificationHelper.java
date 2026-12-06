@@ -23,6 +23,8 @@ public final class NotificationHelper {
     public static final String CHANNEL_ALERTS = "sts_alerts_channel";
     public static final int NOTIF_TIMER_ID = 1001;
     private static final int REQUEST_BREAK_ALARM = 2001;
+    private static final int REQUEST_TIMER_AUTO_SYNC = 2002;
+    public static final long TIMER_AUTO_SYNC_INTERVAL_MS = 20L * 60L * 1000L;
 
     private static final String PREFS_NAME = "sts_native_prefs";
     private static final String KEY_PENDING_EVENTS = "pending_events";
@@ -89,6 +91,15 @@ public final class NotificationHelper {
     }
 
     public static void showTimerNotification(Context context, String jsonPayload) {
+        try {
+            JSONObject peek = new JSONObject(jsonPayload);
+            if ("w".equals(peek.optString("ph", "w")) && GitHubCommunitySync.isWriteConfigured()) {
+                scheduleTimerAutoSync(context);
+            } else {
+                cancelTimerAutoSync(context);
+            }
+        } catch (Exception ignored) {
+        }
         if (!canPostNotifications(context)) return;
         ensureChannels(context);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -175,10 +186,36 @@ public final class NotificationHelper {
     }
 
     public static void clearTimerNotification(Context context) {
+        cancelTimerAutoSync(context);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIF_TIMER_ID);
         }
+    }
+
+    public static void scheduleTimerAutoSync(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(context, StudyReceiver.class);
+        i.setAction(StudyReceiver.ACTION_TIMER_AUTO_SYNC);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                context, REQUEST_TIMER_AUTO_SYNC, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        long triggerAt = System.currentTimeMillis() + TIMER_AUTO_SYNC_INTERVAL_MS;
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+    }
+
+    public static void cancelTimerAutoSync(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(context, StudyReceiver.class);
+        i.setAction(StudyReceiver.ACTION_TIMER_AUTO_SYNC);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                context, REQUEST_TIMER_AUTO_SYNC, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        am.cancel(pi);
     }
 
     public static void scheduleBreakAlarm(Context context, long atMillis, String title, String message) {
