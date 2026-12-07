@@ -229,6 +229,18 @@ function jsonResp(status, body, extraHeaders = {}) {
   });
 }
 
+function cleanToken(raw) {
+  let s = String(raw ?? '').trim();
+  while ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    if (s.length <= 2) return '';
+    s = s.slice(1, -1).trim();
+  }
+  if (/^Bearer\s+/i.test(s)) {
+    s = s.replace(/^Bearer\s+/i, '').trim();
+  }
+  return s;
+}
+
 function githubHeaders(token) {
   const headers = {
     'User-Agent': 'SmartTestSheet-SyncProxy/1.0',
@@ -239,25 +251,219 @@ function githubHeaders(token) {
   return headers;
 }
 
+async function readSanitizedGitHubError(res) {
+  let raw = '';
+  try {
+    raw = await res.text();
+  } catch {
+    raw = '';
+  }
+  let parsed = null;
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+  }
+  const msg = parsed && typeof parsed.message === 'string'
+    ? cleanText(parsed.message, 200)
+    : cleanText(raw, 160);
+  const docUrl = parsed && typeof parsed.documentation_url === 'string' && parsed.documentation_url.startsWith('https://docs.github.com/')
+    ? cleanText(parsed.documentation_url, 120)
+    : '';
+  return { upstreamMessage: msg || `HTTP ${res.status}`, documentationUrl: docUrl };
+}
+
+function logGitHubOp(level, details) {
+  // Strictly never log token, Authorization, X-User-Key, or private profile contents
+  const safe = {
+    ts: new Date().toISOString(),
+    op: details.op,
+    method: details.method,
+    target: details.target,
+    branch: details.branch,
+    status: details.status,
+    rateRemaining: details.rateRemaining ?? null,
+    hasSha: details.hasSha ?? null,
+    upstreamCode: details.upstreamCode ?? null,
+    upstreamMessage: details.upstreamMessage ? cleanText(details.upstreamMessage, 160) : null
+  };
+  if (level === 'error') console.error('[SmartTestSync]', JSON.stringify(safe));
+  else if (level === 'warn') console.warn('[SmartTestSync]', JSON.stringify(safe));
+  else console.log('[SmartTestSync]', JSON.stringify(safe));
+}
+
+function buildGitHubFailureResponse(operation, res, parsedErr) {
+  const status = res.status;
+  const remaining = res.headers?.get ? res.headers.get('X-RateLimit-Remaining') : null;
+  const retryAfter = res.headers?.get ? res.headers.get('Retry-After') : null;
+  const msg = parsedErr?.upstreamMessage || `HTTP ${status}`;
+
+  if (status === 429 || (status === 403 && (remaining === '0' || /rate limit/i.test(msg)))) {
+    const retryAfterSec = Math.max(1, Number.parseInt(retryAfter || '60', 10) || 60);
+    return jsonResp(429, {
+      ok: false,
+      code: 'RATE_LIMIT',
+      operation,
+      upstreamStatus: status,
+      upstreamCode: 'GITHUB_RATE_LIMIT',
+      upstreamMessage: msg,
+      retryAfterSec,
+      error: 'سهمیه موقت گیت‌هاب تکمیل شده است'
+    }, { 'Retry-After': String(retryAfterSec) });
+  }
+
+  if (status === 401) {
+    return jsonResp(502, {
+      ok: false,
+      code: 'UPSTREAM_UNAUTHORIZED',
+      operation,
+      upstreamStatus: 401,
+      upstreamCode: 'GITHUB_401_UNAUTHORIZED',
+      upstreamMessage: msg,
+      error: 'احراز هویت سرور با گیت‌هاب ناموفق بود (کد 401)'
+    });
+  }
+
+  if (status === 403) {
+    return jsonResp(502, {
+      ok: false,
+      code: 'UPSTREAM_FORBIDDEN',
+      operation,
+      upstreamStatus: 403,
+      upstreamCode: 'GITHUB_403_FORBIDDEN',
+      upstreamMessage: msg,
+      error: 'توکن سرور مجوز نوشتن در مخزن گیت‌هاب را ندارد (کد 403)'
+    });
+  }
+
+  if (status === 404) {
+    return jsonResp(502, {
+      ok: false,
+      code: 'UPSTREAM_NOT_FOUND',
+      operation,
+      upstreamStatus: 404,
+      upstreamCode: 'GITHUB_404_NOT_FOUND',
+      upstreamMessage: msg,
+      error: 'مخزن، شاخه یا دسترسی مسیر در گیت‌هاب پیدا نشد (کد 404)'
+    });
+  }
+
+  if (status === 409) {
+    return jsonResp(409, {
+      ok: false,
+      code: 'UPSTREAM_CONFLICT',
+      operation,
+      upstreamStatus: 409,
+      upstreamCode: 'GITHUB_409_CONFLICT',
+      upstreamMessage: msg,
+      error: 'تداخل هم‌زمان در ثبت فایل گیت‌هاب؛ دوباره تلاش کن (کد 409)'
+    });
+  }
+
+  if (status === 422) {
+    return jsonResp(502, {
+      ok: false,
+      code: 'UPSTREAM_VALIDATION_ERROR',
+      operation,
+      upstreamStatus: 422,
+      upstreamCode: 'GITHUB_422_UNPROCESSABLE',
+      upstreamMessage: msg,
+      error: 'خطای اعتبارسنجی درخواست در گیت‌هاب (کد 422)'
+    });
+  }
+
+  return jsonResp(502, {
+    ok: false,
+    code: `UPSTREAM_${status}`,
+    operation,
+    upstreamStatus: status,
+    upstreamCode: `GITHUB_${status}`,
+    upstreamMessage: msg,
+    error: `ثبت پروفایل در گیت‌هاب ناموفق بود (کد ${status})`
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const owner = env.GITHUB_REPO_OWNER || 'parsa-pag';
-    const repo = env.GITHUB_REPO_NAME || 'Smart-test';
-    const branch = env.GITHUB_DATA_BRANCH || 'main';
-    const dir = env.GITHUB_USERS_DIR || 'community_users';
-    const token = (env.GITHUB_SYNC_TOKEN || '').trim();
+    const owner = (env.GITHUB_REPO_OWNER || 'parsa-pag').trim();
+    const repo = (env.GITHUB_REPO_NAME || 'Smart-test').trim();
+    const branch = (env.GITHUB_DATA_BRANCH || 'main').trim();
+    const dir = (env.GITHUB_USERS_DIR || 'community_users').trim();
+    const token = cleanToken(env.GITHUB_SYNC_TOKEN);
     const fetchImpl = env.__FETCH__ || fetch;
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+      const checkGitHub = url.searchParams.get('check') === 'github';
+      if (!checkGitHub) {
+        return jsonResp(200, {
+          ok: true,
+          service: 'smart-test-sync-proxy',
+          owner,
+          repo,
+          branch,
+          dir,
+          writeConfigured: Boolean(token)
+        });
+      }
+
+      if (!token) {
+        return jsonResp(200, {
+          ok: false,
+          service: 'smart-test-sync-proxy',
+          owner,
+          repo,
+          branch,
+          dir,
+          writeConfigured: false,
+          githubCheck: { ok: false, code: 'SERVER_NO_TOKEN' }
+        });
+      }
+
+      const repoRes = await fetchImpl(`https://api.github.com/repos/${owner}/${repo}`, {
+        method: 'GET',
+        headers: githubHeaders(token)
+      });
+      const repoBodyText = await repoRes.text().catch(() => '');
+      let repoMeta = null;
+      try {
+        repoMeta = repoBodyText ? JSON.parse(repoBodyText) : null;
+      } catch {
+        repoMeta = null;
+      }
+
+      const indexApiRes = await fetchImpl(
+        `https://api.github.com/repos/${owner}/${repo}/contents/${dir}/_index.json?ref=${encodeURIComponent(branch)}`,
+        { method: 'GET', headers: githubHeaders(token) }
+      );
+
+      logGitHubOp(repoRes.ok && (indexApiRes.ok || indexApiRes.status === 404) ? 'info' : 'warn', {
+        op: 'health_github_check',
+        method: 'GET',
+        target: `${owner}/${repo}/${dir}/_index.json`,
+        branch,
+        status: `${repoRes.status}/${indexApiRes.status}`,
+        rateRemaining: repoRes.headers?.get ? repoRes.headers.get('X-RateLimit-Remaining') : null,
+        upstreamMessage: repoMeta?.message || null
+      });
+
       return jsonResp(200, {
-        ok: true,
+        ok: repoRes.ok && (indexApiRes.ok || indexApiRes.status === 404),
         service: 'smart-test-sync-proxy',
         owner,
         repo,
         branch,
         dir,
-        writeConfigured: Boolean(token)
+        writeConfigured: Boolean(token),
+        githubCheck: {
+          repoStatus: repoRes.status,
+          contentsStatus: indexApiRes.status,
+          canPush: Boolean(repoMeta?.permissions?.push),
+          rateLimitRemaining: repoRes.headers?.get ? repoRes.headers.get('X-RateLimit-Remaining') : null,
+          upstreamMessage: repoRes.ok ? 'OK' : cleanText(repoMeta?.message || repoBodyText, 160)
+        }
       });
     }
 
@@ -342,6 +548,7 @@ export default {
         return jsonResp(400, { ok: false, code: 'INVALID_PAYLOAD', error: sanitized.error });
       }
 
+      const targetPath = `${owner}/${repo}/${dir}/${userId}.json`;
       const fileUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${dir}/${userId}.json`;
       const base64Content = encodeBase64Utf8(JSON.stringify(sanitized.data));
 
@@ -351,22 +558,59 @@ export default {
           method: 'GET',
           headers: githubHeaders(token)
         });
+        const getRateRemaining = getRes.headers?.get ? getRes.headers.get('X-RateLimit-Remaining') : null;
 
-        if (getRes.status === 401 || getRes.status === 403) {
-          const remaining = getRes.headers.get('X-RateLimit-Remaining');
-          if (remaining === '0') {
-            return jsonResp(429, { ok: false, code: 'RATE_LIMIT', error: 'سهمیه موقت گیت‌هاب تکمیل شده است' });
-          }
-          return jsonResp(502, { ok: false, code: 'UPSTREAM_AUTH', error: 'خطای احراز هویت سرور با گیت‌هاب' });
-        }
-
-        if (getRes.ok) {
+        if (getRes.status === 404) {
+          // 404 on GET /contents/{path} means this is a new user file; create without SHA.
+          logGitHubOp('info', {
+            op: 'github_get_contents',
+            method: 'GET',
+            target: targetPath,
+            branch,
+            status: 404,
+            rateRemaining: getRateRemaining,
+            hasSha: false,
+            upstreamCode: 'NEW_FILE',
+            upstreamMessage: 'File does not exist yet; creating new file'
+          });
+        } else if (!getRes.ok) {
+          const getErr = await readSanitizedGitHubError(getRes);
+          logGitHubOp('warn', {
+            op: 'github_get_contents',
+            method: 'GET',
+            target: targetPath,
+            branch,
+            status: getRes.status,
+            rateRemaining: getRateRemaining,
+            upstreamCode: `GITHUB_${getRes.status}`,
+            upstreamMessage: getErr.upstreamMessage
+          });
+          return buildGitHubFailureResponse('github_get_contents', getRes, getErr);
+        } else {
           const meta = await getRes.json();
           existingSha = meta?.sha || null;
+          logGitHubOp('info', {
+            op: 'github_get_contents',
+            method: 'GET',
+            target: targetPath,
+            branch,
+            status: getRes.status,
+            rateRemaining: getRateRemaining,
+            hasSha: Boolean(existingSha)
+          });
           if (meta?.content) {
             try {
               const existingObj = JSON.parse(decodeBase64Utf8(meta.content));
               if (existingObj?.ownerHash && existingObj.ownerHash !== ownerHash) {
+                logGitHubOp('warn', {
+                  op: 'ownership_check',
+                  method: 'PUT',
+                  target: targetPath,
+                  branch,
+                  status: 403,
+                  upstreamCode: 'OWNERSHIP_MISMATCH',
+                  upstreamMessage: 'Device key does not match existing profile ownerHash'
+                });
                 return jsonResp(403, { ok: false, code: 'OWNERSHIP_MISMATCH', error: 'اجازه ویرایش پروفایل کاربر دیگر را نداری' });
               }
             } catch {
@@ -387,20 +631,40 @@ export default {
           headers: { ...githubHeaders(token), 'Content-Type': 'application/json; charset=utf-8' },
           body: JSON.stringify(putPayload)
         });
+        const putRateRemaining = putRes.headers?.get ? putRes.headers.get('X-RateLimit-Remaining') : null;
 
         if (putRes.ok) {
           const putJson = await putRes.json();
           const committedSha = putJson?.content?.sha || '';
+          logGitHubOp('info', {
+            op: 'github_put_contents',
+            method: 'PUT',
+            target: targetPath,
+            branch,
+            status: putRes.status,
+            rateRemaining: putRateRemaining,
+            hasSha: Boolean(committedSha)
+          });
           return jsonResp(200, { ok: true, userId, sha: committedSha, syncedAt: Date.now() });
         }
+
+        const putErr = await readSanitizedGitHubError(putRes);
+        logGitHubOp('warn', {
+          op: 'github_put_contents',
+          method: 'PUT',
+          target: targetPath,
+          branch,
+          status: putRes.status,
+          rateRemaining: putRateRemaining,
+          hasSha: Boolean(existingSha),
+          upstreamCode: `GITHUB_${putRes.status}`,
+          upstreamMessage: putErr.upstreamMessage
+        });
 
         if (putRes.status === 409 && attempt < 2) {
           continue;
         }
-        if (putRes.status === 429 || (putRes.status === 403 && putRes.headers.get('X-RateLimit-Remaining') === '0')) {
-          return jsonResp(429, { ok: false, code: 'RATE_LIMIT', error: 'سهمیه موقت گیت‌هاب تکمیل شده است' });
-        }
-        return jsonResp(502, { ok: false, code: `UPSTREAM_${putRes.status}`, error: 'ثبت پروفایل در گیت‌هاب ناموفق بود' });
+        return buildGitHubFailureResponse('github_put_contents', putRes, putErr);
       }
     }
 

@@ -184,3 +184,172 @@ test('serves GET /, /health, /v1/users, /v1/leaderboard, and preserves studyStyl
   assert.equal(saved.studyStyle.pomBreak, 10);
   assert.deepEqual(saved.studyStyle.peakHours, [8, 16]);
 });
+
+test('handles GitHub GET 404 as new file creation followed by successful PUT with exact repo/branch/path/token', async () => {
+  resetRateLimitsForTests();
+  const seenCalls = [];
+  const env = {
+    GITHUB_SYNC_TOKEN: ' "Bearer ghp_secret_unit_test_value_1234" ',
+    __FETCH__: async (url, init = {}) => {
+      seenCalls.push({ url: String(url), method: init.method || 'GET', headers: init.headers, body: init.body });
+      if ((init.method || 'GET') === 'GET') {
+        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+      }
+      const parsedBody = JSON.parse(init.body);
+      assert.equal(parsedBody.branch, 'main');
+      assert.equal(parsedBody.sha, undefined);
+      assert.equal(parsedBody.message, 'sync(community): update u_new_creator');
+      return new Response(JSON.stringify({ content: { sha: 'new_created_sha_001' } }), { status: 201 });
+    }
+  };
+
+  const res = await worker.fetch(new Request('https://proxy.example/v1/users/u_new_creator', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'new_user_key_1234567890', 'CF-Connecting-IP': '10.1.1.1' },
+    body: JSON.stringify({ displayName: 'نگین', stats: { totalStudySec: 1800 } })
+  }), env);
+
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.sha, 'new_created_sha_001');
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[0].method, 'GET');
+  assert.equal(seenCalls[0].url, 'https://api.github.com/repos/parsa-pag/Smart-test/contents/community_users/u_new_creator.json?ref=main');
+  assert.equal(seenCalls[0].headers.Authorization, 'Bearer ghp_secret_unit_test_value_1234');
+  assert.equal(seenCalls[1].method, 'PUT');
+  assert.equal(seenCalls[1].url, 'https://api.github.com/repos/parsa-pag/Smart-test/contents/community_users/u_new_creator.json');
+});
+
+test('preserves upstream HTTP status and sanitized GitHub error messages for 401, 403, PUT 404, persistent 409, and 422 without leaking secrets', async () => {
+  const secretToken = 'github_pat_SUPER_SECRET_SHOULD_NEVER_LEAK';
+  const deviceKey = 'device_key_secret_should_never_leak';
+
+  const scenarios = [
+    {
+      name: 'GET 401 authentication failure',
+      handler: async () => new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }),
+      expectedHttp: 502,
+      expectedCode: 'UPSTREAM_UNAUTHORIZED',
+      expectedUpstream: 401,
+      expectedMsg: 'Bad credentials',
+      expectedOp: 'github_get_contents'
+    },
+    {
+      name: 'GET 403 permission failure (not rate limit)',
+      handler: async () => new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), {
+        status: 403,
+        headers: { 'X-RateLimit-Remaining': '4999' }
+      }),
+      expectedHttp: 502,
+      expectedCode: 'UPSTREAM_FORBIDDEN',
+      expectedUpstream: 403,
+      expectedMsg: 'Resource not accessible by personal access token',
+      expectedOp: 'github_get_contents'
+    },
+    {
+      name: 'PUT 403 permission failure after GET 404',
+      handler: async (url, init = {}) => {
+        if ((init.method || 'GET') === 'GET') return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+        return new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), {
+          status: 403,
+          headers: { 'X-RateLimit-Remaining': '4999' }
+        });
+      },
+      expectedHttp: 502,
+      expectedCode: 'UPSTREAM_FORBIDDEN',
+      expectedUpstream: 403,
+      expectedMsg: 'Resource not accessible by personal access token',
+      expectedOp: 'github_put_contents'
+    },
+    {
+      name: 'PUT 404 repo/path/PAT access failure after GET 404',
+      handler: async (url, init = {}) => {
+        if ((init.method || 'GET') === 'GET') return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+      },
+      expectedHttp: 502,
+      expectedCode: 'UPSTREAM_NOT_FOUND',
+      expectedUpstream: 404,
+      expectedMsg: 'Not Found',
+      expectedOp: 'github_put_contents'
+    },
+    {
+      name: 'PUT 409 persistent SHA conflict after retries',
+      handler: async (url, init = {}) => {
+        if ((init.method || 'GET') === 'GET') {
+          return new Response(JSON.stringify({ sha: 'stale_sha', content: Buffer.from('{}').toString('base64') }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ message: 'is at abc but expected def' }), { status: 409 });
+      },
+      expectedHttp: 409,
+      expectedCode: 'UPSTREAM_CONFLICT',
+      expectedUpstream: 409,
+      expectedMsg: 'is at abc but expected def',
+      expectedOp: 'github_put_contents'
+    },
+    {
+      name: 'PUT 422 validation failure',
+      handler: async (url, init = {}) => {
+        if ((init.method || 'GET') === 'GET') return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+        return new Response(JSON.stringify({ message: 'Branch main not found' }), { status: 422 });
+      },
+      expectedHttp: 502,
+      expectedCode: 'UPSTREAM_VALIDATION_ERROR',
+      expectedUpstream: 422,
+      expectedMsg: 'Branch main not found',
+      expectedOp: 'github_put_contents'
+    }
+  ];
+
+  for (let i = 0; i < scenarios.length; i++) {
+    resetRateLimitsForTests();
+    const sc = scenarios[i];
+    const env = { GITHUB_SYNC_TOKEN: secretToken, __FETCH__: sc.handler };
+    const res = await worker.fetch(new Request(`https://proxy.example/v1/users/u_err_case_${i}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-User-Key': deviceKey, 'CF-Connecting-IP': `10.0.0.${i + 10}` },
+      body: JSON.stringify({ displayName: 'تست خطا', bio: 'PRIVATE_BIO_MUST_NOT_APPEAR', stats: { totalStudySec: 1200 } })
+    }), env);
+
+    const rawText = await res.text();
+    assert.equal(res.status, sc.expectedHttp, sc.name);
+    assert.equal(rawText.includes(secretToken), false, `${sc.name}: leaked GitHub token`);
+    assert.equal(rawText.includes(deviceKey), false, `${sc.name}: leaked X-User-Key`);
+    assert.equal(rawText.includes('PRIVATE_BIO_MUST_NOT_APPEAR'), false, `${sc.name}: leaked bio`);
+
+    const body = JSON.parse(rawText);
+    assert.equal(body.ok, false, sc.name);
+    assert.equal(body.code, sc.expectedCode, sc.name);
+    assert.equal(body.upstreamStatus, sc.expectedUpstream, sc.name);
+    assert.equal(body.operation, sc.expectedOp, sc.name);
+    assert.ok(body.upstreamMessage.includes(sc.expectedMsg), sc.name);
+  }
+});
+
+test('supports read-only GET /health?check=github diagnostic without creating or modifying files', async () => {
+  resetRateLimitsForTests();
+  const mockFetch = async (url, init = {}) => {
+    assert.equal(init.method || 'GET', 'GET');
+    if (String(url) === 'https://api.github.com/repos/parsa-pag/Smart-test') {
+      return new Response(JSON.stringify({ permissions: { pull: true, push: true } }), {
+        status: 200,
+        headers: { 'X-RateLimit-Remaining': '4995' }
+      });
+    }
+    if (String(url).includes('/contents/community_users/_index.json')) {
+      return new Response(JSON.stringify({ sha: 'idx_sha' }), { status: 200 });
+    }
+    return new Response('Unexpected', { status: 500 });
+  };
+  const env = { GITHUB_SYNC_TOKEN: 'github_pat_hidden', __FETCH__: mockFetch };
+  const res = await worker.fetch(new Request('https://proxy.example/health?check=github'), env);
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  assert.equal(raw.includes('github_pat_hidden'), false);
+  const json = JSON.parse(raw);
+  assert.equal(json.ok, true);
+  assert.equal(json.githubCheck.repoStatus, 200);
+  assert.equal(json.githubCheck.contentsStatus, 200);
+  assert.equal(json.githubCheck.canPush, true);
+});
