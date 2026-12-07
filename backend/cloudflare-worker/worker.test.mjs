@@ -910,3 +910,79 @@ test('prevents stealing another account publicUserId at register, blocks wrong p
   assert.equal((await renameAdminRes.json()).code, 'ADMIN_USERNAME_LOCKED');
 });
 
+test('migrates pre-existing anonymous Android profile cleanly on parsa_pag admin bootstrap without losing leaderboard identity', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const mock = createMockGitHubFetch();
+
+  // Seed existing anonymous Android leaderboard profile (matching u_mxbqsxau_f82hr8 ownership hash)
+  const legacyDeviceKey = 'android_legacy_secret_device_key_9988';
+  const digestBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`u_mxbqsxau_f82hr8:${legacyDeviceKey}`));
+  const legacyOwnerHash = Array.from(new Uint8Array(digestBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  mock.store.set('u_mxbqsxau_f82hr8', {
+    sha: 'sha_existing_legacy_1',
+    content: Buffer.from(JSON.stringify({
+      schemaVersion: 2,
+      userId: 'u_mxbqsxau_f82hr8',
+      ownerHash: legacyOwnerHash,
+      displayName: 'parsa_pag',
+      stats: { totalStudySec: 10419 }
+    }), 'utf8').toString('base64')
+  });
+
+  const env = { DB: d1, GITHUB_SYNC_TOKEN: 'test-gh', ADMIN_BOOTSTRAP_SECRET: 'boot_secret_parsa_99', __FETCH__: mock.fetch };
+
+  // Bootstrap parsa_pag from Android with existing anonymous profile userId
+  const admSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const admEnc = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const admDerived = await deriveAuthAndKek('ParsaAdmin!2026', admSalt, admEnc, 60000);
+  const admWrap = await createWrappedDek(admDerived.kek);
+  const bootRes = await worker.fetch(new Request('https://proxy.example/v1/admin/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bootstrapSecret: 'boot_secret_parsa_99',
+      authSalt: admSalt,
+      authProof: admDerived.authProof,
+      encryptionSalt: admEnc,
+      kdfIterations: 60000,
+      wrappedDek: admWrap.wrappedDek,
+      wrappedDekNonce: admWrap.wrappedDekNonce,
+      publicUserId: 'u_mxbqsxau_f82hr8',
+      deviceId: 'dev_parsa_android',
+      platform: 'android'
+    })
+  }), env);
+  assert.equal(bootRes.status, 200);
+  const bootJson = await bootRes.json();
+  assert.equal(bootJson.account.username, 'parsa_pag');
+  assert.equal(bootJson.account.publicUserId, 'u_mxbqsxau_f82hr8');
+
+  // Migrated Android device updates leaderboard profile seamlessly via legacyKeyHash and upgrades ownerHash to accountId
+  const migPut = await worker.fetch(new Request('https://proxy.example/v1/users/u_mxbqsxau_f82hr8', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${bootJson.sessionToken}`,
+      'X-User-Key': legacyDeviceKey,
+      'CF-Connecting-IP': '4.4.4.4'
+    },
+    body: JSON.stringify({ displayName: 'parsa_pag', stats: { totalStudySec: 12000 } })
+  }), env);
+  assert.equal(migPut.status, 200);
+
+  // Another user registering with u_mxbqsxau_f82hr8 cannot steal parsa_pag's bound profile
+  const stranger = await registerTestAccount(env, 'stranger_user', 'StrangerPass!2026', 'dev_stranger', 'ios');
+  const stealRes = await worker.fetch(new Request('https://proxy.example/v1/users/u_mxbqsxau_f82hr8', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${stranger.json.sessionToken}`,
+      'CF-Connecting-IP': '5.5.5.5'
+    },
+    body: JSON.stringify({ displayName: 'stolen', stats: { totalStudySec: 999 } })
+  }), env);
+  assert.equal(stealRes.status, 403);
+});
+
+

@@ -673,13 +673,24 @@ export async function handleAccountRequest(request, env, url) {
     }
 
     const existingAdmin = await db
-      .prepare(`SELECT account_id FROM accounts WHERE username_lower = ?`)
+      .prepare(`SELECT account_id, public_user_id FROM accounts WHERE username_lower = ?`)
       .bind(ADMIN_USERNAME_LOWER)
       .first();
 
-    let accountId;
+    let accountId = existingAdmin ? existingAdmin.account_id : `acc_${randomHex(16)}`;
+    const rawPublicUserId = cleanText(parsed.data.publicUserId, 48);
+    let safePublicUserId = /^u_[A-Za-z0-9_-]{3,48}$/.test(rawPublicUserId) ? rawPublicUserId : '';
+    if (safePublicUserId) {
+      const claimed = await db
+        .prepare(`SELECT account_id FROM accounts WHERE public_user_id = ? AND account_id != ? AND COALESCE(is_deleted, 0) = 0`)
+        .bind(safePublicUserId, accountId)
+        .first();
+      if (claimed) {
+        safePublicUserId = '';
+      }
+    }
+
     if (existingAdmin) {
-      accountId = existingAdmin.account_id;
       const authVerifier = await computeAuthVerifier(env, accountId, cryptoCheck.authSalt, cryptoCheck.authProof);
       await db
         .prepare(
@@ -693,6 +704,7 @@ export async function handleAccountRequest(request, env, url) {
              role = 'admin',
              wrapped_dek = ?,
              wrapped_dek_nonce = ?,
+             public_user_id = CASE WHEN COALESCE(public_user_id, '') = '' THEN ? ELSE public_user_id END,
              is_deleted = 0,
              must_change_password = 1,
              updated_at = ?
@@ -705,6 +717,7 @@ export async function handleAccountRequest(request, env, url) {
           cryptoCheck.kdfIterations,
           cryptoCheck.wrappedDek,
           cryptoCheck.wrappedDekNonce,
+          safePublicUserId,
           now,
           accountId
         )
@@ -714,7 +727,6 @@ export async function handleAccountRequest(request, env, url) {
         .bind(now, accountId)
         .run();
     } else {
-      accountId = `acc_${randomHex(16)}`;
       const authVerifier = await computeAuthVerifier(env, accountId, cryptoCheck.authSalt, cryptoCheck.authProof);
       await db
         .prepare(
@@ -722,7 +734,7 @@ export async function handleAccountRequest(request, env, url) {
             account_id, username, username_lower, auth_salt, auth_verifier,
             encryption_salt, kdf_iterations, role, wrapped_dek, wrapped_dek_nonce,
             public_user_id, is_deleted, must_change_password, created_at, updated_at, last_sync_at
-          ) VALUES (?, 'parsa_pag', 'parsa_pag', ?, ?, ?, ?, 'admin', ?, ?, '', 0, 1, ?, ?, 0)`
+          ) VALUES (?, 'parsa_pag', 'parsa_pag', ?, ?, ?, ?, 'admin', ?, ?, ?, 0, 1, ?, ?, 0)`
         )
         .bind(
           accountId,
@@ -732,6 +744,7 @@ export async function handleAccountRequest(request, env, url) {
           cryptoCheck.kdfIterations,
           cryptoCheck.wrappedDek,
           cryptoCheck.wrappedDekNonce,
+          safePublicUserId,
           now,
           now
         )

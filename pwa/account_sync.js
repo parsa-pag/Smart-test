@@ -1205,7 +1205,7 @@
     return { ok: true, account: acc };
   }
 
-  async function adminBootstrap(bootstrapSecret, initialPassword) {
+  async function adminBootstrap(bootstrapSecret, initialPassword, publicUserId) {
     if (!bootstrapSecret || String(bootstrapSecret).trim().length < 8) {
       return { ok: false, error: 'کد راه‌اندازی مدیر را وارد کن' };
     }
@@ -1230,6 +1230,7 @@
       authProof: authProof,
       wrappedDek: wrapped.wrappedDek,
       wrappedDekNonce: wrapped.wrappedDekNonce,
+      publicUserId: publicUserId || '',
       deviceId: cfg.deviceId,
       deviceName: cfg.deviceName,
       platform: cfg.platform,
@@ -1870,7 +1871,9 @@
       state.busy = true;
       uiNotify();
       try {
-        var r = await adminBootstrap(sec, p);
+        var db = _hooks && _hooks.getDB ? _hooks.getDB() : null;
+        var pubId = db && db.profile ? db.profile.userId : '';
+        var r = await adminBootstrap(sec, p, pubId);
         if (!r.ok && _hooks && _hooks.toast) _hooks.toast(r.error || 'راه‌اندازی مدیر ناموفق بود', 'err');
         else if (r.ok && _hooks && _hooks.toast) _hooks.toast('حساب مدیر اصلی (parsa_pag) آماده شد ✓', 'ok');
       } finally {
