@@ -7,8 +7,7 @@ GITHUB_REPO_OWNER = "parsa-pag"
 GITHUB_REPO_NAME = "Smart-test"
 GITHUB_DATA_BRANCH = "main"
 GITHUB_USERS_DIR = "community_users"
-# Existing origins retained; GitHub Pages project site uses the origin below.
-ALLOWED_ORIGINS = "https://parsa-pag.github.io,https://smart-test-sheet.pages.dev,https://smart-test.pages.dev"
+# ALLOWED_ORIGINS is maintained as a Worker secret so deployments preserve the origin allowlist.
 
 [[d1_databases]]
 binding = "DB"
