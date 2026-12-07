@@ -152,7 +152,7 @@ test('SMART_MERGE merges Android and iOS PWA data deterministically without dupl
   assert.deepEqual(merged.meta.drafts, { d1: 'a', d2: 'b' });
 });
 
-test('supports non-extractable WebCrypto pairing fallback, resume hook, safe data-* bindings, and Pages Direct Upload workflow', async () => {
+test('supports non-extractable WebCrypto pairing fallback, resume hook, safe data-* bindings, and GitHub Pages deployment workflow', async () => {
   const pass = 'IosPwaPass#2026';
   const encSalt = 'aa11bb22cc33dd44ee55ff6677889900';
   const kek = await E2EE_CRYPTO.deriveKek(pass, encSalt, 50000);
@@ -192,12 +192,14 @@ test('supports non-extractable WebCrypto pairing fallback, resume hook, safe dat
   const pwaHtml = fs.readFileSync(path.join(rootDir, 'pwa', 'index.html'), 'utf8');
   assert.match(pwaHtml, /window\.ACCOUNT_SYNC\.onAppResume\(\)/);
 
-  // Verify Pages Direct Upload workflow exists and touches ONLY pwa/ directory
+  // Verify static PWA deployment uses GitHub Pages, without Cloudflare Pages credentials.
   const deployWorkflow = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'deploy-pwa.yml'), 'utf8');
-  assert.match(deployWorkflow, /wrangler(@3)? pages deploy pwa/);
-  assert.match(deployWorkflow, /--project-name=smart-test-sheet/);
-  assert.doesNotMatch(deployWorkflow, /wrangler\s+deploy\s+backend/);
-  assert.doesNotMatch(deployWorkflow, /d1\s+migrations/);
+  assert.match(deployWorkflow, /actions\/configure-pages@v5/);
+  assert.match(deployWorkflow, /actions\/upload-pages-artifact@v3/);
+  assert.match(deployWorkflow, /actions\/deploy-pages@v4/);
+  assert.match(deployWorkflow, /pages:\s*write/);
+  assert.match(deployWorkflow, /id-token:\s*write/);
+  assert.doesNotMatch(deployWorkflow, /CLOUDFLARE_API_TOKEN|wrangler\s+pages\s+deploy/);
 
   const releaseWorkflow = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'release.yml'), 'utf8');
   assert.match(releaseWorkflow, /'pwa\/\*\*'/);
