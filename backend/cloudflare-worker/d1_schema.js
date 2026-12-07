@@ -204,6 +204,7 @@ export async function ensureD1Schema(db) {
 
     const indexStatements = [
       `CREATE INDEX IF NOT EXISTS idx_accounts_username_lower ON accounts(username_lower)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username_lower_unique ON accounts(username_lower) WHERE username_lower IS NOT NULL AND username_lower != ''`,
       `CREATE INDEX IF NOT EXISTS idx_devices_account ON devices(account_id, revoked)`,
       `CREATE INDEX IF NOT EXISTS idx_sessions_account ON sessions(account_id, revoked_at)`,
       `CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
@@ -232,6 +233,7 @@ export async function ensureD1Schema(db) {
       pairHasCodeCol: pairCols.has('code'),
       eventPkCol,
       eventPkIsIntegerId,
+      eventHasLegacyRevisionCols: syncEventsCols.has('base_revision') && syncEventsCols.has('new_revision'),
       accountsHasDisplayName: accountsCols.has('display_name')
     };
   })();
