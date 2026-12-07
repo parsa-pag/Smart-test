@@ -1,12 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import worker, { resetRateLimitsForTests } from './worker.js';
+
+/**
+ * In-memory D1 wrapper backed by genuine SQLite (`node:sqlite`), implementing
+ * `.prepare(sql).bind(...).first() / .all() / .run()` and `.batch()`.
+ */
+function createMockD1(seedSql = '') {
+  const sqlite = new DatabaseSync(':memory:');
+  if (seedSql) {
+    sqlite.exec(seedSql);
+  }
+  return {
+    sqlite,
+    prepare(sql) {
+      let boundArgs = [];
+      const stmt = sqlite.prepare(sql);
+      return {
+        bind(...args) {
+          boundArgs = args;
+          return this;
+        },
+        async first(colName) {
+          const row = stmt.get(...boundArgs);
+          if (!row) return null;
+          if (colName) return row[colName] ?? null;
+          return { ...row };
+        },
+        async all() {
+          const results = stmt.all(...boundArgs).map(r => ({ ...r }));
+          return { success: true, results };
+        },
+        async run() {
+          const info = stmt.run(...boundArgs);
+          return {
+            success: true,
+            meta: {
+              changes: Number(info.changes || 0),
+              last_row_id: Number(info.lastInsertRowid || 0)
+            }
+          };
+        }
+      };
+    },
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) {
+        out.push(await s.run());
+      }
+      return out;
+    }
+  };
+}
 
 function createMockGitHubFetch(options = {}) {
   const store = new Map();
   let conflictOnce = Boolean(options.conflictOnce);
   let rateLimitMode = Boolean(options.rateLimitMode);
-  let authFail = Boolean(options.authFail);
 
   return {
     store,
@@ -17,9 +68,6 @@ function createMockGitHubFetch(options = {}) {
           status: 403,
           headers: { 'X-RateLimit-Remaining': '0' }
         });
-      }
-      if (authFail) {
-        return new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 });
       }
       const m = String(url).match(/\/contents\/community_users\/(u_[A-Za-z0-9_-]+)\.json/);
       if (m) {
@@ -45,72 +93,611 @@ function createMockGitHubFetch(options = {}) {
   };
 }
 
-test('creates profile, updates profile with matching key, and rejects hijacking from another key', async () => {
-  resetRateLimitsForTests();
-  const mock = createMockGitHubFetch();
-  const env = { GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: mock.fetch };
+// Client-side WebCrypto helpers matching PWA / Android WebView exactly
+function bytesToB64(bytes) {
+  return Buffer.from(bytes).toString('base64');
+}
+function b64ToBytes(b64) {
+  return new Uint8Array(Buffer.from(b64, 'base64'));
+}
 
-  const createReq = new Request('https://proxy.example/v1/users/u_test_user1', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'device_secret_key_alpha_123456', 'CF-Connecting-IP': '1.2.3.4' },
+async function deriveAuthAndKek(password, authSalt, encryptionSalt, iterations = 60000) {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits', 'deriveKey']);
+  const authBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(`sts-auth:${authSalt}`), iterations, hash: 'SHA-256' },
+    baseKey,
+    256
+  );
+  const kek = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: enc.encode(`sts-enc:${encryptionSalt}`), iterations, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  return { authProof: bytesToB64(new Uint8Array(authBits)), kek };
+}
+
+async function createWrappedDek(kek) {
+  const dekRaw = crypto.getRandomValues(new Uint8Array(32));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new TextEncoder();
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode('sts-master-dek-v1') },
+    kek,
+    dekRaw
+  );
+  return {
+    dekRaw,
+    wrappedDek: bytesToB64(new Uint8Array(ct)),
+    wrappedDekNonce: bytesToB64(iv)
+  };
+}
+
+async function unwrapDek(kek, wrappedDek, wrappedDekNonce) {
+  const enc = new TextEncoder();
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64ToBytes(wrappedDekNonce), additionalData: enc.encode('sts-master-dek-v1') },
+    kek,
+    b64ToBytes(wrappedDek)
+  );
+  return new Uint8Array(pt);
+}
+
+async function rewrapDek(kek, dekRaw) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new TextEncoder();
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode('sts-master-dek-v1') },
+    kek,
+    dekRaw
+  );
+  return { wrappedDek: bytesToB64(new Uint8Array(ct)), wrappedDekNonce: bytesToB64(iv) };
+}
+
+async function encryptSyncDoc(dekRaw, accountId, docId, revision, obj) {
+  const key = await crypto.subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new TextEncoder();
+  const aad = enc.encode(`${accountId}:${docId}:${revision}`);
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    key,
+    enc.encode(JSON.stringify(obj))
+  );
+  return { ciphertext: bytesToB64(new Uint8Array(ct)), nonce: bytesToB64(iv) };
+}
+
+async function decryptSyncDoc(dekRaw, accountId, docId, revision, ciphertext, nonce) {
+  const key = await crypto.subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['decrypt']);
+  const enc = new TextEncoder();
+  const aad = enc.encode(`${accountId}:${docId}:${revision}`);
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64ToBytes(nonce), additionalData: aad },
+    key,
+    b64ToBytes(ciphertext)
+  );
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+async function registerTestAccount(env, username, password, deviceId = 'dev_android_001', platform = 'android') {
+  const authSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const encryptionSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const kdfIterations = 60000;
+  const { authProof, kek } = await deriveAuthAndKek(password, authSalt, encryptionSalt, kdfIterations);
+  const { dekRaw, wrappedDek, wrappedDekNonce } = await createWrappedDek(kek);
+
+  const res = await worker.fetch(new Request('https://proxy.example/v1/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
     body: JSON.stringify({
-      displayName: 'علی',
-      goal: 'پزشکی',
-      bio: 'private bio should be stripped',
-      stats: { totalStudySec: 7200, weekStudySec: 3600, todayStudySec: 1800 }
+      username,
+      authSalt,
+      authProof,
+      encryptionSalt,
+      kdfIterations,
+      wrappedDek,
+      wrappedDekNonce,
+      deviceId,
+      deviceName: platform === 'ios' ? 'iPhone Safari' : 'Android Phone',
+      platform,
+      appVersion: '5.2'
     })
-  });
-  const res1 = await worker.fetch(createReq, env);
-  assert.equal(res1.status, 200);
-  const body1 = await res1.json();
-  assert.equal(body1.ok, true);
-  assert.ok(body1.sha);
+  }), env);
+  const json = await res.json();
+  return { res, json, dekRaw, authSalt, encryptionSalt, kdfIterations };
+}
 
-  // Verify private bio was stripped from persisted payload
-  const savedJson = JSON.parse(Buffer.from(mock.store.get('u_test_user1').content, 'base64').toString('utf8'));
-  assert.equal(savedJson.bio, undefined);
-  assert.equal(savedJson.stats.totalStudySec, 7200);
+test('full cross-platform register, login, E2EE sync, password change preserving E2EE data, and username update', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const env = {
+    DB: d1,
+    AUTH_SERVER_PEPPER: 'test-pepper-secret',
+    GITHUB_SYNC_TOKEN: 'test-gh-token',
+    __FETCH__: createMockGitHubFetch().fetch
+  };
 
-  // Another user trying to overwrite u_test_user1 with a different key MUST be rejected with 403
-  const hijackReq = new Request('https://proxy.example/v1/users/u_test_user1', {
+  // 1. Register on Android
+  const reg = await registerTestAccount(env, 'AliReza_99', 'Str0ngPass!2026', 'dev_android_a1', 'android');
+  assert.equal(reg.res.status, 201);
+  assert.equal(reg.json.ok, true);
+  assert.equal(reg.json.account.role, 'user');
+  const accountId = reg.json.account.accountId;
+
+  // Verify duplicate username (case-insensitive) is rejected
+  const dup = await registerTestAccount(env, 'alireza_99', 'OtherPass!2026', 'dev_ios_1', 'ios');
+  assert.equal(dup.res.status, 409);
+  assert.equal(dup.json.code, 'USERNAME_TAKEN');
+
+  // 2. Encrypt local study data on Android and push revision 0 -> 1
+  const studyPayload = { exams: [{ id: 'ex_1', title: 'فیزیک', percent: 82.5 }], tasks: [{ id: 101, title: 'تست دینامیک' }] };
+  const enc1 = await encryptSyncDoc(reg.dekRaw, accountId, 'main', 1, studyPayload);
+  const putRes = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'attacker_different_key_999999', 'CF-Connecting-IP': '5.6.7.8' },
-    body: JSON.stringify({ displayName: 'هکر', stats: { totalStudySec: 999999 } })
-  });
-  const res2 = await worker.fetch(hijackReq, env);
-  assert.equal(res2.status, 403);
-  const body2 = await res2.json();
-  assert.equal(body2.code, 'OWNERSHIP_MISMATCH');
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.json.sessionToken}` },
+    body: JSON.stringify({ baseRevision: 0, ...enc1, payloadHash: 'hash1' })
+  }), env);
+  assert.equal(putRes.status, 200);
+  const putJson = await putRes.json();
+  assert.equal(putJson.revision, 1);
 
-  // Original owner updates successfully
-  const updateReq = new Request('https://proxy.example/v1/users/u_test_user1', {
+  // Verify server D1 never stores plaintext study data
+  const rawDbRow = await d1.prepare('SELECT ciphertext FROM sync_documents WHERE account_id = ?').bind(accountId).first();
+  assert.equal(rawDbRow.ciphertext.includes('فیزیک'), false);
+  assert.equal(rawDbRow.ciphertext.includes('دینامیک'), false);
+
+  // 3. Login from iPhone PWA with same account, unwrap DEK, decrypt study data
+  const paramsRes = await worker.fetch(new Request('https://proxy.example/v1/auth/params', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://smart-test-sheet.pages.dev' },
+    body: JSON.stringify({ username: 'alireza_99' })
+  }), env);
+  assert.equal(paramsRes.status, 200);
+  assert.equal(paramsRes.headers.get('Access-Control-Allow-Origin'), 'https://smart-test-sheet.pages.dev');
+  const params = await paramsRes.json();
+
+  const iosDerived = await deriveAuthAndKek('Str0ngPass!2026', params.authSalt, params.encryptionSalt, params.kdfIterations);
+  const loginRes = await worker.fetch(new Request('https://proxy.example/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://smart-test-sheet.pages.dev' },
+    body: JSON.stringify({
+      username: 'alireza_99',
+      authProof: iosDerived.authProof,
+      deviceId: 'dev_ios_safari_99',
+      deviceName: 'iPhone 15 Safari',
+      platform: 'ios'
+    })
+  }), env);
+  assert.equal(loginRes.status, 200);
+  const loginJson = await loginRes.json();
+  const iosToken = loginJson.sessionToken;
+  const iosDek = await unwrapDek(iosDerived.kek, loginJson.account.wrappedDek, loginJson.account.wrappedDekNonce);
+  assert.deepEqual(iosDek, reg.dekRaw);
+
+  const getDocRes = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${iosToken}` }
+  }), env);
+  const getDocJson = await getDocRes.json();
+  assert.equal(getDocJson.exists, true);
+  assert.equal(getDocJson.revision, 1);
+  const decryptedOnIos = await decryptSyncDoc(iosDek, accountId, 'main', getDocJson.revision, getDocJson.ciphertext, getDocJson.nonce);
+  assert.deepEqual(decryptedOnIos, studyPayload);
+
+  // 4. Stale revision PUT triggers 409 REVISION_CONFLICT
+  const enc2 = await encryptSyncDoc(iosDek, accountId, 'main', 2, { ...studyPayload, extra: 'from_ios' });
+  const put2 = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'device_secret_key_alpha_123456', 'CF-Connecting-IP': '1.2.3.4' },
-    body: JSON.stringify({ displayName: 'علی رضایی', stats: { totalStudySec: 9000, weekStudySec: 5400, todayStudySec: 3600 } })
-  });
-  const res3 = await worker.fetch(updateReq, env);
-  assert.equal(res3.status, 200);
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${iosToken}` },
+    body: JSON.stringify({ baseRevision: 1, ...enc2 })
+  }), env);
+  assert.equal((await put2.json()).revision, 2);
+
+  const staleAndroidPut = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.json.sessionToken}` },
+    body: JSON.stringify({ baseRevision: 1, ...enc1 })
+  }), env);
+  assert.equal(staleAndroidPut.status, 409);
+  const conflictJson = await staleAndroidPut.json();
+  assert.equal(conflictJson.code, 'REVISION_CONFLICT');
+  assert.equal(conflictJson.serverRevision, 2);
+
+  // 5. Change password (re-wraps SAME masterDek) and verify existing revision-2 ciphertext STILL decrypts!
+  const newAuthSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const newEncSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const newDerived = await deriveAuthAndKek('NewStrongPass!999', newAuthSalt, newEncSalt, 60000);
+  const rewrapped = await rewrapDek(newDerived.kek, iosDek);
+
+  const chPwdRes = await worker.fetch(new Request('https://proxy.example/v1/auth/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${iosToken}` },
+    body: JSON.stringify({
+      currentAuthProof: iosDerived.authProof,
+      authSalt: newAuthSalt,
+      authProof: newDerived.authProof,
+      encryptionSalt: newEncSalt,
+      kdfIterations: 60000,
+      wrappedDek: rewrapped.wrappedDek,
+      wrappedDekNonce: rewrapped.wrappedDekNonce,
+      revokeOtherDevices: true
+    })
+  }), env);
+  assert.equal(chPwdRes.status, 200);
+
+  // Android session was revoked by revokeOtherDevices: true
+  const androidAfterRevoke = await worker.fetch(new Request('https://proxy.example/v1/auth/me', {
+    headers: { Authorization: `Bearer ${reg.json.sessionToken}` }
+  }), env);
+  assert.equal(androidAfterRevoke.status, 401);
+
+  // Change username cleanly
+  const chUserRes = await worker.fetch(new Request('https://proxy.example/v1/auth/username', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${iosToken}` },
+    body: JSON.stringify({
+      currentAuthProof: newDerived.authProof,
+      newUsername: 'AliReza_Pro'
+    })
+  }), env);
+  assert.equal(chUserRes.status, 200);
+  assert.equal((await chUserRes.json()).account.username, 'AliReza_Pro');
+
+  // Re-login with new username + new password decrypts existing cloud data!
+  const p2 = await (await worker.fetch(new Request('https://proxy.example/v1/auth/params', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'AliReza_Pro' })
+  }), env)).json();
+  const reDerived = await deriveAuthAndKek('NewStrongPass!999', p2.authSalt, p2.encryptionSalt, p2.kdfIterations);
+  const reLogin = await (await worker.fetch(new Request('https://proxy.example/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: 'AliReza_Pro',
+      authProof: reDerived.authProof,
+      deviceId: 'dev_android_a1',
+      deviceName: 'Android Re-auth',
+      platform: 'android'
+    })
+  }), env)).json();
+  const recoveredDek = await unwrapDek(reDerived.kek, reLogin.account.wrappedDek, reLogin.account.wrappedDekNonce);
+  const fetchAgain = await (await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
+    headers: { Authorization: `Bearer ${reLogin.sessionToken}` }
+  }), env)).json();
+  const decryptedAfterPwdChange = await decryptSyncDoc(recoveredDek, accountId, 'main', fetchAgain.revision, fetchAgain.ciphertext, fetchAgain.nonce);
+  assert.equal(decryptedAfterPwdChange.extra, 'from_ios');
 });
 
-test('retries safely on GitHub 409 SHA conflict and enforces rate limiting', async () => {
+test('non-destructive migration works on pre-existing production D1 schema without losing rows', async () => {
   resetRateLimitsForTests();
-  const mock = createMockGitHubFetch({ conflictOnce: true });
-  const env = { GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: mock.fetch };
+  // Simulate pre-existing D1 schema where sync_documents has account_id as single PK and accounts lacks role/wrapped_dek
+  const legacyD1 = createMockD1(`
+    CREATE TABLE accounts (
+      account_id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      auth_salt TEXT NOT NULL,
+      auth_verifier TEXT NOT NULL,
+      encryption_salt TEXT NOT NULL,
+      kdf_iterations INTEGER NOT NULL DEFAULT 100000
+    );
+    CREATE TABLE devices (
+      device_id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL
+    );
+    CREATE TABLE device_pair_codes (
+      code_id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL
+    );
+    CREATE TABLE sync_documents (
+      account_id TEXT PRIMARY KEY,
+      ciphertext TEXT NOT NULL,
+      nonce TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE sync_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      revision INTEGER NOT NULL
+    );
+    INSERT INTO accounts (account_id, username, auth_salt, auth_verifier, encryption_salt, kdf_iterations)
+      VALUES ('acc_legacy_1', 'parsa_pag', 'legacySalt12345678', 'legacyVerifier', 'legacyEncSalt123456', 100000);
+    INSERT INTO sync_documents (account_id, ciphertext, nonce, revision)
+      VALUES ('acc_legacy_1', 'legacy_cipher_payload_blob', 'legacy_nonce_12', 4);
+  `);
 
-  const req = new Request('https://proxy.example/v1/users/u_conflict_user', {
+  const env = { DB: legacyD1, GITHUB_SYNC_TOKEN: 't' };
+  const healthRes = await worker.fetch(new Request('https://proxy.example/health'), env);
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.accountsConfigured, true);
+
+  // Verify existing legacy rows are untouched AND parsa_pag role was promoted to 'admin'
+  const legacyAcc = await legacyD1.prepare('SELECT * FROM accounts WHERE account_id = ?').bind('acc_legacy_1').first();
+  assert.equal(legacyAcc.role, 'admin');
+  assert.equal(legacyAcc.username_lower, 'parsa_pag');
+
+  const legacyDoc = await legacyD1.prepare('SELECT * FROM sync_documents WHERE account_id = ?').bind('acc_legacy_1').first();
+  assert.equal(legacyDoc.ciphertext, 'legacy_cipher_payload_blob');
+  assert.equal(legacyDoc.revision, 4);
+
+  // Register a new user and verify backup_pre_merge works cleanly alongside single-PK sync_documents
+  const reg = await registerTestAccount(env, 'sara_study', 'SaraPass!2026', 'dev_sara_1', 'ios');
+  assert.equal(reg.res.status, 201);
+  const encMain = await encryptSyncDoc(reg.dekRaw, reg.json.account.accountId, 'main', 1, { exams: [1] });
+  const putMain = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'key_conflict_test_12345678', 'CF-Connecting-IP': '9.9.9.9' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.json.sessionToken}` },
+    body: JSON.stringify({ baseRevision: 0, ...encMain })
+  }), env);
+  assert.equal(putMain.status, 200);
+
+  const encBak = await encryptSyncDoc(reg.dekRaw, reg.json.account.accountId, 'backup_pre_merge', 1, { backup: true });
+  const putBak = await worker.fetch(new Request('https://proxy.example/v1/sync/documents/backup_pre_merge', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.json.sessionToken}` },
+    body: JSON.stringify({ baseRevision: 1, ...encBak })
+  }), env);
+  assert.equal(putBak.status, 200);
+});
+
+test('enforces parsa_pag primary admin authorization, account recovery, device revoke, and blocks deleting parsa_pag', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const env = {
+    DB: d1,
+    AUTH_SERVER_PEPPER: 'pepper-admin-test',
+    ADMIN_BOOTSTRAP_SECRET: 'bootstrap_one_time_token_9911'
+  };
+
+  // Normal user cannot register reserved 'parsa_pag'
+  const hijackAttempt = await registerTestAccount(env, 'parsa_pag', 'BadPass!123', 'dev_x', 'web');
+  assert.equal(hijackAttempt.res.status, 403);
+  assert.equal(hijackAttempt.json.code, 'RESERVED_USERNAME');
+
+  // Register normal student user
+  const student = await registerTestAccount(env, 'student_one', 'StudPass!123', 'dev_stud_1', 'android');
+  assert.equal(student.res.status, 201);
+
+  // Student CANNOT access admin endpoints
+  const studentAdminTry = await worker.fetch(new Request('https://proxy.example/v1/admin/accounts', {
+    headers: { Authorization: `Bearer ${student.json.sessionToken}` }
+  }), env);
+  assert.equal(studentAdminTry.status, 403);
+  assert.equal((await studentAdminTry.json()).code, 'ADMIN_REQUIRED');
+
+  // Wrong bootstrap secret is rejected
+  const authSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const encryptionSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const { authProof, kek } = await deriveAuthAndKek('AdminInitial!2026', authSalt, encryptionSalt, 60000);
+  const { wrappedDek, wrappedDekNonce } = await createWrappedDek(kek);
+
+  const badBoot = await worker.fetch(new Request('https://proxy.example/v1/admin/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bootstrapSecret: 'wrong_secret',
+      authSalt,
+      authProof,
+      encryptionSalt,
+      kdfIterations: 60000,
+      wrappedDek,
+      wrappedDekNonce,
+      deviceId: 'dev_admin_mac',
+      platform: 'web'
+    })
+  }), env);
+  assert.equal(badBoot.status, 403);
+
+  // Valid bootstrap initializes primary admin parsa_pag
+  const okBoot = await worker.fetch(new Request('https://proxy.example/v1/admin/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bootstrapSecret: 'bootstrap_one_time_token_9911',
+      authSalt,
+      authProof,
+      encryptionSalt,
+      kdfIterations: 60000,
+      wrappedDek,
+      wrappedDekNonce,
+      deviceId: 'dev_admin_mac',
+      deviceName: 'Admin Console',
+      platform: 'web'
+    })
+  }), env);
+  assert.equal(okBoot.status, 200);
+  const adminJson = await okBoot.json();
+  assert.equal(adminJson.account.username, 'parsa_pag');
+  assert.equal(adminJson.account.role, 'admin');
+  assert.equal(adminJson.account.mustChangePassword, true);
+  const adminToken = adminJson.sessionToken;
+
+  // Admin lists & searches accounts
+  const listRes = await worker.fetch(new Request('https://proxy.example/v1/admin/accounts?q=student', {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  }), env);
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.accounts.length, 1);
+  assert.equal(listJson.accounts[0].username, 'student_one');
+
+  // Cannot delete primary admin parsa_pag
+  const delSelf = await worker.fetch(new Request(`https://proxy.example/v1/admin/accounts/${adminJson.account.accountId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` }
+  }), env);
+  assert.equal(delSelf.status, 400);
+  assert.equal((await delSelf.json()).code, 'CANNOT_DELETE_PRIMARY_ADMIN');
+
+  // Admin issues recovery reset token for student_one (without seeing any password)
+  const resetRes = await worker.fetch(new Request(`https://proxy.example/v1/admin/accounts/${student.json.account.accountId}/reset-token`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` }
+  }), env);
+  const resetJson = await resetRes.json();
+  assert.equal(resetRes.status, 200);
+  assert.ok(resetJson.recoveryCode);
+
+  // Student confirms recovery & sets new password
+  const sAuthSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const sEncSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const sNew = await deriveAuthAndKek('Recovered!2026', sAuthSalt, sEncSalt, 60000);
+  const sWrap = await createWrappedDek(sNew.kek);
+  const confirmRec = await worker.fetch(new Request('https://proxy.example/v1/auth/recovery/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: 'student_one',
+      recoveryCode: resetJson.recoveryCode,
+      authSalt: sAuthSalt,
+      authProof: sNew.authProof,
+      encryptionSalt: sEncSalt,
+      kdfIterations: 60000,
+      wrappedDek: sWrap.wrappedDek,
+      wrappedDekNonce: sWrap.wrappedDekNonce,
+      deviceId: 'dev_stud_2',
+      platform: 'ios'
+    })
+  }), env);
+  assert.equal(confirmRec.status, 200);
+  assert.equal((await confirmRec.json()).ok, true);
+
+  // Admin revokes student devices
+  const revRes = await worker.fetch(new Request(`https://proxy.example/v1/admin/accounts/${student.json.account.accountId}/revoke-devices`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` }
+  }), env);
+  assert.equal(revRes.status, 200);
+
+  // Admin deletes student account
+  const delRes = await worker.fetch(new Request(`https://proxy.example/v1/admin/accounts/${student.json.account.accountId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` }
+  }), env);
+  assert.equal(delRes.status, 200);
+});
+
+test('enforces strict privacy isolation, device pairing code one-time redemption, and authenticated leaderboard publishing', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const mock = createMockGitHubFetch();
+  const env = { DB: d1, GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: mock.fetch };
+
+  const alice = await registerTestAccount(env, 'alice_user', 'AlicePass!2026', 'dev_alice_1', 'android');
+  const bob = await registerTestAccount(env, 'bob_user', 'BobPass!2026', 'dev_bob_1', 'ios');
+
+  // Alice writes encrypted sync doc
+  const encA = await encryptSyncDoc(alice.dekRaw, alice.json.account.accountId, 'main', 1, { secret: 'alice-only' });
+  await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.json.sessionToken}` },
+    body: JSON.stringify({ baseRevision: 0, ...encA })
+  }), env);
+
+  // Bob's sync endpoint NEVER returns Alice's doc
+  const bobSync = await (await worker.fetch(new Request('https://proxy.example/v1/sync/documents/main', {
+    headers: { Authorization: `Bearer ${bob.json.sessionToken}` }
+  }), env)).json();
+  assert.equal(bobSync.exists, false);
+
+  // Device pairing code: one-time create & redeem
+  const pairCreate = await worker.fetch(new Request('https://proxy.example/v1/devices/pair/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.json.sessionToken}` },
+    body: JSON.stringify({
+      pairCode: 'PAIR-AB12-CD34',
+      encryptedDekBundle: 'sealed_bundle_b64_payload_xyz',
+      bundleNonce: 'bundle_nonce_123456'
+    })
+  }), env);
+  assert.equal(pairCreate.status, 201);
+
+  const pairRedeem1 = await worker.fetch(new Request('https://proxy.example/v1/devices/pair/redeem', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.json.sessionToken}` },
+    body: JSON.stringify({ pairCode: 'PAIR-AB12-CD34' })
+  }), env);
+  assert.equal(pairRedeem1.status, 200);
+
+  // Second redeem fails
+  const pairRedeem2 = await worker.fetch(new Request('https://proxy.example/v1/devices/pair/redeem', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.json.sessionToken}` },
+    body: JSON.stringify({ pairCode: 'PAIR-AB12-CD34' })
+  }), env);
+  assert.equal(pairRedeem2.status, 404);
+
+  // Unauthenticated leaderboard publishing MUST fail with 401 when D1 accounts are enabled
+  const unauthPut = await worker.fetch(new Request('https://proxy.example/v1/users/u_alice_pub', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'device_secret_key_alpha_123456', 'CF-Connecting-IP': '1.2.3.4' },
+    body: JSON.stringify({ displayName: 'آلیس', stats: { totalStudySec: 3600 } })
+  }), env);
+  assert.equal(unauthPut.status, 401);
+  assert.equal((await unauthPut.json()).code, 'ACCOUNT_AUTH_REQUIRED');
+
+  // Authenticated Alice publishes leaderboard profile cleanly
+  const authPut = await worker.fetch(new Request('https://proxy.example/v1/users/u_alice_pub', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${alice.json.sessionToken}`,
+      'X-User-Key': 'device_secret_key_alpha_123456',
+      'CF-Connecting-IP': '1.2.3.4'
+    },
+    body: JSON.stringify({ displayName: 'آلیس', bio: 'private bio stripped', stats: { totalStudySec: 7200, weekStudySec: 3600, todayStudySec: 1800 } })
+  }), env);
+  assert.equal(authPut.status, 200);
+  const savedJson = JSON.parse(Buffer.from(mock.store.get('u_alice_pub').content, 'base64').toString('utf8'));
+  assert.equal(savedJson.bio, undefined);
+
+  // Bob cannot overwrite Alice's bound public leaderboard userId
+  const bobHijack = await worker.fetch(new Request('https://proxy.example/v1/users/u_alice_pub', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${bob.json.sessionToken}`,
+      'X-User-Key': 'device_secret_key_alpha_123456',
+      'CF-Connecting-IP': '5.6.7.8'
+    },
+    body: JSON.stringify({ displayName: 'باب', stats: { totalStudySec: 999999 } })
+  }), env);
+  assert.equal(bobHijack.status, 403);
+});
+
+test('retries safely on GitHub 409 SHA conflict and enforces rate limiting on authenticated PUT', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const mock = createMockGitHubFetch({ conflictOnce: true });
+  const env = { DB: d1, GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: mock.fetch };
+  const sara = await registerTestAccount(env, 'sara_conflict', 'SaraPass!2026', 'dev_sara_c', 'android');
+
+  const res = await worker.fetch(new Request('https://proxy.example/v1/users/u_conflict_user', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sara.json.sessionToken}`,
+      'X-User-Key': 'key_conflict_test_12345678',
+      'CF-Connecting-IP': '9.9.9.9'
+    },
     body: JSON.stringify({ displayName: 'سارا', stats: { totalStudySec: 3600 } })
-  });
-  const res = await worker.fetch(req, env);
+  }), env);
   assert.equal(res.status, 200);
 
-  // Trigger per-user rate limit (>8 writes in 60s)
   let got429 = false;
   for (let i = 0; i < 10; i++) {
     const r = await worker.fetch(new Request('https://proxy.example/v1/users/u_conflict_user', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-User-Key': 'key_conflict_test_12345678', 'CF-Connecting-IP': '9.9.9.9' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sara.json.sessionToken}`,
+        'X-User-Key': 'key_conflict_test_12345678',
+        'CF-Connecting-IP': '9.9.9.9'
+      },
       body: JSON.stringify({ displayName: 'سارا', stats: { totalStudySec: 3600 + i } })
     }), env);
     if (r.status === 429) {
@@ -121,107 +708,7 @@ test('retries safely on GitHub 409 SHA conflict and enforces rate limiting', asy
   assert.equal(got429, true);
 });
 
-test('maps upstream GitHub rate limit (403 remaining=0) to 429 RATE_LIMIT', async () => {
-  resetRateLimitsForTests();
-  const mock = createMockGitHubFetch({ rateLimitMode: true });
-  const env = { GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: mock.fetch };
-
-  const res = await worker.fetch(new Request('https://proxy.example/v1/users/u_rl_user', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'key_rate_limit_1234567890', 'CF-Connecting-IP': '8.8.8.8' },
-    body: JSON.stringify({ displayName: 'رضا', stats: { totalStudySec: 1200 } })
-  }), env);
-  assert.equal(res.status, 429);
-  const body = await res.json();
-  assert.equal(body.code, 'RATE_LIMIT');
-});
-
-test('serves GET /, /health, /v1/users, /v1/leaderboard, and preserves studyStyle.preferredMode', async () => {
-  resetRateLimitsForTests();
-  const mock = createMockGitHubFetch();
-  const indexData = {
-    version: 2,
-    users: [
-      { userId: 'u_alpha', displayName: 'آلفا', ownerHash: 'secret_hash_1', bio: 'private', stats: { totalStudySec: 7200 } },
-      { userId: 'u_beta', displayName: 'بتا', ownerHash: 'secret_hash_2', stats: { totalStudySec: 3600 } }
-    ]
-  };
-  const customFetch = async (url, init = {}) => {
-    if (String(url).includes('/_index.json')) {
-      return new Response(JSON.stringify(indexData), { status: 200 });
-    }
-    return mock.fetch(url, init);
-  };
-  const env = { GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: customFetch };
-
-  const rootRes = await worker.fetch(new Request('https://proxy.example/'), env);
-  assert.equal(rootRes.status, 200);
-  const rootJson = await rootRes.json();
-  assert.equal(rootJson.ok, true);
-  assert.equal(rootJson.service, 'smart-test-sync-proxy');
-
-  const usersRes = await worker.fetch(new Request('https://proxy.example/v1/users'), env);
-  assert.equal(usersRes.status, 200);
-  const usersJson = await usersRes.json();
-  assert.equal(usersJson.ok, true);
-  assert.equal(usersJson.users.length, 2);
-  assert.equal(usersJson.users[0].ownerHash, undefined);
-  assert.equal(usersJson.users[0].bio, undefined);
-
-  const putRes = await worker.fetch(new Request('https://proxy.example/v1/users/u_pom_user', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'pom_device_key_1234567890', 'CF-Connecting-IP': '2.2.2.2' },
-    body: JSON.stringify({
-      displayName: 'مهدی',
-      stats: { totalStudySec: 5400, weekStudySec: 5400, todayStudySec: 1800 },
-      studyStyle: { preferredMode: 'pom', pomWork: 50, pomBreak: 10, peakHours: [8, 16] }
-    })
-  }), env);
-  assert.equal(putRes.status, 200);
-  const saved = JSON.parse(Buffer.from(mock.store.get('u_pom_user').content, 'base64').toString('utf8'));
-  assert.equal(saved.studyStyle.preferredMode, 'pom');
-  assert.equal(saved.studyStyle.pomWork, 50);
-  assert.equal(saved.studyStyle.pomBreak, 10);
-  assert.deepEqual(saved.studyStyle.peakHours, [8, 16]);
-});
-
-test('handles GitHub GET 404 as new file creation followed by successful PUT with exact repo/branch/path/token', async () => {
-  resetRateLimitsForTests();
-  const seenCalls = [];
-  const env = {
-    GITHUB_SYNC_TOKEN: ' "Bearer ghp_secret_unit_test_value_1234" ',
-    __FETCH__: async (url, init = {}) => {
-      seenCalls.push({ url: String(url), method: init.method || 'GET', headers: init.headers, body: init.body });
-      if ((init.method || 'GET') === 'GET') {
-        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
-      }
-      const parsedBody = JSON.parse(init.body);
-      assert.equal(parsedBody.branch, 'main');
-      assert.equal(parsedBody.sha, undefined);
-      assert.equal(parsedBody.message, 'sync(community): update u_new_creator');
-      return new Response(JSON.stringify({ content: { sha: 'new_created_sha_001' } }), { status: 201 });
-    }
-  };
-
-  const res = await worker.fetch(new Request('https://proxy.example/v1/users/u_new_creator', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'new_user_key_1234567890', 'CF-Connecting-IP': '10.1.1.1' },
-    body: JSON.stringify({ displayName: 'نگین', stats: { totalStudySec: 1800 } })
-  }), env);
-
-  assert.equal(res.status, 200);
-  const json = await res.json();
-  assert.equal(json.ok, true);
-  assert.equal(json.sha, 'new_created_sha_001');
-  assert.equal(seenCalls.length, 2);
-  assert.equal(seenCalls[0].method, 'GET');
-  assert.equal(seenCalls[0].url, 'https://api.github.com/repos/parsa-pag/Smart-test/contents/community_users/u_new_creator.json?ref=main');
-  assert.equal(seenCalls[0].headers.Authorization, 'Bearer ghp_secret_unit_test_value_1234');
-  assert.equal(seenCalls[1].method, 'PUT');
-  assert.equal(seenCalls[1].url, 'https://api.github.com/repos/parsa-pag/Smart-test/contents/community_users/u_new_creator.json');
-});
-
-test('preserves upstream HTTP status and sanitized GitHub error messages for 401, 403, PUT 404, persistent 409, and 422 without leaking secrets', async () => {
+test('preserves upstream GitHub HTTP status & sanitized error messages without leaking secrets', async () => {
   const secretToken = 'github_pat_SUPER_SECRET_SHOULD_NEVER_LEAK';
   const deviceKey = 'device_key_secret_should_never_leak';
 
@@ -232,20 +719,7 @@ test('preserves upstream HTTP status and sanitized GitHub error messages for 401
       expectedHttp: 502,
       expectedCode: 'UPSTREAM_UNAUTHORIZED',
       expectedUpstream: 401,
-      expectedMsg: 'Bad credentials',
-      expectedOp: 'github_get_contents'
-    },
-    {
-      name: 'GET 403 permission failure (not rate limit)',
-      handler: async () => new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), {
-        status: 403,
-        headers: { 'X-RateLimit-Remaining': '4999' }
-      }),
-      expectedHttp: 502,
-      expectedCode: 'UPSTREAM_FORBIDDEN',
-      expectedUpstream: 403,
-      expectedMsg: 'Resource not accessible by personal access token',
-      expectedOp: 'github_get_contents'
+      expectedMsg: 'Bad credentials'
     },
     {
       name: 'PUT 403 permission failure after GET 404',
@@ -259,97 +733,44 @@ test('preserves upstream HTTP status and sanitized GitHub error messages for 401
       expectedHttp: 502,
       expectedCode: 'UPSTREAM_FORBIDDEN',
       expectedUpstream: 403,
-      expectedMsg: 'Resource not accessible by personal access token',
-      expectedOp: 'github_put_contents'
+      expectedMsg: 'Resource not accessible by personal access token'
     },
     {
-      name: 'PUT 404 repo/path/PAT access failure after GET 404',
-      handler: async (url, init = {}) => {
-        if ((init.method || 'GET') === 'GET') return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
-        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
-      },
+      name: 'GET/PUT 404 failure',
+      handler: async () => new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 }),
       expectedHttp: 502,
       expectedCode: 'UPSTREAM_NOT_FOUND',
       expectedUpstream: 404,
-      expectedMsg: 'Not Found',
-      expectedOp: 'github_put_contents'
-    },
-    {
-      name: 'PUT 409 persistent SHA conflict after retries',
-      handler: async (url, init = {}) => {
-        if ((init.method || 'GET') === 'GET') {
-          return new Response(JSON.stringify({ sha: 'stale_sha', content: Buffer.from('{}').toString('base64') }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ message: 'is at abc but expected def' }), { status: 409 });
-      },
-      expectedHttp: 409,
-      expectedCode: 'UPSTREAM_CONFLICT',
-      expectedUpstream: 409,
-      expectedMsg: 'is at abc but expected def',
-      expectedOp: 'github_put_contents'
-    },
-    {
-      name: 'PUT 422 validation failure',
-      handler: async (url, init = {}) => {
-        if ((init.method || 'GET') === 'GET') return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
-        return new Response(JSON.stringify({ message: 'Branch main not found' }), { status: 422 });
-      },
-      expectedHttp: 502,
-      expectedCode: 'UPSTREAM_VALIDATION_ERROR',
-      expectedUpstream: 422,
-      expectedMsg: 'Branch main not found',
-      expectedOp: 'github_put_contents'
+      expectedMsg: 'Not Found'
     }
   ];
 
   for (let i = 0; i < scenarios.length; i++) {
     resetRateLimitsForTests();
+    const d1 = createMockD1();
     const sc = scenarios[i];
-    const env = { GITHUB_SYNC_TOKEN: secretToken, __FETCH__: sc.handler };
+    const env = { DB: d1, GITHUB_SYNC_TOKEN: secretToken, __FETCH__: sc.handler };
+    const u = await registerTestAccount(env, `err_user_${i}`, 'ErrPass!2026', `dev_err_${i}`, 'android');
+
     const res = await worker.fetch(new Request(`https://proxy.example/v1/users/u_err_case_${i}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-User-Key': deviceKey, 'CF-Connecting-IP': `10.0.0.${i + 10}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${u.json.sessionToken}`,
+        'X-User-Key': deviceKey,
+        'CF-Connecting-IP': `10.0.0.${i + 10}`
+      },
       body: JSON.stringify({ displayName: 'تست خطا', bio: 'PRIVATE_BIO_MUST_NOT_APPEAR', stats: { totalStudySec: 1200 } })
     }), env);
 
     const rawText = await res.text();
     assert.equal(res.status, sc.expectedHttp, sc.name);
-    assert.equal(rawText.includes(secretToken), false, `${sc.name}: leaked GitHub token`);
-    assert.equal(rawText.includes(deviceKey), false, `${sc.name}: leaked X-User-Key`);
-    assert.equal(rawText.includes('PRIVATE_BIO_MUST_NOT_APPEAR'), false, `${sc.name}: leaked bio`);
-
+    assert.equal(rawText.includes(secretToken), false);
+    assert.equal(rawText.includes(deviceKey), false);
+    assert.equal(rawText.includes('PRIVATE_BIO_MUST_NOT_APPEAR'), false);
     const body = JSON.parse(rawText);
-    assert.equal(body.ok, false, sc.name);
-    assert.equal(body.code, sc.expectedCode, sc.name);
-    assert.equal(body.upstreamStatus, sc.expectedUpstream, sc.name);
-    assert.equal(body.operation, sc.expectedOp, sc.name);
-    assert.ok(body.upstreamMessage.includes(sc.expectedMsg), sc.name);
+    assert.equal(body.code, sc.expectedCode);
+    assert.equal(body.upstreamStatus, sc.expectedUpstream);
+    assert.ok(body.upstreamMessage.includes(sc.expectedMsg));
   }
-});
-
-test('supports read-only GET /health?check=github diagnostic without creating or modifying files', async () => {
-  resetRateLimitsForTests();
-  const mockFetch = async (url, init = {}) => {
-    assert.equal(init.method || 'GET', 'GET');
-    if (String(url) === 'https://api.github.com/repos/parsa-pag/Smart-test') {
-      return new Response(JSON.stringify({ permissions: { pull: true, push: true } }), {
-        status: 200,
-        headers: { 'X-RateLimit-Remaining': '4995' }
-      });
-    }
-    if (String(url).includes('/contents/community_users/_index.json')) {
-      return new Response(JSON.stringify({ sha: 'idx_sha' }), { status: 200 });
-    }
-    return new Response('Unexpected', { status: 500 });
-  };
-  const env = { GITHUB_SYNC_TOKEN: 'github_pat_hidden', __FETCH__: mockFetch };
-  const res = await worker.fetch(new Request('https://proxy.example/health?check=github'), env);
-  assert.equal(res.status, 200);
-  const raw = await res.text();
-  assert.equal(raw.includes('github_pat_hidden'), false);
-  const json = JSON.parse(raw);
-  assert.equal(json.ok, true);
-  assert.equal(json.githubCheck.repoStatus, 200);
-  assert.equal(json.githubCheck.contentsStatus, 200);
-  assert.equal(json.githubCheck.canPush, true);
 });

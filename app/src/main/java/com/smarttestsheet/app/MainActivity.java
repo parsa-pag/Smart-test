@@ -418,6 +418,52 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String accountGetConfig() {
+            return SecureAccountStore.getConfigJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean accountStoreSession(String sessionJson) {
+            return SecureAccountStore.storeSessionJson(MainActivity.this, sessionJson);
+        }
+
+        @JavascriptInterface
+        public String accountLoadSession() {
+            return SecureAccountStore.loadSessionJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void accountClearSession() {
+            SecureAccountStore.clearSession(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void accountSavePreMigrationBackup(String json) {
+            if (json == null || json.length() > MAX_KV_VALUE_BYTES) return;
+            SecureAccountStore.savePreMigrationBackup(MainActivity.this, json);
+        }
+
+        @JavascriptInterface
+        public String accountLoadPreMigrationBackup() {
+            return SecureAccountStore.loadPreMigrationBackup(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void accountEnqueueSync(String envelopeJson) {
+            SecureAccountStore.enqueueCloudSync(MainActivity.this, envelopeJson);
+        }
+
+        @JavascriptInterface
+        public String accountPeekSync() {
+            return SecureAccountStore.peekCloudSync(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void accountClearSync() {
+            SecureAccountStore.clearCloudSync(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public void openUrl(String url) {
             if (!SyncConfig.isAllowedReleaseDownloadUrl(url)) {
                 return;
@@ -679,7 +725,7 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         if (web != null) {
             web.onResume();
-            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll()", null);
+            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
         }
         // Automatically flush any queued offline profile sync once connectivity returns
         GitHubCommunitySync.retryPendingSyncIfNeeded(this, json -> notifyAutoSync());

@@ -763,4 +763,89 @@ public class SmartTestAuditTest {
         assertEquals("OWNERSHIP_MISMATCH", hijackAttempt.getString("code"));
         assertEquals(15000L, remoteUsers.get("u_user_two").getJSONObject("stats").getLong("totalStudySec"));
     }
+
+    // =========================================================================
+    // 3. Shared Account SecureAccountStore & Bearer Auth Sync Integration
+    // =========================================================================
+
+    @Test
+    public void testSecureAccountStoreSealsSessionBackupQueueAndDeviceId() throws Exception {
+        SecureAccountStore.resetFallbackKeyForTests();
+        SecureAccountStore.clearSession(context);
+        SecureAccountStore.clearCloudSync(context);
+
+        String dev1 = SecureAccountStore.getOrCreateDeviceId(context);
+        String dev2 = SecureAccountStore.getOrCreateDeviceId(context);
+        assertTrue(dev1.startsWith("dev_and_"));
+        assertEquals(dev1, dev2);
+
+        JSONObject sess = new JSONObject()
+                .put("sessionToken", "sts_sample_token_1234567890abcdef1234567890")
+                .put("expiresAt", System.currentTimeMillis() + 3600_000L)
+                .put("rawDekB64", "dGVzdF9kZWtfYmFzZTY0X3NlY3JldF9rZXk=")
+                .put("account", new JSONObject().put("accountId", "acc_123").put("username", "parsa_pag").put("role", "admin"));
+
+        assertTrue(SecureAccountStore.storeSessionJson(context, sess.toString()));
+        assertEquals("sts_sample_token_1234567890abcdef1234567890", SecureAccountStore.loadSessionToken(context));
+        JSONObject loaded = new JSONObject(SecureAccountStore.loadSessionJson(context));
+        assertEquals("parsa_pag", loaded.getJSONObject("account").getString("username"));
+
+        // Raw token must NOT appear in plaintext SharedPreferences
+        SharedPreferences rawPrefs = context.getSharedPreferences("sts_secure_account_prefs", Context.MODE_PRIVATE);
+        String storedSealed = rawPrefs.getString("sealed_session_v1", "");
+        assertFalse(storedSealed.isEmpty());
+        assertFalse(storedSealed.contains("sts_sample_token_1234567890"));
+        assertFalse(storedSealed.contains("parsa_pag"));
+
+        // Pre-migration backup & offline queue persistence
+        SecureAccountStore.savePreMigrationBackup(context, "{\"backup\":true}");
+        assertEquals("{\"backup\":true}", SecureAccountStore.loadPreMigrationBackup(context));
+
+        SecureAccountStore.enqueueCloudSync(context, "{\"baseRevision\":2}");
+        assertEquals("{\"baseRevision\":2}", SecureAccountStore.peekCloudSync(context));
+        SecureAccountStore.clearCloudSync(context);
+        assertEquals("", SecureAccountStore.peekCloudSync(context));
+
+        SecureAccountStore.clearSession(context);
+        assertEquals("", SecureAccountStore.loadSessionJson(context));
+        assertEquals("", SecureAccountStore.loadSessionToken(context));
+    }
+
+    @Test
+    public void testBackendPublishAttachesBearerTokenAndHandles401WithoutQueueing() throws Exception {
+        SecureAccountStore.resetFallbackKeyForTests();
+        SecureAccountStore.clearSession(context);
+        GitHubCommunitySync.setConfigOverridesForTests("https://smart-test-sync-proxy.parsagharib0.workers.dev", "", false);
+
+        JSONObject sess = new JSONObject()
+                .put("sessionToken", "sts_bearer_test_abcdef1234567890")
+                .put("account", new JSONObject().put("accountId", "acc_u1").put("username", "ali_user"));
+        assertTrue(SecureAccountStore.storeSessionJson(context, sess.toString()));
+
+        AtomicReference<String> seenAuth = new AtomicReference<>("");
+        GitHubCommunitySync.setTransportForTests((method, url, headers, body) -> {
+            seenAuth.set(headers.get("Authorization"));
+            return new GitHubCommunitySync.HttpResp(200,
+                    "{\"ok\":true,\"userId\":\"u_ali\",\"sha\":\"sha_ok\",\"syncedAt\":1700005000000}", null);
+        });
+
+        JSONObject okRes = new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(
+                context, "u_ali", sampleProfile("u_ali", "علی", 7200, 3600, 1800).toString()));
+        assertTrue(okRes.getBoolean("ok"));
+        assertEquals("Bearer sts_bearer_test_abcdef1234567890", seenAuth.get());
+
+        // When backend returns 401 ACCOUNT_AUTH_REQUIRED, must fail cleanly without queueing infinite retries
+        GitHubCommunitySync.setTransportForTests((method, url, headers, body) ->
+                new GitHubCommunitySync.HttpResp(401, "{\"ok\":false,\"code\":\"ACCOUNT_AUTH_REQUIRED\"}", null));
+
+        JSONObject unauthRes = new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(
+                context, "u_ali", sampleProfile("u_ali", "علی", 7200, 3600, 1800).toString()));
+        assertFalse(unauthRes.getBoolean("ok"));
+        assertEquals("ACCOUNT_AUTH_REQUIRED", unauthRes.getString("code"));
+        assertFalse(unauthRes.getBoolean("queued"));
+        assertFalse(GitHubCommunitySync.hasPendingSync(context));
+
+        SecureAccountStore.clearSession(context);
+    }
 }
+

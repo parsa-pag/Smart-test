@@ -594,6 +594,20 @@ public final class GitHubCommunitySync {
         return uid != null && !uid.isEmpty() && json != null && !json.isEmpty();
     }
 
+    static void clearPendingSync(Context context) {
+        if (context == null) return;
+        try {
+            SharedPreferences prefs = context.getApplicationContext()
+                    .getSharedPreferences(SYNC_CACHE_PREFS, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .remove(KEY_PENDING_UID)
+                    .remove(KEY_PENDING_JSON)
+                    .remove(KEY_PENDING_AT)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
     static String fetchLeaderboardBlocking() {
         JSONObject out = new JSONObject();
         try {
@@ -882,6 +896,11 @@ public final class GitHubCommunitySync {
         headers.put("Accept", "application/json");
         headers.put("X-User-Key", deviceKey);
 
+        String sessionToken = context != null ? SecureAccountStore.loadSessionToken(context) : "";
+        if (!sessionToken.isEmpty()) {
+            headers.put("Authorization", "Bearer " + sessionToken);
+        }
+
         HttpResp resp = executeHttp("PUT", endpoint, headers, sanitized.toString());
         if (resp.code >= 200 && resp.code < 300 && resp.body != null) {
             try {
@@ -906,10 +925,21 @@ public final class GitHubCommunitySync {
             return out.toString();
         }
 
+        if (resp.code == 401) {
+            clearPendingSync(context);
+            out.put("ok", false);
+            out.put("code", "ACCOUNT_AUTH_REQUIRED");
+            out.put("queued", false);
+            out.put("httpMethod", "PUT");
+            out.put("httpStatus", 401);
+            out.put("error", "برای همگام‌سازی آنلاین در تالار رقابت، ابتدا وارد حساب کاربری ابری شو");
+            return out.toString();
+        }
+
         if (resp.code == 403) {
             out.put("ok", false);
             out.put("code", "OWNERSHIP_MISMATCH");
-            out.put("error", "این شناسه متعلق به دستگاه دیگری است و امکان بازنویسی آن وجود ندارد");
+            out.put("error", "این شناسه متعلق به حساب یا دستگاه دیگری است و امکان بازنویسی آن وجود ندارد");
             return out.toString();
         }
         if (isRateLimitedResponse(resp)) {

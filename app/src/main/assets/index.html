@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#090f24" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="برگه تست هوشمند" />
   <title>برگه تست هوشمند</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -98,7 +100,10 @@ button:active { transform: scale(0.96); }
 .topbar {
   position: fixed;
   top: 0; left: 0; right: 0;
-  height: var(--top-h);
+  height: calc(var(--top-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
   z-index: 50;
   background: var(--surface-bar);
   backdrop-filter: var(--blur);
@@ -107,7 +112,6 @@ button:active { transform: scale(0.96); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
   gap: 8px;
 }
 .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -162,7 +166,7 @@ button:active { transform: scale(0.96); }
   z-index: 1;
   max-width: 740px;
   margin: 0 auto;
-  padding: calc(var(--top-h) + 12px) 12px calc(var(--nav-h) + 28px);
+  padding: calc(var(--top-h) + env(safe-area-inset-top, 0px) + 12px) 12px calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 28px);
   min-height: 100vh;
 }
 #appMain.wide-exam { max-width: 1120px; }
@@ -960,6 +964,9 @@ button:active { transform: scale(0.96); }
         <span id="topLiveDot" class="live-dot"></span>
         <span id="topLiveText" class="num">00:00</span>
       </button>
+      <button id="topAccountBtn" class="icon-btn" data-testid="topbar_account_btn" onclick="APP.openMore('account')" aria-label="حساب ابری" title="حساب ابری و همگام‌سازی">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+      </button>
       <button class="icon-btn" onclick="APP.openMore('settings')" aria-label="تنظیمات" title="تنظیمات و تم">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
@@ -1025,6 +1032,7 @@ button:active { transform: scale(0.96); }
     <button class="drawer-item" onclick="APP.openMore('review')">🧠 مرور سوال‌های سخت</button>
     <button class="drawer-item" onclick="APP.openMore('cards')">🃏 فلش‌کارت لایتنر</button>
     <button class="drawer-item" onclick="APP.openWeeklyReport(0)">📄 گزارش هفتگی PDF</button>
+    <button class="drawer-item" onclick="APP.openMore('account')">☁️ حساب ابری و همگام‌سازی</button>
     <button class="drawer-item" onclick="APP.openMore('settings')">⚙️ تنظیمات و تم‌ها</button>
     <button class="drawer-item" onclick="APP.downloadSelfHtml()">🌐 دانلود فایل HTML مستقل</button>
     <button class="drawer-item" onclick="APP.openMore('guide')">❓ راهنما</button>
@@ -1039,6 +1047,7 @@ button:active { transform: scale(0.96); }
   <!-- Dedicated Print Container -->
   <div id="printRoot"></div>
 
+  <script src="account_sync.js"></script>
   <script>
 
 (function(){
@@ -1460,9 +1469,14 @@ let _isRestoringBackup = false;
 function saveDB() {
   if (_isRestoringBackup) return;
   try {
+    DB.meta = DB.meta || {};
+    DB.meta.updatedAt = Date.now();
     const raw = JSON.stringify(DB);
     abCall('dbPut', DB_KEY, raw);
     localStorage.setItem(DB_KEY, raw);
+    if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.onLocalDbChanged === 'function') {
+      window.ACCOUNT_SYNC.onLocalDbChanged();
+    }
   } catch(e) {}
 }
 
@@ -1860,13 +1874,20 @@ const COMMUNITY = {
       return;
     }
 
-    // Standalone HTML browser fallback (reads public raw GitHub index)
+    // Web / iOS PWA mode: read from Cloudflare Worker first, fall back to raw GitHub index
+    const accCfg = (window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.getRuntimeConfig)
+      ? window.ACCOUNT_SYNC.getRuntimeConfig()
+      : { backendUrl: 'https://smart-test-sync-proxy.parsagharib0.workers.dev' };
     const cfg = COMMUNITY.getConfig();
-    const url = `https://raw.githubusercontent.com/${cfg.owner}/${cfg.repo}/${cfg.branch}/${cfg.dir}/_index.json?t=${Date.now()}`;
-    fetch(url, { cache: 'no-store' })
+    const workerUsersUrl = `${accCfg.backendUrl}/v1/users?t=${Date.now()}`;
+    const rawIndexUrl = `https://raw.githubusercontent.com/${cfg.owner}/${cfg.repo}/${cfg.branch}/${cfg.dir}/_index.json?t=${Date.now()}`;
+    fetch(workerUsersUrl, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
-      .then(data => onDone({ ok: true, writeEnabled: false, users: Array.isArray(data && data.users) ? data.users : [] }))
-      .catch(() => onDone({ ok: false, writeEnabled: false, error: 'دریافت آنلاین لیست کاربران انجام نشد' }));
+      .then(data => onDone({ ok: true, writeEnabled: true, users: Array.isArray(data && data.users) ? data.users : [] }))
+      .catch(() => fetch(rawIndexUrl, { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+        .then(data => onDone({ ok: true, writeEnabled: false, users: Array.isArray(data && data.users) ? data.users : [] }))
+        .catch(() => onDone({ ok: false, writeEnabled: false, error: 'دریافت آنلاین لیست کاربران انجام نشد' })));
   },
   syncMine(silent=false) {
     if (!DB.profile.registered || !DB.profile.displayName) {
@@ -1877,10 +1898,56 @@ const COMMUNITY = {
     COMMUNITY.upsertLocalCache(snap);
 
     if (!AB || typeof AB.ghPublishUser !== 'function') {
-      DB.profile.syncState = 'local';
-      saveDB();
-      if (!silent) toast('پروفایل به صورت محلی ذخیره شد (برای همگام‌سازی آنلاین نسخه اندروید لازم است)', 'warn');
+      const token = (window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.getSessionToken)
+        ? window.ACCOUNT_SYNC.getSessionToken()
+        : '';
+      if (!token) {
+        DB.profile.syncState = 'needs_account';
+        saveDB();
+        if (!silent) toast('برای ثبت در تالار رقابت، ابتدا وارد حساب کاربری ابری شو', 'warn');
+        if (UI.tab === 'users') renderAll(true);
+        return;
+      }
+      const accCfg = window.ACCOUNT_SYNC.getRuntimeConfig();
+      UI.usersSyncing = true;
+      COMMUNITY.lastAttemptAt = Date.now();
       if (UI.tab === 'users') renderAll(true);
+
+      fetch(`${accCfg.backendUrl}/v1/users/${encodeURIComponent(snap.userId)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Authorization': `Bearer ${token}`,
+          'X-User-Key': accCfg.deviceId,
+          'X-Device-Id': accCfg.deviceId
+        },
+        body: JSON.stringify(snap)
+      })
+        .then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }))
+        .then(resp => {
+          UI.usersSyncing = false;
+          if (resp.ok && resp.body && resp.body.ok) {
+            DB.profile.lastSyncedAt = resp.body.syncedAt || Date.now();
+            DB.profile.syncState = 'synced';
+            UI.usersError = '';
+            saveDB();
+            if (!silent) toast('اطلاعات تو با موفقیت در تالار آنلاین ثبت شد ✓', 'ok');
+            COMMUNITY.fetchAll(true);
+          } else {
+            DB.profile.syncState = resp.status === 401 ? 'needs_account' : resp.status === 403 ? 'conflict' : 'error';
+            UI.usersError = (resp.body && resp.body.error) || `خطای همگام‌سازی (${resp.status})`;
+            saveDB();
+            if (!silent) toast(UI.usersError, 'warn');
+          }
+          if (UI.tab === 'users') renderAll(true);
+        })
+        .catch(() => {
+          UI.usersSyncing = false;
+          DB.profile.syncState = 'queued';
+          saveDB();
+          if (!silent) toast('اتصال به سرور برقرار نشد؛ پروفایل محلی ذخیره شد', 'warn');
+          if (UI.tab === 'users') renderAll(true);
+        });
       return;
     }
 
@@ -1900,7 +1967,9 @@ const COMMUNITY = {
         COMMUNITY.fetchAll(true);
       } else {
         const code = (res && res.code) || '';
-        if (code === 'BACKEND_REQUIRED' || code === 'BACKEND_NOT_DEPLOYED' || code === 'NO_TOKEN') {
+        if (code === 'ACCOUNT_AUTH_REQUIRED') {
+          DB.profile.syncState = 'needs_account';
+        } else if (code === 'BACKEND_REQUIRED' || code === 'BACKEND_NOT_DEPLOYED' || code === 'NO_TOKEN') {
           DB.profile.syncState = 'needs_backend';
         } else if (code === 'OWNERSHIP_MISMATCH') {
           DB.profile.syncState = 'conflict';
@@ -1912,7 +1981,7 @@ const COMMUNITY = {
         UI.usersError = (res && res.error) || 'همگام‌سازی آنلاین ناموفق بود';
         saveDB();
         if (!silent) toast(UI.usersError, 'warn');
-        if (!silent && code !== 'NETWORK_ERROR' && !UI.usersLoading) {
+        if (!silent && code !== 'NETWORK_ERROR' && code !== 'ACCOUNT_AUTH_REQUIRED' && !UI.usersLoading) {
           COMMUNITY.fetchAll(true, true);
         }
       }
@@ -2708,6 +2777,7 @@ function renderTodayTab() {
   });
 
   return `
+    ${(window.ACCOUNT_UI && window.ACCOUNT_UI.renderIosInstallBanner) ? window.ACCOUNT_UI.renderIosInstallBanner() : ''}
     <div class="row-between" style="margin-bottom:10px;padding:0 2px">
       <span class="small sec-text" style="font-weight:800">📅 ${fmtJalali(tk, { weekday:'long', day:'numeric', month:'long' })}</span>
       <button class="btn btn-xs btn-soft" onclick="APP.openDaySummary()">📊 گزارش پایان روز</button>
@@ -3475,16 +3545,19 @@ function renderUsersTab() {
   };
 
   const hasPendingOffline = !!(AB && typeof AB.ghHasPendingSync === 'function' && abCall('ghHasPendingSync'));
+  const hasCloudAccount = !!(window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.getSessionToken && window.ACCOUNT_SYNC.getSessionToken());
   const syncStatusPill = p.registered
     ? (p.syncState === 'synced' && !hasPendingOffline
       ? `<span class="sync-pill live">● همگام‌سازی آنلاین فعال</span>`
-      : (p.syncState === 'queued' || hasPendingOffline
-        ? `<span class="sync-pill local">⏳ در صف ارسال خودکار (آفلاین)</span>`
-        : (p.syncState === 'needs_backend' || p.syncState === 'needs_token'
-          ? `<span class="sync-pill local">⚠ ذخیره محلی (نیاز به تنظیم سرور همگام‌سازی)</span>`
-          : (p.syncState === 'conflict'
-            ? `<span class="sync-pill local">🔒 شناسه متعلق به دستگاه دیگر</span>`
-            : `<span class="sync-pill">☁ آماده همگام‌سازی</span>`))))
+      : (p.syncState === 'needs_account' || (!hasCloudAccount && p.syncState === 'error')
+        ? `<span class="sync-pill local">🔐 نیاز به ورود به حساب ابری</span>`
+        : (p.syncState === 'queued' || hasPendingOffline
+          ? `<span class="sync-pill local">⏳ در صف ارسال خودکار (آفلاین)</span>`
+          : (p.syncState === 'needs_backend' || p.syncState === 'needs_token'
+            ? `<span class="sync-pill local">⚠ ذخیره محلی (نیاز به تنظیم سرور همگام‌سازی)</span>`
+            : (p.syncState === 'conflict'
+              ? `<span class="sync-pill local">🔒 شناسه متعلق به حساب یا دستگاه دیگر</span>`
+              : `<span class="sync-pill">☁ آماده همگام‌سازی</span>`)))))
     : `<span class="sync-pill">عضویت رایگان</span>`;
 
   return `
@@ -3558,6 +3631,12 @@ function renderUsersTab() {
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.quickRegisterUser()">🚀 ثبت نام و ورود به لیست کاربران</button>
       `}
+      ${(p.syncState === 'needs_account' || (p.registered && !(window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.getSessionToken && window.ACCOUNT_SYNC.getSessionToken()))) ? `
+        <div class="xs" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--accent);line-height:1.8">
+          <div style="margin-bottom:6px">🔐 برای ثبت آنلاین آمار در تالار رقابت و همگام‌سازی بین اندروید و آیفون، ابتدا وارد حساب کاربری ابری شوید.</div>
+          <button class="btn btn-xs btn-primary" onclick="APP.openMore('account')">☁️ ورود یا ساخت حساب کاربری</button>
+        </div>
+      ` : ''}
       ${(p.syncState === 'needs_backend' || p.syncState === 'needs_token') ? `
         <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
           💡 برای ارسال امن پروفایل بدون قرار دادن توکن داخل APK، کد سرویس واسط در پوشه <code>backend/cloudflare-worker</code> باید روی Cloudflare Workers (اسکریپت <b>smart-test-sync-proxy</b>) با توکن <code>GITHUB_SYNC_TOKEN</code> Deploy شده باشد. پروفایل تو محلی ذخیره شده و دریافت جدول رتبه‌بندی فعال است.
@@ -3867,6 +3946,8 @@ function renderUserDetailView(userId) {
 
 /* ==================== TAB 6: MORE (بیشتر + زیرصفحه‌ها) ==================== */
 function renderMoreTab() {
+  if (UI.moreSub === 'account' && window.ACCOUNT_SYNC) return window.ACCOUNT_SYNC.renderAccountView(subHeader, esc, fa);
+  if (UI.moreSub === 'admin' && window.ACCOUNT_SYNC) return window.ACCOUNT_SYNC.renderAdminView(subHeader, esc, fa);
   if (UI.moreSub === 'cats') return renderCategoriesView();
   if (UI.moreSub === 'catDetail') return renderCategoryDetailView();
   if (UI.moreSub === 'review') return renderReviewView();
@@ -3878,8 +3959,22 @@ function renderMoreTab() {
   const dueR = getDueHardQuestions().length;
   const dueF = getDueFlashcards().length;
   const usersCnt = COMMUNITY.getMergedUsers().length;
+  const acc = window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.getAccount ? window.ACCOUNT_SYNC.getAccount() : null;
+  const isAdmin = window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.isPrimaryAdmin && window.ACCOUNT_SYNC.isPrimaryAdmin();
   return `
     <b style="display:block;font-size:16px;margin-bottom:12px">امکانات و مدیریت برنامه</b>
+    <button class="menu-tile" data-testid="more_account_tile" onclick="APP.openMore('account')">
+      <div class="menu-ic">☁️</div>
+      <div style="flex:1"><b>حساب کاربری ابری و همگام‌سازی E2EE</b><div class="xs muted">${acc ? `وارد شده با ${esc(acc.username)} • همگام‌سازی رمزنگاری‌شده بین اندروید و آیفون` : 'ورود / ساخت حساب برای پشتیبان‌گیری و همگام‌سازی امن بین دستگاه‌ها'}</div></div>
+      ${window.ACCOUNT_SYNC ? window.ACCOUNT_SYNC.statusBadgeHtml() : '<span class="muted">‹</span>'}
+    </button>
+    ${isAdmin ? `
+    <button class="menu-tile" data-testid="more_admin_tile" onclick="ACCOUNT_UI.openAdminConsole()">
+      <div class="menu-ic">🛡</div>
+      <div style="flex:1"><b>پنل مدیریت کاربران (parsa_pag)</b><div class="xs muted">مدیریت حساب‌ها، کد بازیابی رمز و قطع دسترسی دستگاه‌ها</div></div>
+      <span class="pill-badge" style="background:var(--accent);color:var(--accent-text);border:0">مدیر</span>
+    </button>
+    ` : ''}
     <button class="menu-tile" onclick="APP.goTab('users')">
       <div class="menu-ic">👥</div>
       <div style="flex:1"><b>کاربران و جدول رتبه‌بندی آنلاین</b><div class="xs muted">${fa(usersCnt)} کاربر • مقایسه ساعت مطالعه، برنامه و روش درس خواندن</div></div>
@@ -5611,6 +5706,7 @@ window.handleAndroidBack = function() {
   if ($('#modalBg').classList.contains('on')) { closeModal(); return true; }
   if ($('#drawer').classList.contains('on')) { APP.closeDrawer(); return true; }
   if (UI.tab === 'users' && UI.usersSub === 'detail') { APP.backToUsersList(); return true; }
+  if (UI.tab === 'more' && UI.moreSub === 'admin') { APP.openMore('account'); return true; }
   if (UI.tab === 'more' && UI.moreSub === 'catDetail') { APP.openMore('cats'); return true; }
   if (UI.tab === 'more' && UI.moreSub !== 'hub') { APP.openMore('hub'); return true; }
   if (UI.tab !== 'today') { APP.goTab('today'); return true; }
@@ -5686,7 +5782,64 @@ setTimeout(() => {
   NB.syncWidget();
   COMMUNITY.fetchAll(true);
   COMMUNITY.checkPeriodicSync();
+  if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.init === 'function') {
+    window.ACCOUNT_SYNC.init({
+      getDB: () => DB,
+      replaceDB: newDb => {
+        const def = makeDefaultDB();
+        const p = newDb && typeof newDb === 'object' ? newDb : {};
+        _isRestoringBackup = true;
+        try {
+          DB = {
+            ...def,
+            ...p,
+            settings: { ...def.settings, ...(p.settings || {}), custom: { ...def.settings.custom, ...((p.settings||{}).custom || {}) }, reminders: { ...((p.settings||{}).reminders || {}) } },
+            activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
+            profile: { ...def.profile, ...(p.profile || {}) },
+            communityCache: {
+              updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
+              users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
+            },
+            ui: { collapsed: {}, ...(p.ui || {}) },
+            meta: { rvDone: 0, fcDone: 0, drafts: {}, ...(p.meta || {}) },
+            categories: Array.isArray(p.categories) ? p.categories : [],
+            tasks: Array.isArray(p.tasks) ? p.tasks : [],
+            sessions: Array.isArray(p.sessions) ? p.sessions : [],
+            exams: Array.isArray(p.exams) ? p.exams : [],
+            cards: Array.isArray(p.cards) ? p.cards : []
+          };
+          const raw = JSON.stringify(DB);
+          abCall('dbPut', DB_KEY, raw);
+          try { localStorage.setItem(DB_KEY, raw); } catch(e) {}
+          buildThemeCSS();
+          applyTheme(DB.settings.theme || 'midnight');
+          applyBrand();
+          NB.applyReminders();
+          NB.syncTimer();
+          NB.syncWidget();
+        } finally {
+          _isRestoringBackup = false;
+        }
+      },
+      saveDB,
+      toast,
+      openModal,
+      closeModal,
+      confirmBox,
+      saveFile: (name, content) => NB.saveFile(name, content),
+      importBackupText: raw => APP.importBackupText(raw),
+      esc,
+      fa,
+      render: preserve => renderAll(preserve)
+    });
+  }
 }, 450);
+
+if (!AB && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
 
 })();
 

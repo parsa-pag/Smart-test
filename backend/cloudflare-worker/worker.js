@@ -1,11 +1,24 @@
 /**
- * Smart Test Sheet — Lightweight Secure Community Sync Proxy (Cloudflare Worker)
+ * Smart Test Sheet — Unified Cloud Accounts, E2EE Sync & GitHub Community Proxy (Cloudflare Worker)
  *
- * Keeps GITHUB_SYNC_TOKEN strictly server-side (never inside the Android APK),
- * enforces per-user ownership via SHA-256 X-User-Key verification, validates and
- * minimizes public profile payloads, applies per-IP / per-user rate limiting,
- * handles GitHub Contents API SHA conflicts safely, and targets parsa-pag/Smart-test.
+ * Security & Architecture:
+ *  - Keeps GITHUB_SYNC_TOKEN and AUTH_SERVER_PEPPER / ADMIN_BOOTSTRAP_SECRET strictly server-side
+ *  - Zero-knowledge PBKDF2 auth verifier + client-side AES-256-GCM E2EE encrypted sync documents (D1)
+ *  - Server-enforced primary admin role ("parsa_pag")
+ *  - Authenticated personal publishing to GitHub leaderboard (community_users/{userId}.json)
+ *  - Strict origin allowlist CORS for Android WebView (appassets.androidplatform.net) & HTTPS iOS PWA
  */
+
+import { ensureD1Schema } from './d1_schema.js';
+import {
+  apiJson,
+  authenticateSession,
+  buildCorsHeaders,
+  cleanText,
+  handleAccountRequest,
+  resetAccountRateLimitsForTests,
+  resolveAllowedOrigin
+} from './accounts_api.js';
 
 const SAFE_USER_ID = /^u_[A-Za-z0-9_-]{3,48}$/;
 const SAFE_COLOR = /^#[0-9a-fA-F]{3,8}$/;
@@ -34,16 +47,13 @@ function checkRateLimit(map, key, limit, now) {
 export function resetRateLimitsForTests() {
   ipBuckets.clear();
   userBuckets.clear();
+  resetAccountRateLimitsForTests();
 }
 
 function clampNum(v, min, max, fallback = 0) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
-}
-
-function cleanText(v, maxLen) {
-  return String(v ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
 }
 
 function cleanColor(v, fallback = '#38bdf8') {
@@ -217,18 +227,6 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
   };
 }
 
-function jsonResp(status, body, extraHeaders = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      ...extraHeaders
-    }
-  });
-}
-
 function cleanToken(raw) {
   let s = String(raw ?? '').trim();
   while ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
@@ -243,7 +241,7 @@ function cleanToken(raw) {
 
 function githubHeaders(token) {
   const headers = {
-    'User-Agent': 'SmartTestSheet-SyncProxy/1.0',
+    'User-Agent': 'SmartTestSheet-SyncProxy/2.0',
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28'
   };
@@ -276,7 +274,6 @@ async function readSanitizedGitHubError(res) {
 }
 
 function logGitHubOp(level, details) {
-  // Strictly never log token, Authorization, X-User-Key, or private profile contents
   const safe = {
     ts: new Date().toISOString(),
     op: details.op,
@@ -294,7 +291,7 @@ function logGitHubOp(level, details) {
   else console.log('[SmartTestSync]', JSON.stringify(safe));
 }
 
-function buildGitHubFailureResponse(operation, res, parsedErr) {
+function buildGitHubFailureResponse(request, env, operation, res, parsedErr) {
   const status = res.status;
   const remaining = res.headers?.get ? res.headers.get('X-RateLimit-Remaining') : null;
   const retryAfter = res.headers?.get ? res.headers.get('Retry-After') : null;
@@ -302,7 +299,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
 
   if (status === 429 || (status === 403 && (remaining === '0' || /rate limit/i.test(msg)))) {
     const retryAfterSec = Math.max(1, Number.parseInt(retryAfter || '60', 10) || 60);
-    return jsonResp(429, {
+    return apiJson(request, env, 429, {
       ok: false,
       code: 'RATE_LIMIT',
       operation,
@@ -315,7 +312,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
   }
 
   if (status === 401) {
-    return jsonResp(502, {
+    return apiJson(request, env, 502, {
       ok: false,
       code: 'UPSTREAM_UNAUTHORIZED',
       operation,
@@ -327,7 +324,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
   }
 
   if (status === 403) {
-    return jsonResp(502, {
+    return apiJson(request, env, 502, {
       ok: false,
       code: 'UPSTREAM_FORBIDDEN',
       operation,
@@ -339,7 +336,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
   }
 
   if (status === 404) {
-    return jsonResp(502, {
+    return apiJson(request, env, 502, {
       ok: false,
       code: 'UPSTREAM_NOT_FOUND',
       operation,
@@ -351,7 +348,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
   }
 
   if (status === 409) {
-    return jsonResp(409, {
+    return apiJson(request, env, 409, {
       ok: false,
       code: 'UPSTREAM_CONFLICT',
       operation,
@@ -363,7 +360,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
   }
 
   if (status === 422) {
-    return jsonResp(502, {
+    return apiJson(request, env, 502, {
       ok: false,
       code: 'UPSTREAM_VALIDATION_ERROR',
       operation,
@@ -374,7 +371,7 @@ function buildGitHubFailureResponse(operation, res, parsedErr) {
     });
   }
 
-  return jsonResp(502, {
+  return apiJson(request, env, 502, {
     ok: false,
     code: `UPSTREAM_${status}`,
     operation,
@@ -395,22 +392,45 @@ export default {
     const token = cleanToken(env.GITHUB_SYNC_TOKEN);
     const fetchImpl = env.__FETCH__ || fetch;
 
+    if (request.method === 'OPTIONS') {
+      const origin = (request.headers.get('Origin') || '').trim();
+      if (origin && !resolveAllowedOrigin(request, env)) {
+        return new Response(null, { status: 403, headers: { Vary: 'Origin' } });
+      }
+      return new Response(null, {
+        status: 204,
+        headers: buildCorsHeaders(request, env, false)
+      });
+    }
+
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       const checkGitHub = url.searchParams.get('check') === 'github';
+      const d1Configured = Boolean(env.DB);
+      if (d1Configured) {
+        try {
+          await ensureD1Schema(env.DB);
+        } catch {
+          // Reported cleanly in health
+        }
+      }
+
       if (!checkGitHub) {
-        return jsonResp(200, {
+        return apiJson(request, env, 200, {
           ok: true,
           service: 'smart-test-sync-proxy',
           owner,
           repo,
           branch,
           dir,
-          writeConfigured: Boolean(token)
-        });
+          writeConfigured: Boolean(token),
+          accountsConfigured: d1Configured,
+          e2eeSyncEnabled: d1Configured,
+          adminBootstrapConfigured: Boolean(String(env.ADMIN_BOOTSTRAP_SECRET || '').trim().length >= 8)
+        }, {}, true);
       }
 
       if (!token) {
-        return jsonResp(200, {
+        return apiJson(request, env, 200, {
           ok: false,
           service: 'smart-test-sync-proxy',
           owner,
@@ -418,8 +438,9 @@ export default {
           branch,
           dir,
           writeConfigured: false,
+          accountsConfigured: d1Configured,
           githubCheck: { ok: false, code: 'SERVER_NO_TOKEN' }
-        });
+        }, {}, true);
       }
 
       const repoRes = await fetchImpl(`https://api.github.com/repos/${owner}/${repo}`, {
@@ -449,7 +470,7 @@ export default {
         upstreamMessage: repoMeta?.message || null
       });
 
-      return jsonResp(200, {
+      return apiJson(request, env, 200, {
         ok: repoRes.ok && (indexApiRes.ok || indexApiRes.status === 404),
         service: 'smart-test-sync-proxy',
         owner,
@@ -457,6 +478,7 @@ export default {
         branch,
         dir,
         writeConfigured: Boolean(token),
+        accountsConfigured: d1Configured,
         githubCheck: {
           repoStatus: repoRes.status,
           contentsStatus: indexApiRes.status,
@@ -464,17 +486,29 @@ export default {
           rateLimitRemaining: repoRes.headers?.get ? repoRes.headers.get('X-RateLimit-Remaining') : null,
           upstreamMessage: repoRes.ok ? 'OK' : cleanText(repoMeta?.message || repoBodyText, 160)
         }
-      });
+      }, {}, true);
     }
 
+    // Account, Auth, Devices, Pairing, E2EE Sync & Primary Admin APIs
+    if (
+      url.pathname.startsWith('/v1/auth/') ||
+      url.pathname.startsWith('/v1/devices') ||
+      url.pathname.startsWith('/v1/sync/') ||
+      url.pathname.startsWith('/v1/admin/')
+    ) {
+      const accountRes = await handleAccountRequest(request, env, url);
+      if (accountRes) return accountRes;
+    }
+
+    // Public Leaderboard Read Routes
     if (request.method === 'GET' && (url.pathname === '/v1/leaderboard' || url.pathname === '/v1/users')) {
       const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/_index.json?t=${Date.now()}`;
-      const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/1.0' } });
+      const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/2.0' } });
       if (res.status === 404) {
-        return jsonResp(200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users: [] });
+        return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users: [] }, {}, true);
       }
       if (!res.ok) {
-        return jsonResp(502, { ok: false, error: 'دریافت جدول رتبه‌بندی از گیت‌هاب ناموفق بود' });
+        return apiJson(request, env, 502, { ok: false, error: 'دریافت جدول رتبه‌بندی از گیت‌هاب ناموفق بود' }, {}, true);
       }
       const data = await res.json();
       const users = Array.isArray(data?.users) ? data.users.map(u => {
@@ -483,69 +517,108 @@ export default {
         delete copy.bio;
         return copy;
       }) : [];
-      return jsonResp(200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users });
+      return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users }, {}, true);
     }
 
     const match = url.pathname.match(/^\/v1\/users\/(u_[A-Za-z0-9_-]{3,48})$/);
     if (request.method === 'GET' && match) {
       const userId = match[1];
       const rawUserUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/${userId}.json?t=${Date.now()}`;
-      const res = await fetchImpl(rawUserUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/1.0' } });
+      const res = await fetchImpl(rawUserUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/2.0' } });
       if (res.status === 404) {
-        return jsonResp(404, { ok: false, code: 'USER_NOT_FOUND', error: 'کاربر یافت نشد' });
+        return apiJson(request, env, 404, { ok: false, code: 'USER_NOT_FOUND', error: 'کاربر یافت نشد' }, {}, true);
       }
       if (!res.ok) {
-        return jsonResp(502, { ok: false, code: `UPSTREAM_${res.status}`, error: 'دریافت پروفایل کاربر ناموفق بود' });
+        return apiJson(request, env, 502, { ok: false, code: `UPSTREAM_${res.status}`, error: 'دریافت پروفایل کاربر ناموفق بود' }, {}, true);
       }
       const userObj = await res.json();
       const copy = userObj && typeof userObj === 'object' ? { ...userObj } : {};
       delete copy.ownerHash;
       delete copy.bio;
-      return jsonResp(200, { ok: true, user: copy });
+      return apiJson(request, env, 200, { ok: true, user: copy }, {}, true);
     }
 
+    // Authenticated Public Profile Publishing (PUT /v1/users/:userId)
     if (request.method === 'PUT' && match) {
       if (!token) {
-        return jsonResp(503, { ok: false, code: 'SERVER_NO_TOKEN', error: 'توکن سرور تنظیم نشده است' });
+        return apiJson(request, env, 503, { ok: false, code: 'SERVER_NO_TOKEN', error: 'توکن سرور تنظیم نشده است' });
       }
 
       const userId = match[1];
       if (!SAFE_USER_ID.test(userId)) {
-        return jsonResp(400, { ok: false, code: 'INVALID_ID', error: 'شناسه کاربر نامعتبر است' });
+        return apiJson(request, env, 400, { ok: false, code: 'INVALID_ID', error: 'شناسه کاربر نامعتبر است' });
+      }
+
+      // Require authenticated shared account when D1 is configured (strict privacy & ownership)
+      let authedAccount = null;
+      if (env.DB) {
+        await ensureD1Schema(env.DB);
+        authedAccount = await authenticateSession(request, env.DB);
+        if (!authedAccount) {
+          return apiJson(request, env, 401, {
+            ok: false,
+            code: 'ACCOUNT_AUTH_REQUIRED',
+            error: 'برای انتشار پروفایل در جدول رتبه‌بندی، ابتدا وارد حساب کاربری شو'
+          });
+        }
+
+        const boundPublicId = authedAccount.account.publicUserId || '';
+        if (boundPublicId && boundPublicId !== userId) {
+          return apiJson(request, env, 403, {
+            ok: false,
+            code: 'PUBLIC_ID_BOUND_OTHER',
+            error: 'این حساب کاربری قبلاً به شناسه پروفایل دیگری متصل شده است',
+            expectedUserId: boundPublicId
+          });
+        }
+
+        const claimedByOther = await env.DB
+          .prepare(`SELECT account_id FROM accounts WHERE public_user_id = ? AND account_id != ? AND COALESCE(is_deleted, 0) = 0`)
+          .bind(userId, authedAccount.accountId)
+          .first();
+        if (claimedByOther) {
+          return apiJson(request, env, 403, {
+            ok: false,
+            code: 'OWNERSHIP_MISMATCH',
+            error: 'این شناسه عمومی متعلق به حساب کاربری دیگری است'
+          });
+        }
       }
 
       const userKey = (request.headers.get('X-User-Key') || '').trim();
-      if (userKey.length < 16 || userKey.length > 128) {
-        return jsonResp(401, { ok: false, code: 'MISSING_USER_KEY', error: 'کلید احراز هویت دستگاه نامعتبر است' });
+      const effectiveOwnerSecret = authedAccount ? authedAccount.accountId : userKey;
+      if (!authedAccount && (userKey.length < 16 || userKey.length > 128)) {
+        return apiJson(request, env, 401, { ok: false, code: 'MISSING_USER_KEY', error: 'کلید احراز هویت دستگاه نامعتبر است' });
       }
 
       const now = Date.now();
       const clientIp = (request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown').split(',')[0].trim();
       const ipLim = checkRateLimit(ipBuckets, clientIp, MAX_WRITES_PER_IP_WINDOW, now);
       if (!ipLim.allowed) {
-        return jsonResp(429, { ok: false, code: 'RATE_LIMIT', retryAfterSec: ipLim.retryAfterSec, error: 'تعداد درخواست‌ها بیش از حد مجاز است' }, { 'Retry-After': String(ipLim.retryAfterSec) });
+        return apiJson(request, env, 429, { ok: false, code: 'RATE_LIMIT', retryAfterSec: ipLim.retryAfterSec, error: 'تعداد درخواست‌ها بیش از حد مجاز است' }, { 'Retry-After': String(ipLim.retryAfterSec) });
       }
       const userLim = checkRateLimit(userBuckets, userId, MAX_WRITES_PER_USER_WINDOW, now);
       if (!userLim.allowed) {
-        return jsonResp(429, { ok: false, code: 'RATE_LIMIT', retryAfterSec: userLim.retryAfterSec, error: 'کمی صبر کن و دوباره تلاش کن' }, { 'Retry-After': String(userLim.retryAfterSec) });
+        return apiJson(request, env, 429, { ok: false, code: 'RATE_LIMIT', retryAfterSec: userLim.retryAfterSec, error: 'کمی صبر کن و دوباره تلاش کن' }, { 'Retry-After': String(userLim.retryAfterSec) });
       }
 
       const rawText = await request.text();
       if (!rawText || new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
-        return jsonResp(413, { ok: false, code: 'TOO_LARGE', error: 'حجم اطلاعات پروفایل بیش از حد مجاز است' });
+        return apiJson(request, env, 413, { ok: false, code: 'TOO_LARGE', error: 'حجم اطلاعات پروفایل بیش از حد مجاز است' });
       }
 
       let parsed;
       try {
         parsed = JSON.parse(rawText);
       } catch {
-        return jsonResp(400, { ok: false, code: 'INVALID_JSON', error: 'فرمت JSON نامعتبر است' });
+        return apiJson(request, env, 400, { ok: false, code: 'INVALID_JSON', error: 'فرمت JSON نامعتبر است' });
       }
 
-      const ownerHash = await sha256Hex(`${userId}:${userKey}`);
+      const ownerHash = await sha256Hex(`${userId}:${effectiveOwnerSecret}`);
+      const legacyKeyHash = userKey.length >= 16 ? await sha256Hex(`${userId}:${userKey}`) : '';
       const sanitized = sanitizeProfilePayload(userId, parsed, ownerHash, now);
       if (sanitized.error) {
-        return jsonResp(400, { ok: false, code: 'INVALID_PAYLOAD', error: sanitized.error });
+        return apiJson(request, env, 400, { ok: false, code: 'INVALID_PAYLOAD', error: sanitized.error });
       }
 
       const targetPath = `${owner}/${repo}/${dir}/${userId}.json`;
@@ -561,7 +634,6 @@ export default {
         const getRateRemaining = getRes.headers?.get ? getRes.headers.get('X-RateLimit-Remaining') : null;
 
         if (getRes.status === 404) {
-          // 404 on GET /contents/{path} means this is a new user file; create without SHA.
           logGitHubOp('info', {
             op: 'github_get_contents',
             method: 'GET',
@@ -585,7 +657,7 @@ export default {
             upstreamCode: `GITHUB_${getRes.status}`,
             upstreamMessage: getErr.upstreamMessage
           });
-          return buildGitHubFailureResponse('github_get_contents', getRes, getErr);
+          return buildGitHubFailureResponse(request, env, 'github_get_contents', getRes, getErr);
         } else {
           const meta = await getRes.json();
           existingSha = meta?.sha || null;
@@ -601,7 +673,11 @@ export default {
           if (meta?.content) {
             try {
               const existingObj = JSON.parse(decodeBase64Utf8(meta.content));
-              if (existingObj?.ownerHash && existingObj.ownerHash !== ownerHash) {
+              if (
+                existingObj?.ownerHash &&
+                existingObj.ownerHash !== ownerHash &&
+                (!legacyKeyHash || existingObj.ownerHash !== legacyKeyHash)
+              ) {
                 logGitHubOp('warn', {
                   op: 'ownership_check',
                   method: 'PUT',
@@ -609,12 +685,12 @@ export default {
                   branch,
                   status: 403,
                   upstreamCode: 'OWNERSHIP_MISMATCH',
-                  upstreamMessage: 'Device key does not match existing profile ownerHash'
+                  upstreamMessage: 'Profile ownerHash mismatch'
                 });
-                return jsonResp(403, { ok: false, code: 'OWNERSHIP_MISMATCH', error: 'اجازه ویرایش پروفایل کاربر دیگر را نداری' });
+                return apiJson(request, env, 403, { ok: false, code: 'OWNERSHIP_MISMATCH', error: 'اجازه ویرایش پروفایل کاربر دیگر را نداری' });
               }
             } catch {
-              // Existing file had legacy/corrupt JSON; allow recovery only if no ownerHash existed
+              // Ignore corrupt legacy JSON
             }
           }
         }
@@ -636,6 +712,12 @@ export default {
         if (putRes.ok) {
           const putJson = await putRes.json();
           const committedSha = putJson?.content?.sha || '';
+          if (env.DB && authedAccount && !authedAccount.account.publicUserId) {
+            await env.DB
+              .prepare(`UPDATE accounts SET public_user_id = ?, updated_at = ? WHERE account_id = ?`)
+              .bind(userId, Date.now(), authedAccount.accountId)
+              .run();
+          }
           logGitHubOp('info', {
             op: 'github_put_contents',
             method: 'PUT',
@@ -645,7 +727,7 @@ export default {
             rateRemaining: putRateRemaining,
             hasSha: Boolean(committedSha)
           });
-          return jsonResp(200, { ok: true, userId, sha: committedSha, syncedAt: Date.now() });
+          return apiJson(request, env, 200, { ok: true, userId, sha: committedSha, syncedAt: Date.now() });
         }
 
         const putErr = await readSanitizedGitHubError(putRes);
@@ -664,10 +746,10 @@ export default {
         if (putRes.status === 409 && attempt < 2) {
           continue;
         }
-        return buildGitHubFailureResponse('github_put_contents', putRes, putErr);
+        return buildGitHubFailureResponse(request, env, 'github_put_contents', putRes, putErr);
       }
     }
 
-    return jsonResp(404, { ok: false, error: 'Not Found' });
+    return apiJson(request, env, 404, { ok: false, error: 'Not Found' });
   }
 };
