@@ -207,7 +207,11 @@ async function readJsonBody(request, maxBytes) {
 }
 
 function serverPepper(env) {
-  return String(env.AUTH_SERVER_PEPPER || env.GITHUB_SYNC_TOKEN || 'sts-d1-pepper-v1').trim();
+  const pepper = String(env.AUTH_SERVER_PEPPER || '').trim();
+  if (pepper.length < 32) {
+    throw new Error('AUTH_SERVER_PEPPER is not configured; refusing insecure fallback');
+  }
+  return pepper;
 }
 
 async function computeAuthVerifier(env, accountId, authSalt, authProof) {
@@ -398,6 +402,22 @@ export async function handleAccountRequest(request, env, url) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const now = Date.now();
+
+  // Fail closed: never derive account password verifiers from the GitHub PAT or a hard-coded fallback.
+  if (path.startsWith('/v1/auth/') && String(env.AUTH_SERVER_PEPPER || '').trim().length < 32) {
+    return apiJson(request, env, 503, {
+      ok: false,
+      code: 'AUTH_SERVER_NOT_CONFIGURED',
+      error: 'سرویس احراز هویت هنوز پیکربندی امن نشده است'
+    });
+  }
+  if (method === 'POST' && path === '/v1/admin/bootstrap' && String(env.ADMIN_BOOTSTRAP_SECRET || '').trim().length < 32) {
+    return apiJson(request, env, 503, {
+      ok: false,
+      code: 'ADMIN_BOOTSTRAP_NOT_CONFIGURED',
+      error: 'کد راه‌اندازی مدیر روی سرور تنظیم نشده است'
+    });
+  }
   const clientIp = getClientIp(request);
 
   // Strict CORS check for browser origins on account/sync/admin routes
