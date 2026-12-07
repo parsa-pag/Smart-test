@@ -5718,6 +5718,9 @@ document.addEventListener('visibilitychange', () => {
   else {
     NATIVE.poll();
     COMMUNITY.checkPeriodicSync();
+    if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.onAppResume === 'function') {
+      window.ACCOUNT_SYNC.onAppResume();
+    }
   }
 });
 window.addEventListener('pagehide', saveDB);

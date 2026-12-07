@@ -585,6 +585,7 @@
   var _hooks = null;
   var _syncDebounceTimer = null;
   var _isApplyingRemote = false;
+  var _lastResumeSyncAt = 0;
 
   function loadMeta() {
     try {
@@ -1393,14 +1394,53 @@
     return res;
   }
 
-  async function createPairingCode() {
-    if (!state.account || !state.dekKey) return { ok: false, error: 'ابتدا وارد حساب شوید' };
+  async function unlockWithPassword(password) {
+    if (!state.account) return { ok: false, error: 'ابتدا وارد حساب شوید' };
+    if (!password || String(password).length < 6) {
+      return { ok: false, error: 'رمز عبور معتبر وارد کن' };
+    }
+    if (!state.account.wrappedDek || !state.account.wrappedDekNonce) {
+      return { ok: false, error: 'کلید بازیابی با رمز برای این حساب در دسترس نیست' };
+    }
+    try {
+      var kek = await deriveKek(password, state.account.encryptionSalt, state.account.kdfIterations);
+      var rawBytes = await unwrapMasterDekBytesWithKek(kek, state.account.wrappedDek, state.account.wrappedDekNonce);
+      await persistSession(state.sessionToken, state.expiresAt, state.account, rawBytes);
+      await runInitialMigrationAfterAuth();
+      uiNotify();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: 'رمز عبور نادرست است' };
+    }
+  }
+
+  async function createPairingCode(optionalPassword) {
+    if (!state.account) return { ok: false, error: 'ابتدا وارد حساب شوید' };
     var rawBytes = state.rawDekB64 ? b64ToBytes(state.rawDekB64) : null;
-    if (!rawBytes) {
+    if (!rawBytes && state.dekKey) {
       try {
         rawBytes = new Uint8Array(await getSubtle().exportKey('raw', state.dekKey));
       } catch (e) {
-        return { ok: false, error: 'برای ساخت کد جفت‌سازی از رمز عبور حساب استفاده کنید' };
+        rawBytes = null;
+      }
+    }
+    if (!rawBytes) {
+      if (state.account.wrappedDek && state.account.wrappedDekNonce) {
+        if (!optionalPassword || !String(optionalPassword).length) {
+          return {
+            ok: false,
+            needsPassword: true,
+            error: 'برای ساخت کد جفت‌سازی روی این مرورگر، رمز عبور حساب را وارد کنید'
+          };
+        }
+        try {
+          var kek = await deriveKek(optionalPassword, state.account.encryptionSalt, state.account.kdfIterations);
+          rawBytes = await unwrapMasterDekBytesWithKek(kek, state.account.wrappedDek, state.account.wrappedDekNonce);
+        } catch (e) {
+          return { ok: false, error: 'رمز عبور نادرست است' };
+        }
+      } else {
+        return { ok: false, error: 'کلید همگام‌سازی در این دستگاه در دسترس نیست' };
       }
     }
     var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1434,6 +1474,7 @@
       var rawBytes = await decryptPairingBundle(state.account.accountId, cleanCode, res.data.encryptedDekBundle, res.data.bundleNonce);
       await persistSession(state.sessionToken, state.expiresAt, state.account, rawBytes);
       await runInitialMigrationAfterAuth();
+      uiNotify();
       return { ok: true };
     } catch (e) {
       return { ok: false, error: 'کد جفت‌سازی با این حساب تطابق ندارد' };
@@ -1527,7 +1568,11 @@
   }
 
   function onAppResume() {
-    if (state.sessionToken && state.dekKey) syncNow(true);
+    if (!state.sessionToken || !state.dekKey) return;
+    var now = Date.now();
+    if (now - _lastResumeSyncAt < 3000) return;
+    _lastResumeSyncAt = now;
+    syncNow(true);
   }
 
   function exportPreMigrationBackup() {
@@ -1662,11 +1707,23 @@
         '</div>' +
         (isAdmin ? '<button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="open_admin_console_btn" onclick="ACCOUNT_UI.openAdminConsole()">🛡 ورود به پنل مدیریت کاربران (parsa_pag)</button>' : '') +
       '</div>' +
+      (!state.dekKey ? (
+        '<div class="card" style="border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12)">' +
+          '<div class="card-title"><h3>🔐 بازگشایی کلید همگام‌سازی E2EE</h3></div>' +
+          '<p class="xs sec-text" style="margin-bottom:10px;line-height:1.8">نشست حساب شما فعال است اما کلید رمزنگاری روی این دستگاه قفل است. با رمز عبور حساب یا کد جفت‌سازی ۱۰ دقیقه‌ای کلید را بازگشایی کنید:</p>' +
+          '<div class="field"><label>رمز عبور حساب</label><input id="accUnlockPass" type="password" class="input" dir="ltr" autocomplete="current-password" placeholder="رمز عبور حساب"></div>' +
+          '<button class="btn btn-primary btn-full" style="margin-bottom:12px" data-testid="account_unlock_key_btn" onclick="ACCOUNT_UI.submitUnlockKey()" ' + (state.busy ? 'disabled' : '') + '>' + (state.busy ? '⏳ در حال بازگشایی...' : '🔓 بازگشایی با رمز عبور') + '</button>' +
+          '<div style="border-top:1px solid var(--border-soft);padding-top:10px">' +
+            '<div class="field"><label>یا وارد کردن کد جفت‌سازی از دستگاه دیگر</label><input id="accRedeemPairIn" class="input" dir="ltr" placeholder="XXXXX-XXXXX" maxlength="16"></div>' +
+            '<button class="btn btn-soft btn-full" data-testid="account_redeem_pair_btn" onclick="ACCOUNT_UI.submitRedeemPair()" ' + (state.busy ? 'disabled' : '') + '>🔗 تایید کد جفت‌سازی</button>' +
+          '</div>' +
+        '</div>'
+      ) : '') +
       '<div class="card">' +
         '<div class="card-title"><h3>📱 دستگاه‌های متصل</h3><button class="btn btn-xs btn-soft" onclick="ACCOUNT_SYNC.refreshDevices()">🔄 بروزرسانی</button></div>' +
         '<p class="xs muted" style="margin-bottom:8px">برای انتقال کلید یا جفت‌سازی سریع دستگاه دیگر می‌توانی کد ۱۰ دقیقه‌ای بسازی.</p>' +
         '<div class="grid-2" style="margin-bottom:10px">' +
-          '<button class="btn btn-sm btn-soft" onclick="ACCOUNT_UI.createPairCode()">🔗 ساخت کد جفت‌سازی</button>' +
+          '<button class="btn btn-sm btn-soft" data-testid="account_create_pair_btn" onclick="ACCOUNT_UI.createPairCode()">🔗 ساخت کد جفت‌سازی</button>' +
           '<button class="btn btn-sm btn-danger" onclick="ACCOUNT_UI.logoutOthers()">🔒 خروج سایر دستگاه‌ها</button>' +
         '</div>' +
         (state.pairingModalInfo ? (
@@ -1681,7 +1738,7 @@
               '<b class="small">' + esc(d.deviceName) + (d.isCurrent ? ' (این دستگاه)' : '') + '</b>' +
               '<div class="xs muted num">' + esc(d.platform) + ' • آخرین فعالیت: ' + fmtDateShort(d.lastSeenAt) + '</div>' +
             '</div>' +
-            (d.revoked ? '<span class="xs" style="color:#fca5a5">لغو شده</span>' : (!d.isCurrent ? '<button class="btn btn-xs btn-danger" onclick="ACCOUNT_UI.revokeDevice(\'' + esc(d.deviceId) + '\')">لغو دسترسی</button>' : '<span class="xs" style="color:#4ade80">فعال</span>')) +
+            (d.revoked ? '<span class="xs" style="color:#fca5a5">لغو شده</span>' : (!d.isCurrent ? '<button class="btn btn-xs btn-danger" data-device-id="' + esc(d.deviceId) + '" onclick="ACCOUNT_UI.revokeDevice(this.dataset.deviceId)">لغو دسترسی</button>' : '<span class="xs" style="color:#4ade80">فعال</span>')) +
           '</div>';
         }).join('') : '<button class="btn btn-sm btn-soft btn-full" onclick="ACCOUNT_SYNC.refreshDevices()">نمایش لیست دستگاه‌های متصل</button>') +
       '</div>' +
@@ -1725,7 +1782,7 @@
           '<b>🔑 کد بازیابی یک‌بارمصرف صادر شد برای: ' + esc(state.adminIssuedReset.username) + '</b>' +
           '<div dir="ltr" style="font-size:20px;font-weight:900;letter-spacing:2px;margin:8px 0">' + esc(state.adminIssuedReset.recoveryCode) + '</div>' +
           '<div class="xs sec-text">انقضا: ' + fmtDateShort(state.adminIssuedReset.expiresAt) + ' (فقط یک‌بار قابل استفاده است)</div>' +
-          '<button class="btn btn-xs btn-soft" style="margin-top:8px" onclick="ACCOUNT_UI.copyText(\'' + esc(state.adminIssuedReset.recoveryCode) + '\')">📋 کپی کد</button>' +
+          '<button class="btn btn-xs btn-soft" style="margin-top:8px" data-copy-text="' + esc(state.adminIssuedReset.recoveryCode) + '" onclick="ACCOUNT_UI.copyText(this.dataset.copyText)">📋 کپی کد</button>' +
         '</div>'
       ) : '') +
       (state.adminLoading ? '<div class="empty-box">⏳ در حال بارگذاری لیست حساب‌ها...</div>' :
@@ -1742,9 +1799,9 @@
             '</div>' +
             '<div class="xs sec-text num" style="margin-bottom:10px">ثبت‌نام: ' + fmtDateShort(u.createdAt) + ' • آخرین همگام‌سازی: ' + fmtDateShort(u.lastSyncAt) + '</div>' +
             '<div class="grid-3">' +
-              '<button class="btn btn-xs btn-soft" onclick="ACCOUNT_UI.adminResetToken(\'' + esc(u.accountId) + '\')">🔑 کد بازیابی</button>' +
-              '<button class="btn btn-xs btn-soft" onclick="ACCOUNT_UI.adminRevokeDevices(\'' + esc(u.accountId) + '\')">🔒 قطع دستگاه‌ها</button>' +
-              (!isSelf ? '<button class="btn btn-xs btn-danger" onclick="ACCOUNT_UI.adminDelete(\'' + esc(u.accountId) + '\',\'' + esc(u.username) + '\')">🗑 حذف حساب</button>' : '<span class="xs muted" style="text-align:center;align-self:center">محافظت‌شده</span>') +
+              '<button class="btn btn-xs btn-soft" data-account-id="' + esc(u.accountId) + '" onclick="ACCOUNT_UI.adminResetToken(this.dataset.accountId)">🔑 کد بازیابی</button>' +
+              '<button class="btn btn-xs btn-soft" data-account-id="' + esc(u.accountId) + '" onclick="ACCOUNT_UI.adminRevokeDevices(this.dataset.accountId)">🔒 قطع دستگاه‌ها</button>' +
+              (!isSelf ? '<button class="btn btn-xs btn-danger" data-account-id="' + esc(u.accountId) + '" data-username="' + esc(u.username) + '" onclick="ACCOUNT_UI.adminDelete(this.dataset.accountId,this.dataset.username)">🗑 حذف حساب</button>' : '<span class="xs muted" style="text-align:center;align-self:center">محافظت‌شده</span>') +
             '</div>' +
           '</div>';
         }).join('') : '<div class="empty-box">حسابی پیدا نشد</div>'));
@@ -1851,7 +1908,62 @@
       var r = await revokeDevice(deviceId);
       if (_hooks && _hooks.toast) _hooks.toast(r.ok ? 'دسترسی دستگاه لغو شد ✓' : 'لغو دستگاه انجام نشد', r.ok ? 'ok' : 'err');
     },
-    createPairCode: function () { return createPairingCode(); },
+    createPairCode: async function () {
+      var r = await createPairingCode();
+      if (r && r.ok) {
+        if (_hooks && _hooks.toast) _hooks.toast('کد جفت‌سازی ۱۰ دقیقه‌ای ساخته شد ✓', 'ok');
+        return r;
+      }
+      if (r && r.needsPassword && _hooks && _hooks.openModal) {
+        _hooks.openModal(
+          '<h3>🔗 ساخت کد جفت‌سازی ۱۰ دقیقه‌ای</h3>' +
+          '<p class="xs sec-text" style="margin-bottom:12px;line-height:1.8">به دلیل امنیت WebCrypto روی مرورگر، کلید اصلی به‌صورت غیرقابل استخراج نگهداری می‌شود. برای ساخت کد جفت‌سازی یک‌بار رمز عبور حساب را وارد کن:</p>' +
+          '<div class="field"><label>رمز عبور حساب</label><input id="accPairPassModal" type="password" class="input" dir="ltr" autocomplete="current-password" placeholder="رمز عبور حساب"></div>' +
+          '<div class="grid-2">' +
+            '<button class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>' +
+            '<button class="btn btn-primary" data-testid="pair_password_submit_btn" onclick="ACCOUNT_UI.submitCreatePairWithPassword()">ساخت کد</button>' +
+          '</div>'
+        );
+        return r;
+      }
+      if (_hooks && _hooks.toast) _hooks.toast((r && r.error) || 'ساخت کد جفت‌سازی ناموفق بود', 'err');
+      return r;
+    },
+    submitCreatePairWithPassword: async function () {
+      var pw = (document.getElementById('accPairPassModal') || {}).value || '';
+      var r = await createPairingCode(pw);
+      if (r && r.ok) {
+        if (_hooks && _hooks.closeModal) _hooks.closeModal();
+        if (_hooks && _hooks.toast) _hooks.toast('کد جفت‌سازی ۱۰ دقیقه‌ای ساخته شد ✓', 'ok');
+      } else {
+        if (_hooks && _hooks.toast) _hooks.toast((r && r.error) || 'رمز عبور نادرست است', 'err');
+      }
+      return r;
+    },
+    submitUnlockKey: async function () {
+      var pw = (document.getElementById('accUnlockPass') || {}).value || '';
+      state.busy = true;
+      uiNotify();
+      try {
+        var r = await unlockWithPassword(pw);
+        if (_hooks && _hooks.toast) _hooks.toast(r.ok ? 'کلید همگام‌سازی بازگشایی شد ✓' : (r.error || 'خطا در بازگشایی کلید'), r.ok ? 'ok' : 'err');
+      } finally {
+        state.busy = false;
+        uiNotify();
+      }
+    },
+    submitRedeemPair: async function () {
+      var code = (document.getElementById('accRedeemPairIn') || {}).value || '';
+      state.busy = true;
+      uiNotify();
+      try {
+        var r = await redeemPairingCode(code);
+        if (_hooks && _hooks.toast) _hooks.toast(r.ok ? 'کلید با کد جفت‌سازی دریافت شد ✓' : (r.error || 'کد جفت‌سازی نامعتبر است'), r.ok ? 'ok' : 'err');
+      } finally {
+        state.busy = false;
+        uiNotify();
+      }
+    },
     resolveMigration: function (choice) { return resolveMigration(choice); },
     openAdminConsole: function () {
       if (global.APP && typeof global.APP.openMore === 'function') {
@@ -1923,6 +2035,7 @@
     changePassword: changePassword,
     refreshDevices: refreshDevices,
     revokeDevice: revokeDevice,
+    unlockWithPassword: unlockWithPassword,
     createPairingCode: createPairingCode,
     redeemPairingCode: redeemPairingCode,
     isPrimaryAdmin: isPrimaryAdmin,

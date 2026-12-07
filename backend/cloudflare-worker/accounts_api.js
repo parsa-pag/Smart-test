@@ -509,7 +509,17 @@ export async function handleAccountRequest(request, env, url) {
 
     const accountId = `acc_${randomHex(16)}`;
     const authVerifier = await computeAuthVerifier(env, accountId, cryptoCheck.authSalt, cryptoCheck.authProof);
-    const publicUserId = cleanText(parsed.data.publicUserId, 48);
+    const rawPublicUserId = cleanText(parsed.data.publicUserId, 48);
+    let safePublicUserId = /^u_[A-Za-z0-9_-]{3,48}$/.test(rawPublicUserId) ? rawPublicUserId : '';
+    if (safePublicUserId) {
+      const claimed = await db
+        .prepare(`SELECT account_id FROM accounts WHERE public_user_id = ? AND COALESCE(is_deleted, 0) = 0`)
+        .bind(safePublicUserId)
+        .first();
+      if (claimed) {
+        safePublicUserId = '';
+      }
+    }
 
     try {
       await db
@@ -530,7 +540,7 @@ export async function handleAccountRequest(request, env, url) {
           cryptoCheck.kdfIterations,
           cryptoCheck.wrappedDek,
           cryptoCheck.wrappedDekNonce,
-          /^u_[A-Za-z0-9_-]{3,48}$/.test(publicUserId) ? publicUserId : '',
+          safePublicUserId,
           now,
           now
         )

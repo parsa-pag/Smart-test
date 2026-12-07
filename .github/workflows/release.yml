@@ -8,6 +8,9 @@ on:
     paths-ignore:
       - 'community_users/**'
       - 'backend/**'
+      - 'pwa/**'
+      - '.github/workflows/deploy-pwa.yml'
+      - '.github/workflows/sync-leaderboard.yml'
       - 'README.md'
   workflow_dispatch:
     inputs:

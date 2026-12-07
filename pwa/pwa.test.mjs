@@ -151,3 +151,55 @@ test('SMART_MERGE merges Android and iOS PWA data deterministically without dupl
   assert.equal(merged.meta.fcDone, 5);
   assert.deepEqual(merged.meta.drafts, { d1: 'a', d2: 'b' });
 });
+
+test('supports non-extractable WebCrypto pairing fallback, resume hook, safe data-* bindings, and Pages Direct Upload workflow', async () => {
+  const pass = 'IosPwaPass#2026';
+  const encSalt = 'aa11bb22cc33dd44ee55ff6677889900';
+  const kek = await E2EE_CRYPTO.deriveKek(pass, encSalt, 50000);
+  const rawDek = crypto.getRandomValues(new Uint8Array(32));
+  const wrapped = await E2EE_CRYPTO.wrapMasterDekWithKek(kek, rawDek);
+
+  // Import non-extractable DEK just like IndexedDB stores on iOS PWA, confirming exportKey rejects
+  const nonExtractableKey = await crypto.subtle.importKey(
+    'raw',
+    rawDek,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  await assert.rejects(crypto.subtle.exportKey('raw', nonExtractableKey));
+
+  // Unwrap ephemerally with user password and build one-time pairing bundle for another device
+  const recoveredBytes = await E2EE_CRYPTO.unwrapMasterDekBytesWithKek(kek, wrapped.wrappedDek, wrapped.wrappedDekNonce);
+  assert.deepEqual(recoveredBytes, rawDek);
+
+  const pairCode = 'K9M4P7R2X8';
+  const bundle = await E2EE_CRYPTO.encryptPairingBundle('acc_pair_test', pairCode, recoveredBytes);
+  const redeemedBytes = await E2EE_CRYPTO.decryptPairingBundle('acc_pair_test', pairCode, bundle.encryptedDekBundle, bundle.bundleNonce);
+  assert.deepEqual(redeemedBytes, rawDek);
+
+  // Confirm PWA and Android assets are in sync and free of raw inline onclick string interpolations
+  const androidAcc = fs.readFileSync(path.join(rootDir, 'app', 'src', 'main', 'assets', 'account_sync.js'), 'utf8');
+  const pwaAcc = fs.readFileSync(path.join(rootDir, 'pwa', 'account_sync.js'), 'utf8');
+  assert.equal(pwaAcc, androidAcc);
+  assert.match(pwaAcc, /async function unlockWithPassword\(/);
+  assert.match(pwaAcc, /needsPassword:\s*true/);
+  assert.match(pwaAcc, /data-device-id=/);
+  assert.match(pwaAcc, /data-account-id=/);
+  assert.match(pwaAcc, /data-copy-text=/);
+  assert.doesNotMatch(pwaAcc, /onclick="ACCOUNT_UI\.(revokeDevice|copyText|adminResetToken|adminRevokeDevices|adminDelete)\('\\''/);
+
+  const pwaHtml = fs.readFileSync(path.join(rootDir, 'pwa', 'index.html'), 'utf8');
+  assert.match(pwaHtml, /window\.ACCOUNT_SYNC\.onAppResume\(\)/);
+
+  // Verify Pages Direct Upload workflow exists and touches ONLY pwa/ directory
+  const deployWorkflow = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'deploy-pwa.yml'), 'utf8');
+  assert.match(deployWorkflow, /wrangler(@3)? pages deploy pwa/);
+  assert.match(deployWorkflow, /--project-name=smart-test-sheet/);
+  assert.doesNotMatch(deployWorkflow, /wrangler\s+deploy\s+backend/);
+  assert.doesNotMatch(deployWorkflow, /d1\s+migrations/);
+
+  const releaseWorkflow = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.match(releaseWorkflow, /'pwa\/\*\*'/);
+});
+

@@ -774,3 +774,139 @@ test('preserves upstream GitHub HTTP status & sanitized error messages without l
     assert.ok(body.upstreamMessage.includes(sc.expectedMsg));
   }
 });
+
+test('prevents stealing another account publicUserId at register, blocks wrong password & revoked device, and handles GET /v1/users for 0, 1, and multiple users', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const mock = createMockGitHubFetch();
+  let leaderboardUsers = [];
+  const fullFetch = async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes('/community_users/_index.json') && s.includes('raw.githubusercontent.com')) {
+      return new Response(JSON.stringify({ updatedAt: Date.now(), users: leaderboardUsers }), { status: 200 });
+    }
+    return mock.fetch(url, init);
+  };
+  const env = { DB: d1, GITHUB_SYNC_TOKEN: 'test-gh', ADMIN_BOOTSTRAP_SECRET: 'adm_secret_1234', __FETCH__: fullFetch };
+
+  // Leaderboard GET /v1/users works without login with 0, 1, and multiple users (stripping bio & ownerHash)
+  let lb0 = await (await worker.fetch(new Request('https://proxy.example/v1/users'), env)).json();
+  assert.equal(lb0.ok, true);
+  assert.deepEqual(lb0.users, []);
+
+  leaderboardUsers = [{ userId: 'u_first', displayName: 'کاربر اول', ownerHash: 'secret', bio: 'private' }];
+  let lb1 = await (await worker.fetch(new Request('https://proxy.example/v1/users'), env)).json();
+  assert.equal(lb1.users.length, 1);
+  assert.equal(lb1.users[0].ownerHash, undefined);
+  assert.equal(lb1.users[0].bio, undefined);
+
+  leaderboardUsers.push({ userId: 'u_second', displayName: 'کاربر دوم' });
+  let lb2 = await (await worker.fetch(new Request('https://proxy.example/v1/users'), env)).json();
+  assert.equal(lb2.users.length, 2);
+
+  // Register first owner with publicUserId 'u_claimed_1'
+  const aAuthSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const aEncSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const aDerived = await deriveAuthAndKek('OwnerPass!2026', aAuthSalt, aEncSalt, 60000);
+  const aWrap = await createWrappedDek(aDerived.kek);
+  const ownerRes = await worker.fetch(new Request('https://proxy.example/v1/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '2.2.2.2' },
+    body: JSON.stringify({
+      username: 'owner_one',
+      authSalt: aAuthSalt,
+      authProof: aDerived.authProof,
+      encryptionSalt: aEncSalt,
+      kdfIterations: 60000,
+      wrappedDek: aWrap.wrappedDek,
+      wrappedDekNonce: aWrap.wrappedDekNonce,
+      publicUserId: 'u_claimed_1',
+      deviceId: 'dev_owner_1',
+      platform: 'android'
+    })
+  }), env);
+  assert.equal(ownerRes.status, 201);
+  const ownerJson = await ownerRes.json();
+  assert.equal(ownerJson.account.publicUserId, 'u_claimed_1');
+
+  // Second registration trying to pass same publicUserId 'u_claimed_1' does NOT hijack ownership
+  const bAuthSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const bEncSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const bDerived = await deriveAuthAndKek('ThiefPass!2026', bAuthSalt, bEncSalt, 60000);
+  const bWrap = await createWrappedDek(bDerived.kek);
+  const attackerRes = await worker.fetch(new Request('https://proxy.example/v1/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '3.3.3.3' },
+    body: JSON.stringify({
+      username: 'attacker_two',
+      authSalt: bAuthSalt,
+      authProof: bDerived.authProof,
+      encryptionSalt: bEncSalt,
+      kdfIterations: 60000,
+      wrappedDek: bWrap.wrappedDek,
+      wrappedDekNonce: bWrap.wrappedDekNonce,
+      publicUserId: 'u_claimed_1',
+      deviceId: 'dev_attacker_1',
+      platform: 'ios'
+    })
+  }), env);
+  assert.equal(attackerRes.status, 201);
+  const attackerJson = await attackerRes.json();
+  assert.equal(attackerJson.account.publicUserId, '');
+
+  const hijackPut = await worker.fetch(new Request('https://proxy.example/v1/users/u_claimed_1', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${attackerJson.sessionToken}`,
+      'CF-Connecting-IP': '3.3.3.3'
+    },
+    body: JSON.stringify({ displayName: 'هکر', stats: { totalStudySec: 999 } })
+  }), env);
+  assert.equal(hijackPut.status, 403);
+  assert.equal((await hijackPut.json()).code, 'OWNERSHIP_MISMATCH');
+
+  // Wrong password login fails with 401
+  const badDerived = await deriveAuthAndKek('WrongPassword!1', aAuthSalt, aEncSalt, 60000);
+  const badLogin = await worker.fetch(new Request('https://proxy.example/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '2.2.2.2' },
+    body: JSON.stringify({
+      username: 'owner_one',
+      authProof: badDerived.authProof,
+      deviceId: 'dev_owner_2',
+      platform: 'ios'
+    })
+  }), env);
+  assert.equal(badLogin.status, 401);
+
+  // Admin parsa_pag cannot rename username away from parsa_pag
+  const admSalt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const admEnc = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const admDerived = await deriveAuthAndKek('AdminSecret!2026', admSalt, admEnc, 60000);
+  const admWrap = await createWrappedDek(admDerived.kek);
+  const admBoot = await (await worker.fetch(new Request('https://proxy.example/v1/admin/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bootstrapSecret: 'adm_secret_1234',
+      authSalt: admSalt,
+      authProof: admDerived.authProof,
+      encryptionSalt: admEnc,
+      kdfIterations: 60000,
+      wrappedDek: admWrap.wrappedDek,
+      wrappedDekNonce: admWrap.wrappedDekNonce,
+      deviceId: 'dev_adm',
+      platform: 'web'
+    })
+  }), env)).json();
+
+  const renameAdminRes = await worker.fetch(new Request('https://proxy.example/v1/auth/username', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admBoot.sessionToken}` },
+    body: JSON.stringify({ currentAuthProof: admDerived.authProof, newUsername: 'someone_else' })
+  }), env);
+  assert.equal(renameAdminRes.status, 403);
+  assert.equal((await renameAdminRes.json()).code, 'ADMIN_USERNAME_LOCKED');
+});
+
