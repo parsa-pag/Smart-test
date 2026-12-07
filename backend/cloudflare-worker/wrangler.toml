@@ -7,11 +7,9 @@ GITHUB_REPO_OWNER = "parsa-pag"
 GITHUB_REPO_NAME = "Smart-test"
 GITHUB_DATA_BRANCH = "main"
 GITHUB_USERS_DIR = "community_users"
-# Optional comma-separated additional PWA HTTPS origins (e.g., "https://smart-test-sheet.pages.dev")
-ALLOWED_ORIGINS = "https://smart-test-sheet.pages.dev,https://smart-test.pages.dev"
+# Existing origins retained; GitHub Pages project site uses the origin below.
+ALLOWED_ORIGINS = "https://parsa-pag.github.io,https://smart-test-sheet.pages.dev,https://smart-test.pages.dev"
 
-# D1 database binding for shared accounts, devices, encrypted sync & admin console:
-# Run `wrangler d1 list` and ensure database_id matches your `smart-test-shared-data` D1 database.
 [[d1_databases]]
 binding = "DB"
 database_name = "smart-test-shared-data"
