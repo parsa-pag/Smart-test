@@ -425,6 +425,7 @@ export default {
           writeConfigured: Boolean(token),
           accountsConfigured: d1Configured,
           e2eeSyncEnabled: d1Configured,
+          authConfigured: String(env.AUTH_SERVER_PEPPER || '').trim().length >= 32,
           adminBootstrapConfigured: Boolean(String(env.ADMIN_BOOTSTRAP_SECRET || '').trim().length >= 8)
         }, {}, true);
       }
