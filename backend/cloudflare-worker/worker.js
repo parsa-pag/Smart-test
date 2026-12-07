@@ -156,6 +156,18 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
   const weekStudySec = Math.max(todayStudySec, Math.round(clampNum(s.weekStudySec, 0, 7 * 86400, 0)));
   const totalStudySec = Math.max(weekStudySec, Math.round(clampNum(s.totalStudySec, 0, 100_000_000, 0)));
 
+  const peakHours = Array.isArray(st.peakHours)
+    ? st.peakHours.slice(0, 4).map(h => Math.round(clampNum(h, 0, 23, 0)))
+    : [];
+
+  const actCounts = {};
+  if (st.actCounts && typeof st.actCounts === 'object' && !Array.isArray(st.actCounts)) {
+    Object.keys(st.actCounts).slice(0, 10).forEach(k => {
+      const ck = cleanText(k, 20);
+      if (ck) actCounts[ck] = Math.round(clampNum(st.actCounts[k], 0, 100_000, 0));
+    });
+  }
+
   return {
     data: {
       schemaVersion: 2,
@@ -183,6 +195,12 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
         totalTasks: Math.round(clampNum(s.totalTasks, 0, 100_000, 0))
       },
       studyStyle: {
+        preferredMode: st.preferredMode === 'pom' ? 'pom' : 'free',
+        pomWork: Math.round(clampNum(st.pomWork, 1, 180, 25)),
+        pomBreak: Math.round(clampNum(st.pomBreak, 1, 60, 5)),
+        avgSessionMin: Math.round(clampNum(st.avgSessionMin, 0, 1440, 0)),
+        peakHours,
+        actCounts,
         subjects: mapSubj(st.subjects),
         todaySubjects: mapSubj(st.todaySubjects),
         weekSubjects: mapSubj(st.weekSubjects),
@@ -231,13 +249,24 @@ export default {
     const token = (env.GITHUB_SYNC_TOKEN || '').trim();
     const fetchImpl = env.__FETCH__ || fetch;
 
-    if (request.method === 'GET' && url.pathname === '/health') {
-      return jsonResp(200, { ok: true, owner, repo, branch, dir, writeConfigured: Boolean(token) });
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+      return jsonResp(200, {
+        ok: true,
+        service: 'smart-test-sync-proxy',
+        owner,
+        repo,
+        branch,
+        dir,
+        writeConfigured: Boolean(token)
+      });
     }
 
-    if (request.method === 'GET' && url.pathname === '/v1/leaderboard') {
+    if (request.method === 'GET' && (url.pathname === '/v1/leaderboard' || url.pathname === '/v1/users')) {
       const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/_index.json?t=${Date.now()}`;
       const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/1.0' } });
+      if (res.status === 404) {
+        return jsonResp(200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users: [] });
+      }
       if (!res.ok) {
         return jsonResp(502, { ok: false, error: 'دریافت جدول رتبه‌بندی از گیت‌هاب ناموفق بود' });
       }
@@ -245,12 +274,30 @@ export default {
       const users = Array.isArray(data?.users) ? data.users.map(u => {
         const copy = { ...u };
         delete copy.ownerHash;
+        delete copy.bio;
         return copy;
       }) : [];
       return jsonResp(200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users });
     }
 
     const match = url.pathname.match(/^\/v1\/users\/(u_[A-Za-z0-9_-]{3,48})$/);
+    if (request.method === 'GET' && match) {
+      const userId = match[1];
+      const rawUserUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/${userId}.json?t=${Date.now()}`;
+      const res = await fetchImpl(rawUserUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/1.0' } });
+      if (res.status === 404) {
+        return jsonResp(404, { ok: false, code: 'USER_NOT_FOUND', error: 'کاربر یافت نشد' });
+      }
+      if (!res.ok) {
+        return jsonResp(502, { ok: false, code: `UPSTREAM_${res.status}`, error: 'دریافت پروفایل کاربر ناموفق بود' });
+      }
+      const userObj = await res.json();
+      const copy = userObj && typeof userObj === 'object' ? { ...userObj } : {};
+      delete copy.ownerHash;
+      delete copy.bio;
+      return jsonResp(200, { ok: true, user: copy });
+    }
+
     if (request.method === 'PUT' && match) {
       if (!token) {
         return jsonResp(503, { ok: false, code: 'SERVER_NO_TOKEN', error: 'توکن سرور تنظیم نشده است' });

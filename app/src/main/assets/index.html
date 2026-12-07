@@ -1823,10 +1823,10 @@ const COMMUNITY = {
     );
     return arr;
   },
-  fetchAll(silent=false) {
+  fetchAll(silent=false, preserveError=false) {
     if (UI.usersLoading) return;
     UI.usersLoading = true;
-    UI.usersError = '';
+    if (!preserveError) UI.usersError = '';
     if (UI.tab === 'users') renderAll(true);
 
     const onDone = res => {
@@ -1846,7 +1846,7 @@ const COMMUNITY = {
         DB.communityCache = { updatedAt: Date.now(), users: Array.from(map.values()) };
         saveDB();
         if (!silent) toast(`لیست ${fa(DB.communityCache.users.length)} کاربر بروزرسانی شد ✓`, 'ok');
-      } else {
+      } else if (!preserveError) {
         UI.usersError = (res && res.error) || 'اتصال به سرور گیت‌هاب برقرار نشد';
         if (!silent) toast(UI.usersError, 'warn');
       }
@@ -1869,7 +1869,10 @@ const COMMUNITY = {
       .catch(() => onDone({ ok: false, writeEnabled: false, error: 'دریافت آنلاین لیست کاربران انجام نشد' }));
   },
   syncMine(silent=false) {
-    if (!DB.profile.registered || !DB.profile.displayName) return;
+    if (!DB.profile.registered || !DB.profile.displayName) {
+      if (!silent) toast('ابتدا نام خود را در بخش ثبت‌نام وارد کن', 'warn');
+      return;
+    }
     const snap = COMMUNITY.buildMySnapshot();
     COMMUNITY.upsertLocalCache(snap);
 
@@ -1897,7 +1900,7 @@ const COMMUNITY = {
         COMMUNITY.fetchAll(true);
       } else {
         const code = (res && res.code) || '';
-        if (code === 'BACKEND_REQUIRED' || code === 'NO_TOKEN') {
+        if (code === 'BACKEND_REQUIRED' || code === 'BACKEND_NOT_DEPLOYED' || code === 'NO_TOKEN') {
           DB.profile.syncState = 'needs_backend';
         } else if (code === 'OWNERSHIP_MISMATCH') {
           DB.profile.syncState = 'conflict';
@@ -1909,6 +1912,9 @@ const COMMUNITY = {
         UI.usersError = (res && res.error) || 'همگام‌سازی آنلاین ناموفق بود';
         saveDB();
         if (!silent) toast(UI.usersError, 'warn');
+        if (!silent && code !== 'NETWORK_ERROR' && !UI.usersLoading) {
+          COMMUNITY.fetchAll(true, true);
+        }
       }
       if (UI.tab === 'users') renderAll(true);
     };
@@ -3554,7 +3560,7 @@ function renderUsersTab() {
       `}
       ${(p.syncState === 'needs_backend' || p.syncState === 'needs_token') ? `
         <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
-          💡 برای انتشار امن پروفایل در نسخه Release بدون قرار دادن توکن شخصی داخل APK، مدیر پروژه باید سرویس واسط <b>SYNC_BACKEND_URL</b> (در پوشه <code>backend/cloudflare-worker</code>) را راه‌اندازی و در تنظیمات بیلد ثبت کند. پروفایل تو امن روی گوشی ذخیره شده و مشاهده جدول رتبه‌بندی همیشه فعال است.
+          💡 برای ارسال امن پروفایل بدون قرار دادن توکن داخل APK، کد سرویس واسط در پوشه <code>backend/cloudflare-worker</code> باید روی Cloudflare Workers (اسکریپت <b>smart-test-sync-proxy</b>) با توکن <code>GITHUB_SYNC_TOKEN</code> Deploy شده باشد. پروفایل تو محلی ذخیره شده و دریافت جدول رتبه‌بندی فعال است.
         </div>
       ` : ''}
       ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:#fca5a5">⚠ ${esc(UI.usersError)}</div>` : ''}

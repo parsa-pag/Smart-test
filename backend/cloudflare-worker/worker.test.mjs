@@ -135,3 +135,52 @@ test('maps upstream GitHub rate limit (403 remaining=0) to 429 RATE_LIMIT', asyn
   const body = await res.json();
   assert.equal(body.code, 'RATE_LIMIT');
 });
+
+test('serves GET /, /health, /v1/users, /v1/leaderboard, and preserves studyStyle.preferredMode', async () => {
+  resetRateLimitsForTests();
+  const mock = createMockGitHubFetch();
+  const indexData = {
+    version: 2,
+    users: [
+      { userId: 'u_alpha', displayName: 'آلفا', ownerHash: 'secret_hash_1', bio: 'private', stats: { totalStudySec: 7200 } },
+      { userId: 'u_beta', displayName: 'بتا', ownerHash: 'secret_hash_2', stats: { totalStudySec: 3600 } }
+    ]
+  };
+  const customFetch = async (url, init = {}) => {
+    if (String(url).includes('/_index.json')) {
+      return new Response(JSON.stringify(indexData), { status: 200 });
+    }
+    return mock.fetch(url, init);
+  };
+  const env = { GITHUB_SYNC_TOKEN: 'test-server-secret', __FETCH__: customFetch };
+
+  const rootRes = await worker.fetch(new Request('https://proxy.example/'), env);
+  assert.equal(rootRes.status, 200);
+  const rootJson = await rootRes.json();
+  assert.equal(rootJson.ok, true);
+  assert.equal(rootJson.service, 'smart-test-sync-proxy');
+
+  const usersRes = await worker.fetch(new Request('https://proxy.example/v1/users'), env);
+  assert.equal(usersRes.status, 200);
+  const usersJson = await usersRes.json();
+  assert.equal(usersJson.ok, true);
+  assert.equal(usersJson.users.length, 2);
+  assert.equal(usersJson.users[0].ownerHash, undefined);
+  assert.equal(usersJson.users[0].bio, undefined);
+
+  const putRes = await worker.fetch(new Request('https://proxy.example/v1/users/u_pom_user', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-User-Key': 'pom_device_key_1234567890', 'CF-Connecting-IP': '2.2.2.2' },
+    body: JSON.stringify({
+      displayName: 'مهدی',
+      stats: { totalStudySec: 5400, weekStudySec: 5400, todayStudySec: 1800 },
+      studyStyle: { preferredMode: 'pom', pomWork: 50, pomBreak: 10, peakHours: [8, 16] }
+    })
+  }), env);
+  assert.equal(putRes.status, 200);
+  const saved = JSON.parse(Buffer.from(mock.store.get('u_pom_user').content, 'base64').toString('utf8'));
+  assert.equal(saved.studyStyle.preferredMode, 'pom');
+  assert.equal(saved.studyStyle.pomWork, 50);
+  assert.equal(saved.studyStyle.pomBreak, 10);
+  assert.deepEqual(saved.studyStyle.peakHours, [8, 16]);
+});

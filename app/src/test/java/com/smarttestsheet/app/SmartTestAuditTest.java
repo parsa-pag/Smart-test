@@ -616,4 +616,151 @@ public class SmartTestAuditTest {
         assertFalse(MainActivity.sanitizeFilename("../../etc/passwd", "default.json").contains("/"));
         assertEquals("default.json", MainActivity.sanitizeFilename("   ", "default.json"));
     }
+
+    // =========================================================================
+    // 8. Manual Sync 404 Diagnostic & Zero / One / Multi-User Bidirectional Flow
+    // =========================================================================
+
+    @Test
+    public void testManualSyncLogsAndClassifiesCloudflare404Error1042() throws Exception {
+        GitHubCommunitySync.setConfigOverridesForTests(
+                "https://smart-test-sync-proxy.parsagharib0.workers.dev", "", false);
+
+        String cf1042Body = "{\"title\":\"Error 1042: Cloudflare Error\",\"status\":404,"
+                + "\"detail\":\"No Workers script was found for this host on workers.dev.\","
+                + "\"error_code\":1042,\"error_name\":\"workers_dev_script_not_found\"}";
+
+        GitHubCommunitySync.setTransportForTests((method, url, headers, body) -> {
+            assertEquals("PUT", method);
+            assertEquals("https://smart-test-sync-proxy.parsagharib0.workers.dev/v1/users/u_probe_404", url);
+            assertNotNull(headers.get("X-User-Key"));
+            return new GitHubCommunitySync.HttpResp(404, cf1042Body, null);
+        });
+
+        JSONObject profile = sampleProfile("u_probe_404", "پارسا", 3600, 3600, 1800);
+        JSONObject res = new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(
+                context, "u_probe_404", profile.toString()));
+
+        assertFalse(res.getBoolean("ok"));
+        assertEquals("BACKEND_NOT_DEPLOYED", res.getString("code"));
+        assertTrue(res.getBoolean("queued"));
+        assertEquals("PUT", res.getString("httpMethod"));
+        assertEquals(404, res.getInt("httpStatus"));
+        assertEquals("https://smart-test-sync-proxy.parsagharib0.workers.dev/v1/users/u_probe_404",
+                res.getString("failedUrl"));
+        assertTrue(res.getString("responseSnippet").contains("workers_dev_script_not_found"));
+        assertTrue(res.getString("error").contains("1042"));
+
+        GitHubCommunitySync.HttpDiagnostic diag = GitHubCommunitySync.getLastHttpDiagnostic();
+        assertNotNull(diag);
+        assertEquals("PUT", diag.method);
+        assertEquals(404, diag.statusCode);
+        assertEquals("https://smart-test-sync-proxy.parsagharib0.workers.dev/v1/users/u_probe_404", diag.url);
+        assertTrue(diag.bodySnippet.contains("1042"));
+    }
+
+    @Test
+    public void testManualSyncWithZeroOneAndMultipleUsersWithoutDuplicates() throws Exception {
+        GitHubCommunitySync.setConfigOverridesForTests(
+                "https://smart-test-sync-proxy.parsagharib0.workers.dev", "", false);
+
+        // Stateful simulated backend + GitHub _index/contents store
+        final Map<String, JSONObject> remoteUsers = new HashMap<>();
+
+        GitHubCommunitySync.setTransportForTests((method, url, headers, body) -> {
+            try {
+                if ("GET".equals(method) && url.contains("_index.json")) {
+                    JSONArray arr = new JSONArray();
+                    for (JSONObject u : remoteUsers.values()) {
+                        arr.put(new JSONObject(u.toString()));
+                    }
+                    return new GitHubCommunitySync.HttpResp(200,
+                            new JSONObject().put("version", 2).put("users", arr).toString(), null);
+                }
+                if ("GET".equals(method) && url.contains("/contents/community_users")) {
+                    JSONArray dir = new JSONArray();
+                    for (Map.Entry<String, JSONObject> e : remoteUsers.entrySet()) {
+                        dir.put(new JSONObject()
+                                .put("name", e.getKey() + ".json")
+                                .put("sha", e.getValue().optString("_sha", "sha_" + e.getKey())));
+                    }
+                    return new GitHubCommunitySync.HttpResp(200, dir.toString(), null);
+                }
+                if ("PUT".equals(method) && url.startsWith("https://smart-test-sync-proxy.parsagharib0.workers.dev/v1/users/")) {
+                    String uid = url.substring(url.lastIndexOf('/') + 1);
+                    String userKey = headers.get("X-User-Key");
+                    String ownerHash = GitHubCommunitySync.sha256Hex(uid + ":" + userKey);
+                    JSONObject existing = remoteUsers.get(uid);
+                    if (existing != null && !ownerHash.equals(existing.optString("ownerHash", ""))) {
+                        return new GitHubCommunitySync.HttpResp(403,
+                                "{\"ok\":false,\"code\":\"OWNERSHIP_MISMATCH\"}", null);
+                    }
+                    JSONObject stored = new JSONObject(body);
+                    stored.put("ownerHash", ownerHash);
+                    String nextSha = "sha_" + uid + "_" + System.nanoTime();
+                    stored.put("_sha", nextSha);
+                    remoteUsers.put(uid, stored);
+                    return new GitHubCommunitySync.HttpResp(200,
+                            new JSONObject()
+                                    .put("ok", true)
+                                    .put("userId", uid)
+                                    .put("sha", nextSha)
+                                    .put("syncedAt", System.currentTimeMillis())
+                                    .toString(),
+                            null);
+                }
+                return new GitHubCommunitySync.HttpResp(404, "", null);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+
+        // Case 1: 0 registered users
+        JSONObject zeroRes = new JSONObject(GitHubCommunitySync.fetchLeaderboardBlocking());
+        assertTrue(zeroRes.getBoolean("ok"));
+        assertEquals(0, zeroRes.getJSONArray("users").length());
+
+        // Case 2: 1 registered user (publish + fetch, studyStyle.preferredMode preserved)
+        JSONObject u1 = sampleProfile("u_user_one", "سارا", 3600, 1800, 900);
+        u1.put("studyStyle", new JSONObject().put("preferredMode", "pom").put("pomWork", 50).put("pomBreak", 10));
+        JSONObject pub1 = new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(context, "u_user_one", u1.toString()));
+        assertTrue(pub1.getBoolean("ok"));
+
+        JSONObject oneRes = new JSONObject(GitHubCommunitySync.fetchLeaderboardBlocking());
+        assertTrue(oneRes.getBoolean("ok"));
+        assertEquals(1, oneRes.getJSONArray("users").length());
+        JSONObject fetchedOne = oneRes.getJSONArray("users").getJSONObject(0);
+        assertEquals("u_user_one", fetchedOne.getString("userId"));
+        assertEquals("pom", fetchedOne.getJSONObject("studyStyle").getString("preferredMode"));
+        assertFalse(fetchedOne.has("ownerHash"));
+
+        // Case 3: Re-publish updated u_user_one + add multiple remote users -> zero duplicates & bidirectional
+        JSONObject u1Updated = sampleProfile("u_user_one", "سارا جدید", 9000, 4000, 2000);
+        assertTrue(new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(
+                context, "u_user_one", u1Updated.toString())).getBoolean("ok"));
+
+        JSONObject u2 = sampleProfile("u_user_two", "علی", 15000, 6000, 3000);
+        u2.put("ownerHash", GitHubCommunitySync.sha256Hex("u_user_two:other_device_secret_key_99999999"));
+        remoteUsers.put("u_user_two", u2);
+
+        JSONObject u3 = sampleProfile("u_user_three", "نگار", 4000, 2000, 1000);
+        u3.put("ownerHash", GitHubCommunitySync.sha256Hex("u_user_three:third_device_secret_key_88888888"));
+        remoteUsers.put("u_user_three", u3);
+
+        JSONObject multiRes = new JSONObject(GitHubCommunitySync.fetchLeaderboardBlocking());
+        assertTrue(multiRes.getBoolean("ok"));
+        JSONArray list = multiRes.getJSONArray("users");
+        assertEquals(3, list.length());
+        assertEquals("u_user_two", list.getJSONObject(0).getString("userId"));
+        assertEquals("u_user_one", list.getJSONObject(1).getString("userId"));
+        assertEquals("سارا جدید", list.getJSONObject(1).getString("displayName"));
+        assertEquals("u_user_three", list.getJSONObject(2).getString("userId"));
+
+        // Attempt by this device to overwrite u_user_two MUST fail with 403 OWNERSHIP_MISMATCH
+        JSONObject hijackAttempt = new JSONObject(GitHubCommunitySync.publishUserProfileBlocking(
+                context, "u_user_two", sampleProfile("u_user_two", "هکر", 999999, 999999, 999999).toString()));
+        assertFalse(hijackAttempt.getBoolean("ok"));
+        assertEquals("OWNERSHIP_MISMATCH", hijackAttempt.getString("code"));
+        assertEquals(15000L, remoteUsers.get("u_user_two").getJSONObject("stats").getLong("totalStudySec"));
+    }
 }

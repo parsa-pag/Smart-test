@@ -3,6 +3,7 @@ package com.smarttestsheet.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -77,6 +78,23 @@ public final class GitHubCommunitySync {
         }
     }
 
+    static final class HttpDiagnostic {
+        final String method;
+        final String url;
+        final int statusCode;
+        final String bodySnippet;
+        final String transportError;
+
+        HttpDiagnostic(String method, String url, int statusCode, String bodySnippet, String transportError) {
+            this.method = method != null ? method : "";
+            this.url = url != null ? url : "";
+            this.statusCode = statusCode;
+            this.bodySnippet = bodySnippet != null ? bodySnippet : "";
+            this.transportError = transportError != null ? transportError : "";
+        }
+    }
+
+    private static final String TAG = "SmartTestSync";
     private static final Pattern SAFE_USER_ID = Pattern.compile("^u_[A-Za-z0-9_-]{3,48}$");
     private static final Pattern SAFE_USER_FILE = Pattern.compile("^u_[A-Za-z0-9_-]{3,48}\\.json$");
     private static final Pattern BUILD_CODE_PATTERN = Pattern.compile("Build\\s+(\\d{1,9})");
@@ -118,16 +136,21 @@ public final class GitHubCommunitySync {
     private static volatile String cachedDirBody = "";
     private static volatile long rateLimitUntilMs = 0L;
 
-    // Testability hooks (package-private, untouched in production)
+    // Testability & diagnostic hooks (package-private, untouched in production)
     private static volatile HttpTransport transportOverride = null;
     private static volatile String testBackendUrlOverride = null;
     private static volatile String testDevTokenOverride = null;
     private static volatile Boolean testDebugModeOverride = null;
+    private static volatile HttpDiagnostic lastHttpDiagnostic = null;
 
     private GitHubCommunitySync() {}
 
     static void setTransportForTests(HttpTransport transport) {
         transportOverride = transport;
+    }
+
+    static HttpDiagnostic getLastHttpDiagnostic() {
+        return lastHttpDiagnostic;
     }
 
     static void setConfigOverridesForTests(String backendUrl, String devToken, Boolean isDebugBuild) {
@@ -141,6 +164,7 @@ public final class GitHubCommunitySync {
         testBackendUrlOverride = null;
         testDevTokenOverride = null;
         testDebugModeOverride = null;
+        lastHttpDiagnostic = null;
         cachedIndexEtag = "";
         cachedIndexBody = "";
         cachedDirEtag = "";
@@ -899,12 +923,28 @@ public final class GitHubCommunitySync {
         }
 
         enqueuePendingSync(context, userId, sanitized.toString());
+        String snippet = extractBodySnippet(resp.body, 220);
         out.put("ok", false);
-        out.put("code", resp.code == 0 ? "NETWORK_ERROR" : "HTTP_" + resp.code);
         out.put("queued", true);
-        out.put("error", resp.code == 0
-                ? "اینترنت قطع است؛ اطلاعات ذخیره شد و پس از اتصال خودکار همگام می‌شود"
-                : "خطا در سرور همگام‌سازی (کد " + resp.code + ")");
+        out.put("httpMethod", "PUT");
+        out.put("httpStatus", resp.code);
+        out.put("failedUrl", endpoint);
+        if (!snippet.isEmpty()) {
+            out.put("responseSnippet", snippet);
+        }
+
+        if (resp.code == 404 && isCloudflareWorkerMissing1042(resp.body)) {
+            out.put("code", "BACKEND_NOT_DEPLOYED");
+            out.put("error", "سرویس همگام‌سازی Cloudflare (smart-test-sync-proxy) هنوز Deploy نشده است (کد 404 / Error 1042)؛ اطلاعات محلی ذخیره شد");
+        } else if (resp.code == 404) {
+            out.put("code", "HTTP_404");
+            out.put("error", "آدرس همگام‌سازی در سرور یافت نشد (کد 404)");
+        } else {
+            out.put("code", resp.code == 0 ? "NETWORK_ERROR" : "HTTP_" + resp.code);
+            out.put("error", resp.code == 0
+                    ? "اینترنت قطع است؛ اطلاعات ذخیره شد و پس از اتصال خودکار همگام می‌شود"
+                    : "خطا در سرور همگام‌سازی (کد " + resp.code + ")");
+        }
         return out.toString();
     }
 
@@ -1109,6 +1149,31 @@ public final class GitHubCommunitySync {
         JSONObject rst = raw.optJSONObject("studyStyle");
         JSONObject style = new JSONObject();
         if (rst != null) {
+            String prefMode = "pom".equals(rst.optString("preferredMode", "")) ? "pom" : "free";
+            style.put("preferredMode", prefMode);
+            style.put("pomWork", clampLong(rst.optLong("pomWork", 25), 1, 180));
+            style.put("pomBreak", clampLong(rst.optLong("pomBreak", 5), 1, 60));
+            style.put("avgSessionMin", clampLong(rst.optLong("avgSessionMin", 0), 0, 1440));
+            JSONArray rawPeaks = rst.optJSONArray("peakHours");
+            if (rawPeaks != null) {
+                JSONArray peaks = new JSONArray();
+                for (int i = 0; i < Math.min(4, rawPeaks.length()); i++) {
+                    peaks.put(clampLong(rawPeaks.optLong(i, 0), 0, 23));
+                }
+                style.put("peakHours", peaks);
+            }
+            JSONObject rawActs = rst.optJSONObject("actCounts");
+            if (rawActs != null) {
+                JSONObject acts = new JSONObject();
+                JSONArray names = rawActs.names();
+                if (names != null) {
+                    for (int i = 0; i < Math.min(10, names.length()); i++) {
+                        String k = cleanText(names.optString(i, ""), 20);
+                        if (!k.isEmpty()) acts.put(k, clampLong(rawActs.optLong(names.optString(i), 0), 0, 100_000L));
+                    }
+                }
+                style.put("actCounts", acts);
+            }
             if (rst.has("subjects")) style.put("subjects", rst.optJSONArray("subjects"));
             if (rst.has("todaySubjects")) style.put("todaySubjects", rst.optJSONArray("todaySubjects"));
             if (rst.has("weekSubjects")) style.put("weekSubjects", rst.optJSONArray("weekSubjects"));
@@ -1228,12 +1293,42 @@ public final class GitHubCommunitySync {
         return headers;
     }
 
+    static boolean isCloudflareWorkerMissing1042(String body) {
+        if (body == null || body.isEmpty()) return false;
+        String lower = body.toLowerCase(Locale.ROOT);
+        return lower.contains("workers_dev_script_not_found")
+                || lower.contains("error code: 1042")
+                || lower.contains("\"error_code\":1042")
+                || lower.contains("error 1042");
+    }
+
+    private static String extractBodySnippet(String body, int maxLen) {
+        if (body == null || body.isEmpty()) return "";
+        String cleaned = body.replaceAll("[\\x00-\\x1F\\x7F]", " ").replaceAll("\\s+", " ").trim();
+        return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+    }
+
     private static HttpResp executeHttp(String method, String urlString, Map<String, String> headers, String jsonBody) {
         HttpTransport override = transportOverride;
-        if (override != null) {
-            return override.execute(method, urlString, headers, jsonBody);
+        HttpResp resp = (override != null)
+                ? override.execute(method, urlString, headers, jsonBody)
+                : defaultHttpsRequest(method, urlString, headers, jsonBody);
+        if (resp == null) {
+            resp = new HttpResp(0, null, "No response");
         }
-        return defaultHttpsRequest(method, urlString, headers, jsonBody);
+        String snippet = (resp.code == 0 || resp.code >= 400) ? extractBodySnippet(resp.body, 220) : "";
+        lastHttpDiagnostic = new HttpDiagnostic(method, urlString, resp.code, snippet, resp.error);
+        try {
+            if (resp.code >= 200 && resp.code < 400) {
+                Log.i(TAG, method + " " + urlString + " -> HTTP " + resp.code);
+            } else {
+                Log.w(TAG, method + " " + urlString + " -> HTTP " + resp.code
+                        + (snippet.isEmpty() ? "" : " | body=" + snippet)
+                        + (resp.error != null && !resp.error.isEmpty() ? " | err=" + resp.error : ""));
+            }
+        } catch (Throwable ignored) {
+        }
+        return resp;
     }
 
     private static boolean isAllowedOutboundUrl(String urlString) {
