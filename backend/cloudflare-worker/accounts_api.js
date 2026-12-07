@@ -283,6 +283,7 @@ async function issueSession(db, accountId, deviceId, now) {
 
 async function recordSyncEvent(db, schemaInfo, { accountId, deviceId, docId = 'main', revision = 0, eventType = 'sync', details = '', now }) {
   const safeDetails = cleanText(details, 200);
+  const eventId = `ev_${randomHex(12)}`;
   if (schemaInfo?.eventPkIsIntegerId) {
     await db
       .prepare(
@@ -291,8 +292,17 @@ async function recordSyncEvent(db, schemaInfo, { accountId, deviceId, docId = 'm
       )
       .bind(accountId, deviceId || '', docId, revision, eventType, safeDetails, now)
       .run();
+  } else if (schemaInfo?.eventHasLegacyRevisionCols) {
+    // Older production schema requires base_revision/new_revision with no defaults.
+    // Populate both while retaining the richer event fields added by the additive migration.
+    await db
+      .prepare(
+        `INSERT INTO sync_events (event_id, account_id, device_id, doc_id, revision, event_type, details, base_revision, new_revision, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(eventId, accountId, deviceId || '', docId, revision, eventType, safeDetails, Math.max(0, revision - 1), revision, now)
+      .run();
   } else {
-    const eventId = `ev_${randomHex(12)}`;
     await db
       .prepare(
         `INSERT INTO sync_events (event_id, account_id, device_id, doc_id, revision, event_type, details, created_at)
@@ -1066,15 +1076,29 @@ export async function handleAccountRequest(request, env, url) {
     const pairCodeHash = await sha256Hex(`pair:${pairCode}`);
     const expiresAt = now + PAIR_CODE_TTL_MS;
 
-    await db
-      .prepare(
-        `INSERT INTO device_pair_codes (
-          code_id, account_id, device_id, pair_code_hash, encrypted_dek_bundle, bundle_nonce,
-          expires_at, redeemed_at, redeemed_device_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)`
-      )
-      .bind(codeId, auth.accountId, auth.deviceId, pairCodeHash, encryptedDekBundle, bundleNonce, expiresAt, now)
-      .run();
+    if (schemaInfo?.pairPkCol === 'code_hash') {
+      // Legacy D1 schema has code_hash as a NOT NULL primary key. Supply it as
+      // well as the new fields added by the additive compatibility migration.
+      await db
+        .prepare(
+          `INSERT INTO device_pair_codes (
+            code_hash, code_id, account_id, device_id, pair_code_hash, encrypted_dek_bundle, bundle_nonce,
+            expires_at, redeemed_at, redeemed_device_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?)`
+        )
+        .bind(pairCodeHash, codeId, auth.accountId, auth.deviceId, pairCodeHash, encryptedDekBundle, bundleNonce, expiresAt, now)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO device_pair_codes (
+            code_id, account_id, device_id, pair_code_hash, encrypted_dek_bundle, bundle_nonce,
+            expires_at, redeemed_at, redeemed_device_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)`
+        )
+        .bind(codeId, auth.accountId, auth.deviceId, pairCodeHash, encryptedDekBundle, bundleNonce, expiresAt, now)
+        .run();
+    }
 
     return apiJson(request, env, 201, { ok: true, codeId, expiresAt });
   }
