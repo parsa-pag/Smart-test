@@ -297,7 +297,22 @@
     var base = tB > tA ? Object.assign({}, a, b) : Object.assign({}, b, a);
     base.done = Boolean(a.done || b.done);
     base.doneDay = base.done ? (b.doneDay || a.doneDay || base.date || '') : null;
-    base.spent = Math.max(Number(a.spent || 0), Number(b.spent || 0));
+    var suA = Number(a.spentUpdatedAt || 0);
+    var suB = Number(b.spentUpdatedAt || 0);
+    if (suA || suB) {
+      if (suB > suA) {
+        base.spent = Number(b.spent || 0);
+        base.spentUpdatedAt = suB;
+      } else if (suA > suB) {
+        base.spent = Number(a.spent || 0);
+        base.spentUpdatedAt = suA;
+      } else {
+        base.spent = Math.max(Number(a.spent || 0), Number(b.spent || 0));
+        base.spentUpdatedAt = suA;
+      }
+    } else {
+      base.spent = Math.max(Number(a.spent || 0), Number(b.spent || 0));
+    }
     base.updatedAt = Math.max(tA, tB);
     return base;
   }
@@ -372,10 +387,42 @@
     var categories = mergeArrayById(a.categories, b.categories, function (x, y) {
       return Number(y.updatedAt || 0) > Number(x.updatedAt || 0) ? y : x;
     });
+    var mergedDeletions = {};
+    [b.meta && b.meta.sessionDeletions, a.meta && a.meta.sessionDeletions].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var ts = Number(src[k] || 0);
+        if (ts > Number(mergedDeletions[k] || 0)) mergedDeletions[k] = ts;
+      });
+    });
+
     var tasks = mergeArrayById(a.tasks, b.tasks, mergeTasks);
     var sessions = mergeArrayById(a.sessions, b.sessions, function (x, y) {
+      var uX = Number(x.updatedAt || 0);
+      var uY = Number(y.updatedAt || 0);
+      if (uX !== uY) return uY > uX ? y : x;
       return Number(y.durationSec || 0) > Number(x.durationSec || 0) ? y : x;
+    }).filter(function (s) {
+      if (!s || s.id === undefined || s.id === null) return !!s;
+      var delTs = Number(mergedDeletions[String(s.id)] || 0);
+      if (!delTs) return true;
+      var sEpoch = Math.max(Number(s.updatedAt || 0), Number(s.startTs || 0));
+      return sEpoch > delTs;
     }).sort(function (x, y) { return Number(x.startTs || 0) - Number(y.startTs || 0); });
+
+    // Reconcile merged task.spent against surviving sessions whenever duration was explicitly managed
+    var sumByTask = {};
+    sessions.forEach(function (s) {
+      if (!s || !s.taskId) return;
+      sumByTask[s.taskId] = (sumByTask[s.taskId] || 0) + Math.max(0, Number(s.durationSec || 0));
+    });
+    tasks.forEach(function (t) {
+      if (!t || !t.id) return;
+      if (Number(t.spentUpdatedAt || 0) > 0) {
+        t.spent = sumByTask[t.id] || 0;
+      }
+    });
+
     var exams = mergeArrayById(a.exams, b.exams, mergeExams).sort(function (x, y) { return Number(y.ts || 0) - Number(x.ts || 0); });
     var cards = mergeArrayById(a.cards, b.cards, mergeCards);
 
@@ -410,6 +457,16 @@
     var exB = b.activeExam || {};
     var activeExam = Object.keys(exA.answers || {}).length >= Object.keys(exB.answers || {}).length ? exA : exB;
 
+    var metaOut = {
+      rvDone: Math.max(Number((a.meta && a.meta.rvDone) || 0), Number((b.meta && b.meta.rvDone) || 0)),
+      fcDone: Math.max(Number((a.meta && a.meta.fcDone) || 0), Number((b.meta && b.meta.fcDone) || 0)),
+      drafts: Object.assign({}, (b.meta && b.meta.drafts) || {}, (a.meta && a.meta.drafts) || {}),
+      updatedAt: Math.max(locUpdated, remUpdated, Date.now())
+    };
+    if (Object.keys(mergedDeletions).length > 0) {
+      metaOut.sessionDeletions = mergedDeletions;
+    }
+
     return {
       version: Math.max(Number(a.version || 5), Number(b.version || 5)),
       settings: newerSettings,
@@ -426,12 +483,7 @@
         ? a.communityCache
         : (b.communityCache || { updatedAt: 0, users: [] }),
       ui: Object.assign({ collapsed: {} }, b.ui || {}, a.ui || {}),
-      meta: {
-        rvDone: Math.max(Number((a.meta && a.meta.rvDone) || 0), Number((b.meta && b.meta.rvDone) || 0)),
-        fcDone: Math.max(Number((a.meta && a.meta.fcDone) || 0), Number((b.meta && b.meta.fcDone) || 0)),
-        drafts: Object.assign({}, (b.meta && b.meta.drafts) || {}, (a.meta && a.meta.drafts) || {}),
-        updatedAt: Math.max(locUpdated, remUpdated, Date.now())
-      }
+      meta: metaOut
     };
   }
 

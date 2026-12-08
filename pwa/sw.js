@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-test-sheet-pwa-v5.2.1';
+const CACHE_NAME = 'smart-test-sheet-pwa-v5.2.2';
 const APP_SHELL = [
   './',
   './index.html',

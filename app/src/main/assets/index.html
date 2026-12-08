@@ -346,6 +346,84 @@ button:active { transform: scale(0.96); }
   box-shadow: var(--accent-glow);
 }
 
+/* Expandable Manual Duration Section in Task Modal */
+.live-dur-wrap {
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-4px);
+  margin-bottom: 0;
+  pointer-events: none;
+  transition: max-height 0.24s var(--ease), opacity 0.2s ease, transform 0.2s ease, margin-bottom 0.2s ease;
+}
+.live-dur-wrap.open {
+  max-height: 360px;
+  opacity: 1;
+  transform: translateY(0);
+  margin-bottom: 11px;
+  pointer-events: auto;
+}
+.live-dur-box {
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+}
+.live-dur-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.live-dur-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+}
+.live-dur-desc {
+  font-size: 11.5px;
+  color: var(--text-2);
+  line-height: 1.65;
+  margin-bottom: 9px;
+}
+.live-dur-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-dur-unit {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.live-dur-note {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.55;
+}
+.live-dur-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
 /* Chrome-style Sub-Tabs */
 .chrome-tabs {
   display: flex; gap: 4px;
@@ -2500,6 +2578,145 @@ function treeEmoji(mins) {
   return '🌲';
 }
 
+/* ==================== MANUAL STUDY DURATION & SESSION RECONCILIATION ==================== */
+function normalizeDurationRaw(raw) {
+  return en(String(raw == null ? '' : raw))
+    .replace(/٫/g, '.')
+    .trim();
+}
+function parseDurationMinutesInput(raw) {
+  const clean = normalizeDurationRaw(raw);
+  if (!clean) return { ok: false, reason: 'empty', clean };
+  if (/^-/.test(clean)) return { ok: false, reason: 'negative', clean };
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(clean)) return { ok: false, reason: 'invalid', clean };
+  const minutes = Number(clean);
+  if (!Number.isFinite(minutes) || minutes < 0) return { ok: false, reason: 'negative', clean };
+  if (minutes > 100000) return { ok: false, reason: 'range', clean };
+  return { ok: true, minutes, sec: Math.round(minutes * 60), clean };
+}
+function formatMinutesInputValue(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  if (s === 0) return '0';
+  const m = Math.round((s / 60) * 100) / 100;
+  return Number.isInteger(m)
+    ? String(m)
+    : String(m).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+function isTaskTimerRunning(taskId) {
+  return !!(taskId && DB.focus && DB.focus.phase === 'work' && DB.focus.taskId === taskId);
+}
+function getTaskSessions(taskId) {
+  if (!taskId) return [];
+  return (DB.sessions || []).filter(s => s && s.taskId === taskId);
+}
+function getTaskRecordedSessionSec(taskId) {
+  return getTaskSessions(taskId).reduce((sum, s) => sum + Math.max(0, Number(s.durationSec) || 0), 0);
+}
+function uniqueEntityId() {
+  let id = uid();
+  while ((DB.sessions || []).some(s => s && s.id === id) || (DB.tasks || []).some(t => t && t.id === id)) {
+    id++;
+  }
+  return id;
+}
+function recordSessionDeletion(sessionId, ts) {
+  if (sessionId === undefined || sessionId === null || sessionId === '') return;
+  DB.meta = DB.meta || {};
+  DB.meta.sessionDeletions = DB.meta.sessionDeletions || {};
+  DB.meta.sessionDeletions[String(sessionId)] = ts;
+  const keys = Object.keys(DB.meta.sessionDeletions);
+  if (keys.length > 500) {
+    keys.sort((a, b) => (DB.meta.sessionDeletions[a] || 0) - (DB.meta.sessionDeletions[b] || 0));
+    keys.slice(0, keys.length - 500).forEach(k => { delete DB.meta.sessionDeletions[k]; });
+  }
+}
+function computeAnchoredTaskSessionTs(task, nowTs) {
+  const now = nowTs || Date.now();
+  if (!task) return now;
+  if (task.kind === 'day' && task.date && /^\d{4}-\d{2}-\d{2}$/.test(task.date)) {
+    if (task.date === dateKey(now)) return now;
+    const d = parseKey(task.date);
+    d.setHours(12, 0, 0, 0);
+    return d.getTime();
+  }
+  if (task.kind === 'goal' && task.date && /^\d{4}-\d{2}-\d{2}$/.test(task.date)) {
+    if (task.date === weekStartKey(0)) return now;
+    const d = parseKey(task.date);
+    d.setHours(12, 0, 0, 0);
+    return d.getTime();
+  }
+  return now;
+}
+function reconcileTaskStudyDuration(task, targetSec, nowTs) {
+  if (!task || !task.id) return 0;
+  const now = nowTs || Date.now();
+  const target = Math.max(0, Math.round(Number(targetSec) || 0));
+  DB.sessions = Array.isArray(DB.sessions) ? DB.sessions : [];
+
+  const associated = DB.sessions
+    .map((s, idx) => ({ s, idx }))
+    .filter(x => x.s && x.s.taskId === task.id);
+
+  const currentSec = associated.reduce((sum, x) => sum + Math.max(0, Number(x.s.durationSec) || 0), 0);
+
+  if (currentSec === target) {
+    const prevSpent = Math.max(0, Number(task.spent) || 0);
+    task.spent = target;
+    if (prevSpent !== target) {
+      task.spentUpdatedAt = now;
+      task.updatedAt = now;
+    }
+    return target;
+  }
+
+  // Sort associated sessions newest-first so reductions trim latest entries first
+  const newestFirst = associated.slice().sort((a, b) =>
+    (Number(b.s.startTs) || 0) - (Number(a.s.startTs) || 0) || (b.idx - a.idx)
+  );
+
+  if (target < currentSec) {
+    let toSub = currentSec - target;
+    for (let i = 0; i < newestFirst.length && toSub > 0; i++) {
+      const s = newestFirst[i].s;
+      const dur = Math.max(0, Number(s.durationSec) || 0);
+      if (dur <= toSub) {
+        toSub -= dur;
+        s.durationSec = 0;
+        s.updatedAt = now;
+        recordSessionDeletion(s.id, now);
+      } else {
+        s.durationSec = dur - toSub;
+        s.updatedAt = now;
+        toSub = 0;
+      }
+    }
+    DB.sessions = DB.sessions.filter(s => !(s && s.taskId === task.id && (Number(s.durationSec) || 0) <= 0));
+  } else {
+    const delta = target - currentSec;
+    if (newestFirst.length > 0) {
+      const newest = newestFirst[0].s;
+      newest.durationSec = Math.max(0, Number(newest.durationSec) || 0) + delta;
+      newest.updatedAt = now;
+    } else if (delta > 0) {
+      DB.sessions.push({
+        id: uniqueEntityId(),
+        startTs: computeAnchoredTaskSessionTs(task, now),
+        durationSec: delta,
+        catId: task.catId || 0,
+        taskId: task.id,
+        mode: 'free',
+        updatedAt: now
+      });
+    }
+  }
+
+  const finalSec = getTaskRecordedSessionSec(task.id);
+  task.spent = finalSec;
+  task.spentUpdatedAt = now;
+  task.updatedAt = now;
+  return finalSec;
+}
+
 function logActiveFocusChunk(endTs) {
   const f = DB.focus;
   if (!f || f.phase !== 'work') return 0;
@@ -2507,8 +2724,9 @@ function logActiveFocusChunk(endTs) {
     ? (f.pausedElapsedSec || 0)
     : (f.pausedElapsedSec || 0) + Math.max(0, Math.round(((endTs || Date.now()) - f.startedAt) / 1000));
   if (elapsed >= 5) {
+    const now = endTs || Date.now();
     DB.sessions.push({
-      id: uid(),
+      id: uniqueEntityId(),
       startTs: f.startedAt,
       durationSec: elapsed,
       catId: f.catId || 0,
@@ -2517,7 +2735,11 @@ function logActiveFocusChunk(endTs) {
     });
     if (f.taskId) {
       const t = DB.tasks.find(x => x.id === f.taskId);
-      if (t) t.spent = (t.spent || 0) + elapsed;
+      if (t) {
+        t.spent = (t.spent || 0) + elapsed;
+        t.spentUpdatedAt = now;
+        t.updatedAt = now;
+      }
     }
   }
   return elapsed;
@@ -4580,8 +4802,18 @@ function closePopMenu() {
 }
 
 /* ==================== TASK MODAL WITH AUTO-DRAFT ==================== */
-let taskFormState = { mode: 'time', actType: 'study', catId: 0, days: new Set() };
+let taskFormState = {
+  mode: 'time',
+  actType: 'study',
+  catId: 0,
+  days: new Set(),
+  editId: 0,
+  initialDurSec: 0,
+  initialDurRaw: '0',
+  durationLocked: false
+};
 function saveTaskDraft() {
+  if (taskFormState.editId) return;
   const titleEl = $('#tfTitle');
   if (!titleEl) return;
   DB.meta.drafts.task = {
@@ -4590,6 +4822,7 @@ function saveTaskDraft() {
     tests: ($('#tfTests') || {}).value || '',
     from: ($('#tfFrom') || {}).value || '15:00',
     to: ($('#tfTo') || {}).value || '16:00',
+    liveDur: ($('#tfLiveDur') || {}).value || '0',
     repeat: !!($('#tfRep') || {}).checked,
     mode: taskFormState.mode,
     actType: taskFormState.actType,
@@ -4860,7 +5093,28 @@ window.APP = {
       to: draft ? draft.to : '16:00',
       repeatWeekly: draft ? !!draft.repeat : false
     };
-    taskFormState = { mode: init.mode, actType: init.actType, catId: init.catId || 0, days: new Set([init.date]) };
+
+    const existingHasSessions = existing ? getTaskSessions(existing.id).length > 0 : false;
+    const recordedSessionSec = existing ? getTaskRecordedSessionSec(existing.id) : 0;
+    const baseRecordedSec = existing
+      ? (existingHasSessions ? recordedSessionSec : Math.max(0, Number(existing.spent) || 0))
+      : 0;
+    const initialDurRaw = existing
+      ? formatMinutesInputValue(baseRecordedSec)
+      : (draft && draft.liveDur !== undefined ? String(draft.liveDur) : '0');
+    const timerRunningOnTask = !!(existing && isTaskTimerRunning(existing.id));
+    const liveRunningElapsedSec = timerRunningOnTask ? liveFocusSec() : 0;
+
+    taskFormState = {
+      mode: init.mode,
+      actType: init.actType,
+      catId: init.catId || 0,
+      days: new Set([init.date]),
+      editId: existing ? existing.id : 0,
+      initialDurSec: baseRecordedSec,
+      initialDurRaw,
+      durationLocked: timerRunningOnTask
+    };
     const ds = weekDays(UI.weekOffset);
 
     openModal(`
@@ -4891,6 +5145,27 @@ window.APP = {
           <button type="button" id="tfMdLive" class="${init.mode === 'live' ? 'on' : ''}" onclick="APP.tfSetMode('live')">لحظه‌ای (زمان‌سنج)</button>
         </div>
       </div>
+      <div id="tfLiveDurWrap" class="live-dur-wrap ${init.mode === 'live' ? 'open' : ''}" aria-hidden="${init.mode === 'live' ? 'false' : 'true'}">
+        <div class="live-dur-box">
+          <div class="live-dur-hdr">
+            <span>⏱ مدت مطالعه ثبت‌شده</span>
+            <span id="tfLiveDurPreview" class="live-dur-badge num">${fmtHMS(baseRecordedSec)}</span>
+          </div>
+          <p class="live-dur-desc">اگر زمان‌سنج را اشتباهی روشن گذاشتی، می‌توانی زمان واقعی مطالعه‌ات را اینجا اصلاح کنی.</p>
+          <div class="field" style="margin-bottom:0">
+            <label for="tfLiveDur">چند دقیقه مطالعه کردی؟</label>
+            <div class="live-dur-row">
+              <input id="tfLiveDur" type="text" inputmode="decimal" dir="ltr" class="input num" placeholder="مثلاً: 45" value="${esc(initialDurRaw)}" ${timerRunningOnTask ? 'disabled readonly aria-disabled="true"' : ''} oninput="APP.onLiveDurInput(this.value)">
+              <span class="live-dur-unit">دقیقه</span>
+            </div>
+          </div>
+          ${timerRunningOnTask ? `
+            <div class="live-dur-warn" id="tfLiveDurTimerWarn">
+              ⏱ زمان‌سنج این برنامه هم‌اکنون فعال است (ثبت‌شده قبلی: <b class="num">${fmtHMS(baseRecordedSec)}</b> • زمان‌سنج جاری: <b class="num">${fmtHMS(liveRunningElapsedSec)}</b>). برای اصلاح دستی مدت مطالعه، ابتدا زمان‌سنج را متوقف کن.
+            </div>` : ''}
+          <p class="live-dur-note">ℹ️ تغییر این مقدار، جلسات ثبت‌شده، گزارش‌ها و آمارهای مطالعه را هم به‌روزرسانی می‌کند.</p>
+        </div>
+      </div>
       <div id="tfTimeWrap" class="grid-2" style="margin-bottom:11px;display:${init.mode === 'time' ? 'grid' : 'none'}">
         <div class="field" style="margin:0"><label>از ساعت</label><input id="tfFrom" type="time" class="input num" value="${init.from || '15:00'}" onchange="APP.draftTask()"></div>
         <div class="field" style="margin:0"><label>تا ساعت</label><input id="tfTo" type="time" class="input num" value="${init.to || '16:00'}" onchange="APP.draftTask()"></div>
@@ -4919,11 +5194,38 @@ window.APP = {
   tfPickCat(id, btn) { taskFormState.catId = id; btn.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); btn.classList.add('on'); saveTaskDraft(); },
   tfPickAct(k, btn) { taskFormState.actType = k; btn.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); btn.classList.add('on'); saveTaskDraft(); },
   tfToggleDay(d, btn) { taskFormState.days.has(d) ? taskFormState.days.delete(d) : taskFormState.days.add(d); btn.classList.toggle('on'); },
+  onLiveDurInput(raw) {
+    const preview = $('#tfLiveDurPreview');
+    if (preview) {
+      const parsed = parseDurationMinutesInput(raw);
+      preview.textContent = parsed.ok ? fmtHMS(parsed.sec) : 'نامعتبر';
+    }
+    saveTaskDraft();
+  },
   tfSetMode(m) {
+    if (taskFormState.durationLocked && m !== 'live') {
+      toast('هنگام فعال بودن زمان‌سنج نمی‌توانی نوع زمان‌بندی را تغییر دهی', 'warn');
+      return;
+    }
     taskFormState.mode = m;
-    $('#tfMdTime').classList.toggle('on', m === 'time');
-    $('#tfMdLive').classList.toggle('on', m === 'live');
-    $('#tfTimeWrap').style.display = m === 'time' ? 'grid' : 'none';
+    const mdTime = $('#tfMdTime');
+    const mdLive = $('#tfMdLive');
+    const timeWrap = $('#tfTimeWrap');
+    const liveWrap = $('#tfLiveDurWrap');
+    if (mdTime) mdTime.classList.toggle('on', m === 'time');
+    if (mdLive) mdLive.classList.toggle('on', m === 'live');
+    if (timeWrap) timeWrap.style.display = m === 'time' ? 'grid' : 'none';
+    if (liveWrap) {
+      liveWrap.classList.toggle('open', m === 'live');
+      liveWrap.setAttribute('aria-hidden', m === 'live' ? 'false' : 'true');
+    }
+    if (m === 'live') {
+      const durIn = $('#tfLiveDur');
+      if (durIn && (!durIn.value || !durIn.value.trim()) && taskFormState.initialDurRaw !== undefined) {
+        durIn.value = taskFormState.initialDurRaw;
+        APP.onLiveDurInput(durIn.value);
+      }
+    }
     saveTaskDraft();
   },
   saveTask(editId, isGoal, baseDate) {
@@ -4935,6 +5237,28 @@ window.APP = {
     if (taskFormState.mode === 'time' && (!re.test(from) || !re.test(to))) {
       toast('فرمت ساعت صحیح نیست (مثلاً 15:00)', 'warn'); return;
     }
+
+    let parsedLiveDur = null;
+    if (taskFormState.mode === 'live') {
+      const durEl = $('#tfLiveDur');
+      const rawVal = durEl ? durEl.value : String(taskFormState.initialDurRaw || '0');
+      const rawNorm = normalizeDurationRaw(rawVal);
+      if (editId && isTaskTimerRunning(editId)) {
+        if (rawNorm !== taskFormState.initialDurRaw) {
+          toast('ابتدا زمان‌سنج فعال این برنامه را متوقف کن، سپس مدت مطالعه را اصلاح کن', 'warn');
+          return;
+        }
+      } else {
+        const parsed = parseDurationMinutesInput(rawVal);
+        if (!parsed.ok) {
+          toast('لطفاً مدت مطالعه معتبر (۰ یا بیشتر به دقیقه) وارد کن', 'warn');
+          return;
+        }
+        parsedLiveDur = parsed;
+      }
+    }
+
+    const now = Date.now();
     const payload = {
       title,
       desc: ($('#tfDesc').value || '').trim(),
@@ -4944,22 +5268,48 @@ window.APP = {
       mode: taskFormState.mode,
       from: re.test(from) ? from : '15:00',
       to: re.test(to) ? to : '16:00',
-      repeatWeekly: !!($('#tfRep') && $('#tfRep').checked)
+      repeatWeekly: !!($('#tfRep') && $('#tfRep').checked),
+      updatedAt: now
     };
+
     if (editId) {
       const t = DB.tasks.find(x => x.id === editId);
-      if (t) Object.assign(t, payload);
+      if (t) {
+        Object.assign(t, payload);
+        if (taskFormState.mode === 'live' && parsedLiveDur && !isTaskTimerRunning(editId)) {
+          const isUnchangedText = parsedLiveDur.clean === taskFormState.initialDurRaw;
+          if (!isUnchangedText || parsedLiveDur.sec !== taskFormState.initialDurSec) {
+            reconcileTaskStudyDuration(t, parsedLiveDur.sec, now);
+          }
+        }
+      }
     } else {
       const targetDays = isGoal ? [baseDate] : Array.from(taskFormState.days);
       if (!targetDays.length) { toast('حداقل یک روز انتخاب کن', 'warn'); return; }
-      targetDays.forEach((d, idx) => {
-        DB.tasks.push({ id: uid() + idx, kind: isGoal ? 'goal' : 'day', date: d, done: false, doneDay: null, spent: 0, srcId: null, ...payload });
+      targetDays.forEach(d => {
+        const newTask = {
+          id: uniqueEntityId(),
+          kind: isGoal ? 'goal' : 'day',
+          date: d,
+          done: false,
+          doneDay: null,
+          spent: 0,
+          srcId: null,
+          ...payload
+        };
+        DB.tasks.push(newTask);
+        if (taskFormState.mode === 'live' && parsedLiveDur && parsedLiveDur.sec > 0) {
+          reconcileTaskStudyDuration(newTask, parsedLiveDur.sec, now);
+        }
       });
     }
+
     delete DB.meta.drafts.task;
     closeModal();
     saveDB();
+    NB.syncWidget();
     renderAll(true);
+    COMMUNITY.scheduleAutoSync();
     toast('برنامه ذخیره شد ✓', 'ok');
   },
   deleteSingleTask(id) {
