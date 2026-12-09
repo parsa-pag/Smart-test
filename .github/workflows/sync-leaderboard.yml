@@ -72,32 +72,49 @@ jobs:
                   data.pop('ownerHash', None)
                   data.pop('bio', None)
 
-                  stats = data.get('stats')
-                  if not isinstance(stats, dict):
-                      stats = {}
-                      data['stats'] = stats
-                  today_sec = int(round(clamp_num(stats.get('todayStudySec', 0), 0, 86400, 0)))
-                  week_sec = max(today_sec, int(round(clamp_num(stats.get('weekStudySec', 0), 0, 7 * 86400, 0))))
-                  total_sec = max(week_sec, int(round(clamp_num(stats.get('totalStudySec', 0), 0, 100_000_000, 0))))
-                  stats['todayStudySec'] = today_sec
-                  stats['weekStudySec'] = week_sec
-                  stats['totalStudySec'] = total_sec
-
-                  data['_sha'] = git_blob_sha(raw_bytes)
                   updated_at = int(clamp_num(data.get('updatedAt', 0), 0, 10**15, 0))
-                  data['updatedAt'] = updated_at
+                  registered_at = int(clamp_num(data.get('registeredAt', 0), 0, 10**15, 0))
+                  sha_val = git_blob_sha(raw_bytes)
+
+                  if bool(data.get('isPrivate', False)):
+                      entry = {
+                          'schemaVersion': int(data.get('schemaVersion') or 2),
+                          'userId': uid,
+                          'isPrivate': True,
+                          'displayName': display_name[:48],
+                          'avatar': str(data.get('avatar') or '🎓')[:6],
+                          'registeredAt': registered_at,
+                          'updatedAt': updated_at,
+                          '_sha': sha_val
+                      }
+                  else:
+                      stats = data.get('stats')
+                      if not isinstance(stats, dict):
+                          stats = {}
+                          data['stats'] = stats
+                      today_sec = int(round(clamp_num(stats.get('todayStudySec', 0), 0, 86400, 0)))
+                      week_sec = max(today_sec, int(round(clamp_num(stats.get('weekStudySec', 0), 0, 7 * 86400, 0))))
+                      total_sec = max(week_sec, int(round(clamp_num(stats.get('totalStudySec', 0), 0, 100_000_000, 0))))
+                      stats['todayStudySec'] = today_sec
+                      stats['weekStudySec'] = week_sec
+                      stats['totalStudySec'] = total_sec
+                      data['isPrivate'] = False
+                      data['_sha'] = sha_val
+                      data['updatedAt'] = updated_at
+                      entry = data
 
                   prev = users_by_id.get(uid)
                   if prev is None or updated_at >= int(prev.get('updatedAt', 0)):
-                      users_by_id[uid] = data
+                      users_by_id[uid] = entry
               except Exception as exc:
                   skipped += 1
                   print(f'Skipping {path}: {exc}')
 
           users = list(users_by_id.values())
-          # Deterministic cross-device sort order matching GitHubCommunitySync.java
+          # Deterministic cross-device sort order matching GitHubCommunitySync.java (public ranked first, private last)
           users.sort(
               key=lambda u: (
+                  1 if bool(u.get('isPrivate', False)) else 0,
                   -int((u.get('stats') or {}).get('totalStudySec', 0)),
                   -int((u.get('stats') or {}).get('weekStudySec', 0)),
                   -int((u.get('stats') or {}).get('todayStudySec', 0)),

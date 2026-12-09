@@ -245,7 +245,7 @@ function sanitizeDeviceMeta(body) {
   const deviceName = cleanText(body.deviceName, 64) || 'دستگاه ناشناس';
   const rawPlatform = cleanText(body.platform, 24).toLowerCase();
   const platform = ['android', 'ios', 'web', 'desktop'].includes(rawPlatform) ? rawPlatform : 'web';
-  const appVersion = cleanText(body.appVersion, 24) || '5.2';
+  const appVersion = cleanText(body.appVersion, 24) || '5.3';
   return { deviceId, deviceName, platform, appVersion };
 }
 
@@ -327,6 +327,7 @@ function serializeAccount(row) {
     wrappedDek: row.wrapped_dek || '',
     wrappedDekNonce: row.wrapped_dek_nonce || '',
     publicUserId: row.public_user_id || '',
+    isPrivate: Boolean(row.is_private),
     createdAt: epochMs(row.created_at),
     updatedAt: epochMs(row.updated_at),
     lastSyncAt: epochMs(row.last_sync_at)
@@ -349,7 +350,7 @@ export async function authenticateSession(request, db) {
       `SELECT s.session_id, s.account_id, s.device_id, s.expires_at, s.revoked_at,
               a.username, a.username_lower, a.role, a.auth_salt, a.auth_verifier,
               a.encryption_salt, a.kdf_iterations, a.wrapped_dek, a.wrapped_dek_nonce,
-              a.public_user_id, a.is_deleted, a.must_change_password,
+              a.public_user_id, a.is_private, a.is_deleted, a.must_change_password,
               a.created_at, a.updated_at, a.last_sync_at,
               d.revoked AS device_revoked
        FROM sessions s
@@ -521,14 +522,15 @@ export async function handleAccountRequest(request, env, url) {
       }
     }
 
+    const isPrivateInt = parsed.data.isPrivate ? 1 : 0;
     try {
       await db
         .prepare(
           `INSERT INTO accounts (
             account_id, username, username_lower, auth_salt, auth_verifier,
             encryption_salt, kdf_iterations, role, wrapped_dek, wrapped_dek_nonce,
-            public_user_id, is_deleted, must_change_password, created_at, updated_at, last_sync_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'user', ?, ?, ?, 0, 0, ?, ?, 0)`
+            public_user_id, is_private, is_deleted, must_change_password, created_at, updated_at, last_sync_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, 0, 0, ?, ?, 0)`
         )
         .bind(
           accountId,
@@ -541,6 +543,7 @@ export async function handleAccountRequest(request, env, url) {
           cryptoCheck.wrappedDek,
           cryptoCheck.wrappedDekNonce,
           safePublicUserId,
+          isPrivateInt,
           now,
           now
         )
@@ -895,6 +898,26 @@ export async function handleAccountRequest(request, env, url) {
   if (method === 'POST' && path === '/v1/auth/logout') {
     await db.prepare(`UPDATE sessions SET revoked_at = ? WHERE session_id = ?`).bind(now, auth.sessionId).run();
     return apiJson(request, env, 200, { ok: true });
+  }
+
+  // POST /v1/auth/privacy
+  if (method === 'POST' && path === '/v1/auth/privacy') {
+    const parsed = await readJsonBody(request, MAX_AUTH_BODY_BYTES);
+    if (parsed.error) return apiJson(request, env, parsed.status || 400, { ok: false, code: parsed.error, error: parsed.message });
+    const isPrivate = Boolean(parsed.data.isPrivate);
+    await db
+      .prepare(`UPDATE accounts SET is_private = ?, updated_at = ? WHERE account_id = ?`)
+      .bind(isPrivate ? 1 : 0, now, auth.accountId)
+      .run();
+    await recordSyncEvent(db, schemaInfo, {
+      accountId: auth.accountId,
+      deviceId: auth.deviceId,
+      eventType: 'privacy_changed',
+      details: `isPrivate=${isPrivate ? 1 : 0}`,
+      now
+    });
+    const updated = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).bind(auth.accountId).first();
+    return apiJson(request, env, 200, { ok: true, isPrivate, account: serializeAccount(updated) });
   }
 
   // POST /v1/auth/logout-other-devices
@@ -1419,7 +1442,7 @@ export async function handleAccountRequest(request, env, url) {
         ? await db
             .prepare(
               `SELECT a.account_id, a.username, a.username_lower, a.role, a.public_user_id,
-                      a.must_change_password, a.created_at, a.updated_at, a.last_sync_at,
+                      a.is_private, a.must_change_password, a.created_at, a.updated_at, a.last_sync_at,
                       (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 0) AS device_count,
                       (SELECT COUNT(*) FROM sessions s WHERE s.account_id = a.account_id AND s.revoked_at = 0 AND s.expires_at > ?) AS active_sessions
                FROM accounts a
@@ -1433,7 +1456,7 @@ export async function handleAccountRequest(request, env, url) {
         : await db
             .prepare(
               `SELECT a.account_id, a.username, a.username_lower, a.role, a.public_user_id,
-                      a.must_change_password, a.created_at, a.updated_at, a.last_sync_at,
+                      a.is_private, a.must_change_password, a.created_at, a.updated_at, a.last_sync_at,
                       (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 0) AS device_count,
                       (SELECT COUNT(*) FROM sessions s WHERE s.account_id = a.account_id AND s.revoked_at = 0 AND s.expires_at > ?) AS active_sessions
                FROM accounts a
@@ -1449,6 +1472,7 @@ export async function handleAccountRequest(request, env, url) {
         username: a.username,
         role: String(a.username_lower || '') === ADMIN_USERNAME_LOWER && a.role === 'admin' ? 'admin' : 'user',
         publicUserId: a.public_user_id || '',
+        isPrivate: Boolean(a.is_private),
         mustChangePassword: Boolean(a.must_change_password),
         deviceCount: Number(a.device_count || 0),
         activeSessions: Number(a.active_sessions || 0),

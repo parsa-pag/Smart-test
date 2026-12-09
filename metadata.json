@@ -1,6 +1,6 @@
 {
-  "name": "برگه تست هوشمند",
-  "description": "پاسخ‌برگ الکترونیکی، کلیدزنی سریع و کارنامه تحلیلی آزمون‌های چهارگزینه‌ای با چهار تم رنگی و تاریخچه آزمون‌ها",
+  "name": "PAG Smart Sheet",
+  "description": "PAG Smart Sheet — پاسخ‌برگ الکترونیکی، برنامه‌ریز مطالعاتی، آمار دقیق پیشرفت، همگام‌سازی ابری رمزنگاری‌شده و حریم خصوصی پروفایل",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

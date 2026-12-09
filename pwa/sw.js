@@ -1,8 +1,9 @@
-const CACHE_NAME = 'smart-test-sheet-pwa-v5.2.3';
+const CACHE_NAME = 'pag-smart-sheet-pwa-v5.3.0';
 const APP_SHELL = [
   './',
   './index.html',
   './account_sync.js',
+  './logo.png',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

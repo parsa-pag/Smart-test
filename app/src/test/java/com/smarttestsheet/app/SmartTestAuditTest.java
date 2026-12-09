@@ -2,6 +2,8 @@ package com.smarttestsheet.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.util.Base64;
 
@@ -846,6 +848,126 @@ public class SmartTestAuditTest {
         assertFalse(GitHubCommunitySync.hasPendingSync(context));
 
         SecureAccountStore.clearSession(context);
+    }
+
+    @Test
+    public void testBrandingIsPagSmartSheetAndDbV4PersistsTaskExclusionFlags() throws Exception {
+        assertEquals("PAG Smart Sheet", context.getString(R.string.app_name));
+
+        // Verify v4 relational tasks table contains exclude_from_stats & exclude_from_study_time
+        SmartTestDatabase dbHelper = SmartTestDatabase.getInstance(context);
+        JSONObject v5Db = new JSONObject();
+        v5Db.put("profile", new JSONObject()
+                .put("registered", true)
+                .put("displayName", "پارسا")
+                .put("isPrivate", true));
+        JSONArray tasks = new JSONArray();
+        tasks.put(new JSONObject()
+                .put("id", 701L)
+                .put("kind", "day")
+                .put("date", "2026-12-09")
+                .put("title", "مرور خصوصی")
+                .put("mode", "live")
+                .put("actType", "study")
+                .put("catId", 0)
+                .put("spent", 1800)
+                .put("excludeFromStats", true)
+                .put("excludeFromStudyTime", true));
+        v5Db.put("tasks", tasks);
+        v5Db.put("sessions", new JSONArray());
+        v5Db.put("exams", new JSONArray());
+        v5Db.put("categories", new JSONArray());
+        v5Db.put("flashcards", new JSONArray());
+
+        dbHelper.putKv("sts_v5_db", v5Db.toString());
+        // Wait briefly for single-thread relational mirror flush
+        Thread.sleep(250);
+
+        SQLiteDatabase readable = dbHelper.getReadableDatabase();
+        try (Cursor c = readable.rawQuery("SELECT exclude_from_stats, exclude_from_study_time FROM tasks WHERE id = 701", null)) {
+            assertTrue("Task 701 should be mirrored in SQLite tasks table", c.moveToFirst());
+            assertEquals(1, c.getInt(0));
+            assertEquals(1, c.getInt(1));
+        }
+
+        // Verify onUpgrade from v3 -> v4 adds columns non-destructively while keeping existing rows
+        try (SQLiteDatabase memDb = SQLiteDatabase.create(null)) {
+            memDb.execSQL("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, spent_seconds INTEGER NOT NULL DEFAULT 0)");
+            memDb.execSQL("INSERT INTO tasks (id, title, spent_seconds) VALUES (1, 'کار قدیمی', 1200)");
+            dbHelper.onUpgrade(memDb, 3, 4);
+            try (Cursor c = memDb.rawQuery("SELECT title, spent_seconds, exclude_from_stats, exclude_from_study_time FROM tasks WHERE id = 1", null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("کار قدیمی", c.getString(0));
+                assertEquals(1200, c.getInt(1));
+                assertEquals(0, c.getInt(2));
+                assertEquals(0, c.getInt(3));
+            }
+        }
+    }
+
+    @Test
+    public void testSanitizeOutboundProfileRedactsPrivateProfilesAndExcludedTasksAndSkipsBackgroundSync() throws Exception {
+        // 1. Public profile: excludes excludeFromStats tasks and zeroes spent on excludeFromStudyTime tasks
+        JSONObject pub = sampleProfile("u_pub_1", "علی", 7200, 3600, 1800);
+        JSONArray todayTasks = new JSONArray();
+        todayTasks.put(new JSONObject().put("title", "عادی").put("spent", 1800).put("excludeFromStats", false).put("excludeFromStudyTime", false));
+        todayTasks.put(new JSONObject().put("title", "مخفی").put("spent", 3600).put("excludeFromStats", true).put("excludeFromStudyTime", false));
+        todayTasks.put(new JSONObject().put("title", "بدون زمان").put("spent", 2400).put("excludeFromStats", false).put("excludeFromStudyTime", true));
+        pub.getJSONObject("schedule").put("todayTasks", todayTasks);
+
+        JSONObject cleanPub = GitHubCommunitySync.sanitizeOutboundProfile("u_pub_1", pub);
+        assertFalse(cleanPub.getBoolean("isPrivate"));
+        JSONArray cleanTasks = cleanPub.getJSONObject("schedule").getJSONArray("todayTasks");
+        assertEquals(2, cleanTasks.length());
+        assertEquals("عادی", cleanTasks.getJSONObject(0).getString("title"));
+        assertEquals(1800, cleanTasks.getJSONObject(0).getLong("spent"));
+        assertEquals("بدون زمان", cleanTasks.getJSONObject(1).getString("title"));
+        assertEquals(0L, cleanTasks.getJSONObject(1).getLong("spent"));
+        assertTrue(cleanTasks.getJSONObject(1).getBoolean("excludeFromStudyTime"));
+
+        // 2. Private profile: strips all stats, schedule, studyStyle, exams, goal, studyingNow
+        JSONObject priv = sampleProfile("u_priv_1", "سارا", 99999, 50000, 10000);
+        priv.put("isPrivate", true);
+        priv.put("studyingNow", true);
+        priv.put("studyingTitle", "فیزیک");
+        JSONObject cleanPriv = GitHubCommunitySync.sanitizeOutboundProfile("u_priv_1", priv);
+        assertTrue(cleanPriv.getBoolean("isPrivate"));
+        assertEquals("سارا", cleanPriv.getString("displayName"));
+        assertFalse(cleanPriv.has("stats"));
+        assertFalse(cleanPriv.has("schedule"));
+        assertFalse(cleanPriv.has("studyStyle"));
+        assertFalse(cleanPriv.has("recentExams"));
+        assertFalse(cleanPriv.has("goal"));
+        assertFalse(cleanPriv.has("studyingNow"));
+
+        // 3. Background timer tick MUST NOT upload anything when profile.isPrivate=true or active task is excluded
+        GitHubCommunitySync.setConfigOverridesForTests("https://smart-test-sync-proxy.parsagharib0.workers.dev", "", false);
+        AtomicInteger bgCalls = new AtomicInteger(0);
+        GitHubCommunitySync.setTransportForTests((m, u, h, b) -> {
+            bgCalls.incrementAndGet();
+            return new GitHubCommunitySync.HttpResp(200, "{\"ok\":true}", null);
+        });
+
+        JSONObject dbJson = new JSONObject();
+        dbJson.put("profile", new JSONObject().put("registered", true).put("userId", "u_priv_1").put("displayName", "سارا").put("isPrivate", true));
+        dbJson.put("focus", new JSONObject().put("phase", "work").put("isPaused", false).put("startedAt", System.currentTimeMillis() - 600_000L).put("taskId", 10L));
+        dbJson.put("tasks", new JSONArray().put(new JSONObject().put("id", 10L).put("excludeFromStats", false).put("excludeFromStudyTime", false)));
+        SmartTestDatabase.getInstance(context).putKv("sts_v5_db", dbJson.toString());
+
+        CountDownLatch latchPriv = new CountDownLatch(1);
+        GitHubCommunitySync.syncBackgroundTimerTick(context, latchPriv::countDown);
+        assertTrue(latchPriv.await(5, TimeUnit.SECONDS));
+        assertEquals(0, bgCalls.get());
+
+        // Public profile with excludeFromStudyTime active focus task MUST ALSO skip background upload
+        dbJson.put("profile", new JSONObject().put("registered", true).put("userId", "u_pub_1").put("displayName", "علی").put("isPrivate", false));
+        dbJson.put("tasks", new JSONArray().put(new JSONObject().put("id", 10L).put("excludeFromStats", false).put("excludeFromStudyTime", true)));
+        SmartTestDatabase.getInstance(context).putKv("sts_v5_db", dbJson.toString());
+
+        CountDownLatch latchExcl = new CountDownLatch(1);
+        GitHubCommunitySync.syncBackgroundTimerTick(context, latchExcl::countDown);
+        assertTrue(latchExcl.await(5, TimeUnit.SECONDS));
+        assertEquals(0, bgCalls.get());
     }
 }
 

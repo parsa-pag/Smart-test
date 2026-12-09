@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exportSelfHtml(String filename) {
-            final String safeName = sanitizeFilename(filename, "Smart-Test-Sheet-v5-Pro.html");
+            final String safeName = sanitizeFilename(filename, "PAG-Smart-Sheet-v5.3.html");
             runSafeUi(() -> {
                 try (InputStream is = getAssets().open("index.html");
                      ByteArrayOutputStream bos = new ByteArrayOutputStream()) {

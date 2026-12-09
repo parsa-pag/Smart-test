@@ -43,7 +43,7 @@ jobs:
         run: |
           BASE_VER=$(grep -E 'versionName[[:space:]]*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([0-9]+\.[0-9]+(\.[0-9]+)?)".*/\1/' || true)
           if [ -z "$BASE_VER" ] || echo "$BASE_VER" | grep -q 'System.getenv'; then
-            BASE_VER="5.2"
+            BASE_VER="5.3"
           fi
           NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ]; then
@@ -150,12 +150,12 @@ jobs:
           APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
         run: |
           mkdir -p release-artifacts
-          APK_OUT="release-artifacts/SmartTestSheet-${TAG}-universal.apk"
+          APK_OUT="release-artifacts/PAG-Smart-Sheet-${TAG}-universal.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
-          printf '%s  SmartTestSheet-%s-universal.apk\n' "$APK_SHA256" "$TAG" > "${APK_OUT}.sha256"
-          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/SmartTestSheet-${TAG}.aab"
+          printf '%s  PAG-Smart-Sheet-%s-universal.apk\n' "$APK_SHA256" "$TAG" > "${APK_OUT}.sha256"
+          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/PAG-Smart-Sheet-${TAG}.aab"
           if [ -f app/src/main/assets/index.html ]; then
-            cp app/src/main/assets/index.html "release-artifacts/Smart-Test-Sheet-${TAG}.html"
+            cp app/src/main/assets/index.html "release-artifacts/PAG-Smart-Sheet-${TAG}.html"
           fi
           ls -lh release-artifacts/
 
@@ -169,11 +169,11 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: "برگه تست هوشمند ${{ steps.tag.outputs.name }} (Universal APK)"
+          name: "PAG Smart Sheet ${{ steps.tag.outputs.name }} (Universal APK)"
           make_latest: true
           fail_on_unmatched_files: false
           body: |
-            نسخه رسمی و یونیورسال اپلیکیشن **برگه تست هوشمند** (${{ steps.tag.outputs.name }} • Build ${{ steps.tag.outputs.version_code }})
+            نسخه رسمی و یونیورسال اپلیکیشن **PAG Smart Sheet** (${{ steps.tag.outputs.name }} • Build ${{ steps.tag.outputs.version_code }})
 
             - **مخزن رسمی:** `parsa-pag/Smart-test`
             - **نصب و آپدیت بدون حذف نسخه قبلی:** بله (امضای دائمی اختصاصی Release و افزایش خودکار VersionCode)
@@ -182,10 +182,10 @@ jobs:
             - **SHA-256:** `${{ steps.verify_apk.outputs.apk_sha256 }}`
 
             ### فایل‌های قابل دانلود:
-            - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی)
-            - **`SmartTestSheet-${{ steps.tag.outputs.name }}-universal.apk.sha256`** — فایل بررسی اصالت SHA-256
-            - **`SmartTestSheet-${{ steps.tag.outputs.name }}.aab`** — بسته استاندارد انتشار در مارکت‌ها
-            - **`Smart-Test-Sheet-${{ steps.tag.outputs.name }}.html`** — نسخه مستقل وب/آفلاین
+            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی)
+            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}-universal.apk.sha256`** — فایل بررسی اصالت SHA-256
+            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}.aab`** — بسته استاندارد انتشار در مارکت‌ها
+            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}.html`** — نسخه مستقل وب/آفلاین
           files: |
             release-artifacts/*.apk
             release-artifacts/*.sha256

@@ -87,9 +87,30 @@ function decodeBase64Utf8(b64) {
   return new TextDecoder().decode(bytes);
 }
 
+export function redactPrivatePublicProfile(userObj, forcedPrivate = false) {
+  if (!userObj || typeof userObj !== 'object') return userObj;
+  const isPrivate = Boolean(forcedPrivate || userObj.isPrivate);
+  if (isPrivate) {
+    return {
+      schemaVersion: Number(userObj.schemaVersion || 2),
+      userId: cleanText(userObj.userId, 48),
+      isPrivate: true,
+      displayName: cleanText(userObj.displayName, 48) || 'کاربر',
+      avatar: cleanText(userObj.avatar, 6) || '🎓',
+      registeredAt: Number(userObj.registeredAt || 0),
+      updatedAt: Number(userObj.updatedAt || 0)
+    };
+  }
+  const copy = { ...userObj, isPrivate: false };
+  delete copy.ownerHash;
+  delete copy.bio;
+  return copy;
+}
+
 /**
  * Validates and minimizes a user profile payload so only public leaderboard &
  * daily/weekly study statistics are persisted (strips private bio/descriptions/extra keys).
+ * When `raw.isPrivate` is true, strips all stats, schedules, subjects, and exams.
  */
 export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -98,6 +119,22 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
   const displayName = cleanText(raw.displayName, 48);
   if (displayName.length < 2) {
     return { error: 'نام نمایشی باید حداقل ۲ کاراکتر باشد' };
+  }
+
+  const isPrivate = Boolean(raw.isPrivate);
+  if (isPrivate) {
+    return {
+      data: {
+        schemaVersion: 2,
+        userId,
+        ownerHash,
+        isPrivate: true,
+        displayName,
+        avatar: cleanText(raw.avatar, 6) || '🎓',
+        registeredAt: Math.round(clampNum(raw.registeredAt, 0, now, now)),
+        updatedAt: now
+      }
+    };
   }
 
   const s = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
@@ -117,19 +154,23 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
 
   const mapTask = arr =>
     Array.isArray(arr)
-      ? arr.slice(0, 15).map(t => ({
-          title: cleanText(t?.title, 70),
-          catName: cleanText(t?.catName, 30),
-          catColor: cleanColor(t?.catColor, '#94a3b8'),
-          actType: cleanText(t?.actType, 16) || 'study',
-          mode: t?.mode === 'live' ? 'live' : 'time',
-          from: cleanText(t?.from, 10),
-          to: cleanText(t?.to, 10),
-          spent: Math.round(clampNum(t?.spent, 0, 86400, 0)),
-          testCount: Math.round(clampNum(t?.testCount, 0, 5000, 0)),
-          done: Boolean(t?.done),
-          date: cleanText(t?.date, 16)
-        }))
+      ? arr
+          .filter(t => t && typeof t === 'object' && !t.excludeFromStats)
+          .slice(0, 15)
+          .map(t => ({
+            title: cleanText(t?.title, 70),
+            catName: cleanText(t?.catName, 30),
+            catColor: cleanColor(t?.catColor, '#94a3b8'),
+            actType: cleanText(t?.actType, 16) || 'study',
+            mode: t?.mode === 'live' ? 'live' : 'time',
+            from: cleanText(t?.from, 10),
+            to: cleanText(t?.to, 10),
+            spent: t?.excludeFromStudyTime ? 0 : Math.round(clampNum(t?.spent, 0, 86400, 0)),
+            excludeFromStudyTime: Boolean(t?.excludeFromStudyTime),
+            testCount: Math.round(clampNum(t?.testCount, 0, 5000, 0)),
+            done: Boolean(t?.done),
+            date: cleanText(t?.date, 16)
+          }))
       : [];
 
   const daily7 = Array.isArray(st.daily7)
@@ -183,6 +224,7 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
       schemaVersion: 2,
       userId,
       ownerHash,
+      isPrivate: false,
       displayName,
       goal: cleanText(raw.goal, 56),
       avatar: cleanText(raw.avatar, 6) || '🎓',
@@ -502,8 +544,25 @@ export default {
 
     // Public Leaderboard Read Routes
     if (request.method === 'GET' && (url.pathname === '/v1/leaderboard' || url.pathname === '/v1/users')) {
+      const privateMap = new Map();
+      if (env.DB) {
+        try {
+          await ensureD1Schema(env.DB);
+          const privRows = await env.DB
+            .prepare(`SELECT public_user_id, is_private FROM accounts WHERE public_user_id != '' AND COALESCE(is_deleted, 0) = 0`)
+            .all();
+          for (const r of privRows?.results || []) {
+            if (r?.public_user_id) {
+              privateMap.set(String(r.public_user_id), Boolean(r.is_private));
+            }
+          }
+        } catch {
+          // Best-effort D1 privacy lookup
+        }
+      }
+
       const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/_index.json?t=${Date.now()}`;
-      const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/2.0' } });
+      const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'PAGSmartSheet-SyncProxy/2.0' } });
       if (res.status === 404) {
         return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users: [] }, {}, true);
       }
@@ -511,20 +570,44 @@ export default {
         return apiJson(request, env, 502, { ok: false, error: 'دریافت جدول رتبه‌بندی از گیت‌هاب ناموفق بود' }, {}, true);
       }
       const data = await res.json();
-      const users = Array.isArray(data?.users) ? data.users.map(u => {
-        const copy = { ...u };
-        delete copy.ownerHash;
-        delete copy.bio;
-        return copy;
-      }) : [];
+      const users = (Array.isArray(data?.users) ? data.users : [])
+        .map(u => redactPrivatePublicProfile(u, Boolean(privateMap.get(u?.userId))))
+        .sort((a, b) => {
+          const pa = a?.isPrivate ? 1 : 0;
+          const pb = b?.isPrivate ? 1 : 0;
+          if (pa !== pb) return pa - pb;
+          const dTot = Number(b?.stats?.totalStudySec || 0) - Number(a?.stats?.totalStudySec || 0);
+          if (dTot !== 0) return dTot;
+          const dWk = Number(b?.stats?.weekStudySec || 0) - Number(a?.stats?.weekStudySec || 0);
+          if (dWk !== 0) return dWk;
+          const dTd = Number(b?.stats?.todayStudySec || 0) - Number(a?.stats?.todayStudySec || 0);
+          if (dTd !== 0) return dTd;
+          const dUp = Number(b?.updatedAt || 0) - Number(a?.updatedAt || 0);
+          if (dUp !== 0) return dUp;
+          return String(a?.userId || '').localeCompare(String(b?.userId || ''));
+        });
       return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users }, {}, true);
     }
 
     const match = url.pathname.match(/^\/v1\/users\/(u_[A-Za-z0-9_-]{3,48})$/);
     if (request.method === 'GET' && match) {
       const userId = match[1];
+      let forcedPrivate = false;
+      if (env.DB) {
+        try {
+          await ensureD1Schema(env.DB);
+          const accPriv = await env.DB
+            .prepare(`SELECT is_private FROM accounts WHERE public_user_id = ? AND COALESCE(is_deleted, 0) = 0`)
+            .bind(userId)
+            .first();
+          if (accPriv) forcedPrivate = Boolean(accPriv.is_private);
+        } catch {
+          // Best-effort D1 privacy lookup
+        }
+      }
+
       const rawUserUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/${userId}.json?t=${Date.now()}`;
-      const res = await fetchImpl(rawUserUrl, { headers: { 'User-Agent': 'SmartTestSheet-SyncProxy/2.0' } });
+      const res = await fetchImpl(rawUserUrl, { headers: { 'User-Agent': 'PAGSmartSheet-SyncProxy/2.0' } });
       if (res.status === 404) {
         return apiJson(request, env, 404, { ok: false, code: 'USER_NOT_FOUND', error: 'کاربر یافت نشد' }, {}, true);
       }
@@ -532,9 +615,7 @@ export default {
         return apiJson(request, env, 502, { ok: false, code: `UPSTREAM_${res.status}`, error: 'دریافت پروفایل کاربر ناموفق بود' }, {}, true);
       }
       const userObj = await res.json();
-      const copy = userObj && typeof userObj === 'object' ? { ...userObj } : {};
-      delete copy.ownerHash;
-      delete copy.bio;
+      const copy = redactPrivatePublicProfile(userObj && typeof userObj === 'object' ? userObj : {}, forcedPrivate);
       return apiJson(request, env, 200, { ok: true, user: copy }, {}, true);
     }
 
@@ -712,10 +793,16 @@ export default {
         if (putRes.ok) {
           const putJson = await putRes.json();
           const committedSha = putJson?.content?.sha || '';
-          if (env.DB && authedAccount && !authedAccount.account.publicUserId) {
+          if (env.DB && authedAccount) {
             await env.DB
-              .prepare(`UPDATE accounts SET public_user_id = ?, updated_at = ? WHERE account_id = ?`)
-              .bind(userId, Date.now(), authedAccount.accountId)
+              .prepare(
+                `UPDATE accounts
+                 SET public_user_id = CASE WHEN COALESCE(public_user_id, '') = '' THEN ? ELSE public_user_id END,
+                     is_private = ?,
+                     updated_at = ?
+                 WHERE account_id = ?`
+              )
+              .bind(userId, sanitized.data.isPrivate ? 1 : 0, Date.now(), authedAccount.accountId)
               .run();
           }
           logGitHubOp('info', {
@@ -727,7 +814,13 @@ export default {
             rateRemaining: putRateRemaining,
             hasSha: Boolean(committedSha)
           });
-          return apiJson(request, env, 200, { ok: true, userId, sha: committedSha, syncedAt: Date.now() });
+          return apiJson(request, env, 200, {
+            ok: true,
+            userId,
+            isPrivate: Boolean(sanitized.data.isPrivate),
+            sha: committedSha,
+            syncedAt: Date.now()
+          });
         }
 
         const putErr = await readSanitizedGitHubError(putRes);

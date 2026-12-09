@@ -1,6 +1,6 @@
 {
-  "name": "برگه تست هوشمند",
-  "short_name": "برگه تست",
+  "name": "PAG Smart Sheet",
+  "short_name": "PAG Smart Sheet",
   "description": "برنامه‌ریزی مطالعه، پاسخ‌برگ آزمون، تحلیل آمار و همگام‌سازی رمزنگاری‌شده",
   "id": "./",
   "start_url": "./",

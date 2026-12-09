@@ -205,3 +205,106 @@ test('supports non-extractable WebCrypto pairing fallback, resume hook, safe dat
   assert.match(releaseWorkflow, /'pwa\/\*\*'/);
 });
 
+test('PAG Smart Sheet official rebrand, logo assets, metadata.json, and adaptive icon config are intact', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'pwa', 'manifest.webmanifest'), 'utf8'));
+  assert.equal(manifest.name, 'PAG Smart Sheet');
+  assert.equal(manifest.short_name, 'PAG Smart Sheet');
+
+  const swSrc = fs.readFileSync(path.join(rootDir, 'pwa', 'sw.js'), 'utf8');
+  assert.match(swSrc, /'\.\/logo\.png'/);
+
+  const pwaHtml = fs.readFileSync(path.join(rootDir, 'pwa', 'index.html'), 'utf8');
+  const appHtml = fs.readFileSync(path.join(rootDir, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8');
+  assert.match(pwaHtml, /<title>PAG Smart Sheet<\/title>/);
+  assert.match(pwaHtml, /src="\.\/logo\.png"/);
+  assert.match(appHtml, /src="\.\/logo\.png"/);
+
+  // Verify PNG signature (89 50 4E 47) for brand logos and adaptive launcher foreground
+  for (const rel of [
+    'app/src/main/assets/logo.png',
+    'pwa/logo.png',
+    'pwa/icons/icon-192.png',
+    'pwa/icons/icon-512.png',
+    'pwa/icons/icon-maskable-512.png',
+    'pwa/icons/apple-touch-icon-180.png',
+    'app/src/main/res/drawable-nodpi/ic_launcher_foreground.png'
+  ]) {
+    const buf = fs.readFileSync(path.join(rootDir, rel));
+    assert.ok(buf.length > 1000, `${rel} should be a non-empty PNG`);
+    assert.equal(buf[0], 0x89, `${rel} invalid PNG header`);
+    assert.equal(buf[1], 0x50);
+    assert.equal(buf[2], 0x4E);
+    assert.equal(buf[3], 0x47);
+  }
+
+  const stringsXml = fs.readFileSync(path.join(rootDir, 'app', 'src', 'main', 'res', 'values', 'strings.xml'), 'utf8');
+  assert.match(stringsXml, /<string name="app_name">PAG Smart Sheet<\/string>/);
+
+  const metadata = JSON.parse(fs.readFileSync(path.join(rootDir, 'metadata.json'), 'utf8'));
+  assert.equal(metadata.name, 'PAG Smart Sheet');
+  assert.ok(Array.isArray(metadata.majorCapabilities));
+  assert.ok(metadata.majorCapabilities.includes('MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API'));
+
+  const gradle = fs.readFileSync(path.join(rootDir, 'app', 'build.gradle.kts'), 'utf8');
+  assert.match(gradle, /namespace\s*=\s*"com\.smarttestsheet\.app"/);
+  assert.match(gradle, /applicationId\s*=\s*"com\.smarttestsheet\.app2"/);
+});
+
+test('SMART_MERGE deterministically merges profile privacy (isPrivateUpdatedAt) and per-task statistical flags', () => {
+  const localDb = {
+    version: 5,
+    profile: {
+      userId: 'u_sync_1',
+      displayName: 'پارسا',
+      isPrivate: true,
+      isPrivateUpdatedAt: 5000,
+      updatedAt: 5000
+    },
+    tasks: [
+      { id: 1, kind: 'day', date: '2026-12-09', title: 'ورزش', excludeFromStats: true, excludeFromStudyTime: true, updatedAt: 4000 },
+      { id: 2, kind: 'day', date: '2026-12-09', title: 'فیلم', excludeFromStats: false, excludeFromStudyTime: true, updatedAt: 2000 }
+    ],
+    meta: { updatedAt: 5000 }
+  };
+
+  const remoteDb = {
+    version: 5,
+    profile: {
+      userId: 'u_sync_1',
+      displayName: 'پارسا',
+      isPrivate: false,
+      isPrivateUpdatedAt: 3000,
+      updatedAt: 9000
+    },
+    tasks: [
+      { id: 1, kind: 'day', date: '2026-12-09', title: 'ورزش', excludeFromStats: false, excludeFromStudyTime: false, updatedAt: 3000 },
+      { id: 2, kind: 'day', date: '2026-12-09', title: 'فیلم جدید', excludeFromStats: true, excludeFromStudyTime: true, updatedAt: 6000 }
+    ],
+    meta: { updatedAt: 9000 }
+  };
+
+  const mergedForward = SMART_MERGE.mergeDb(localDb, remoteDb);
+  const mergedReverse = SMART_MERGE.mergeDb(remoteDb, localDb);
+
+  // Newer isPrivateUpdatedAt (5000 > 3000) wins even though remote profile had newer updatedAt (9000)
+  assert.equal(mergedForward.profile.isPrivate, true);
+  assert.equal(mergedForward.profile.isPrivateUpdatedAt, 5000);
+  assert.equal(mergedReverse.profile.isPrivate, true);
+
+  // Task flags follow newer task updatedAt deterministically
+  const t1 = mergedForward.tasks.find(t => t.id === 1);
+  const t2 = mergedForward.tasks.find(t => t.id === 2);
+  assert.equal(t1.excludeFromStats, true);
+  assert.equal(t1.excludeFromStudyTime, true);
+  assert.equal(t2.title, 'فیلم جدید');
+  assert.equal(t2.excludeFromStats, true);
+  assert.equal(t2.excludeFromStudyTime, true);
+
+  // Now toggle back to public on remote with newer isPrivateUpdatedAt (8000)
+  const remotePublic = { ...remoteDb, profile: { ...remoteDb.profile, isPrivate: false, isPrivateUpdatedAt: 8000 } };
+  const restored = SMART_MERGE.mergeDb(mergedForward, remotePublic);
+  assert.equal(restored.profile.isPrivate, false);
+  assert.equal(restored.profile.isPrivateUpdatedAt, 8000);
+});
+
+

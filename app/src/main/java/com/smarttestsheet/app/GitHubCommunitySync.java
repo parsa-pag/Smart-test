@@ -447,6 +447,8 @@ public final class GitHubCommunitySync {
                         JSONObject root = new JSONObject(dbRaw);
                         JSONObject profile = root.optJSONObject("profile");
                         JSONObject focus = root.optJSONObject("focus");
+                        boolean isPrivate = profile != null && profile.optBoolean("isPrivate", false);
+                        boolean activeTaskExcluded = isFocusTaskExcluded(root, focus);
                         boolean registered = profile != null
                                 && profile.optBoolean("registered", false)
                                 && !profile.optString("displayName", "").trim().isEmpty();
@@ -454,7 +456,7 @@ public final class GitHubCommunitySync {
                                 && "work".equals(focus.optString("phase", ""))
                                 && !focus.optBoolean("isPaused", false);
 
-                        if (registered && runningWork) {
+                        if (registered && runningWork && !isPrivate && !activeTaskExcluded) {
                             keepScheduling = true;
                             String userId = profile.optString("userId", "");
                             SharedPreferences prefs = appCtx.getSharedPreferences(SYNC_CACHE_PREFS, Context.MODE_PRIVATE);
@@ -469,6 +471,7 @@ public final class GitHubCommunitySync {
 
                             if (!userId.isEmpty() && userId.equals(cachedUid)
                                     && baseSnapRaw != null && !baseSnapRaw.isEmpty()
+                                    && !isSnapshotPrivate(baseSnapRaw)
                                     && todayKey.equals(baseDateKey)
                                     && focusStartedAt > 0L
                                     && (baseFocusStarted == 0L || baseFocusStarted == focusStartedAt)) {
@@ -523,6 +526,29 @@ public final class GitHubCommunitySync {
         });
     }
 
+    private static boolean isSnapshotPrivate(String jsonRaw) {
+        try {
+            return new JSONObject(jsonRaw).optBoolean("isPrivate", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isFocusTaskExcluded(JSONObject dbRoot, JSONObject focus) {
+        if (dbRoot == null || focus == null) return false;
+        long taskId = focus.optLong("taskId", 0L);
+        if (taskId == 0L) return false;
+        JSONArray tasks = dbRoot.optJSONArray("tasks");
+        if (tasks == null) return false;
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t != null && t.optLong("id", -1L) == taskId) {
+                return t.optBoolean("excludeFromStats", false) || t.optBoolean("excludeFromStudyTime", false);
+            }
+        }
+        return false;
+    }
+
     private static String currentLocalDateKey() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
@@ -537,7 +563,7 @@ public final class GitHubCommunitySync {
             if (dbRaw != null && !dbRaw.isEmpty()) {
                 JSONObject dbRoot = new JSONObject(dbRaw);
                 JSONObject focus = dbRoot.optJSONObject("focus");
-                if (focus != null && "work".equals(focus.optString("phase", ""))) {
+                if (focus != null && "work".equals(focus.optString("phase", "")) && !isFocusTaskExcluded(dbRoot, focus)) {
                     focusStartedAt = focus.optLong("startedAt", 0L);
                     double paused = Math.max(0.0, focus.optDouble("pausedElapsedSec", 0.0));
                     if (focus.optBoolean("isPaused", false)) {
@@ -620,7 +646,7 @@ public final class GitHubCommunitySync {
 
             // 1) Primary fast read: aggregated _index.json via raw.githubusercontent.com (0 API rate limit, unlimited users)
             Map<String, String> idxHeaders = new HashMap<>();
-            idxHeaders.put("User-Agent", "SmartTestSheet-Android/" + BuildConfig.VERSION_NAME);
+            idxHeaders.put("User-Agent", "PAGSmartSheet-Android/" + BuildConfig.VERSION_NAME);
             if (cachedIndexEtag != null && !cachedIndexEtag.isEmpty()) {
                 idxHeaders.put("If-None-Match", cachedIndexEtag);
             }
@@ -705,7 +731,7 @@ public final class GitHubCommunitySync {
                                 }
 
                                 HttpResp uResp = executeHttp("GET", SyncConfig.rawUserFileUrl(fileName, now),
-                                        Collections.singletonMap("User-Agent", "SmartTestSheet-Android/" + BuildConfig.VERSION_NAME), null);
+                                        Collections.singletonMap("User-Agent", "PAGSmartSheet-Android/" + BuildConfig.VERSION_NAME), null);
                                 fetched++;
                                 if (uResp.code >= 200 && uResp.code < 300 && uResp.body != null) {
                                     try {
@@ -760,6 +786,8 @@ public final class GitHubCommunitySync {
     }
 
     static final Comparator<JSONObject> DETERMINISTIC_USER_COMPARATOR = (a, b) -> {
+        int privCmp = Boolean.compare(a.optBoolean("isPrivate", false), b.optBoolean("isPrivate", false));
+        if (privCmp != 0) return privCmp;
         JSONObject sa = a.optJSONObject("stats");
         JSONObject sb = b.optJSONObject("stats");
         long ta = sa != null ? Math.round(sa.optDouble("totalStudySec", 0)) : 0L;
@@ -788,9 +816,24 @@ public final class GitHubCommunitySync {
 
     private static JSONObject stripPrivateFields(JSONObject src) {
         try {
+            if (src.optBoolean("isPrivate", false)) {
+                JSONObject min = new JSONObject();
+                min.put("schemaVersion", src.optInt("schemaVersion", 2));
+                min.put("userId", cleanText(src.optString("userId", ""), 48));
+                min.put("isPrivate", true);
+                min.put("displayName", cleanText(src.optString("displayName", ""), 48));
+                min.put("avatar", cleanText(src.optString("avatar", "🎓"), 6));
+                min.put("registeredAt", src.optLong("registeredAt", 0L));
+                min.put("updatedAt", src.optLong("updatedAt", 0L));
+                if (src.has("_sha")) {
+                    min.put("_sha", src.optString("_sha", ""));
+                }
+                return min;
+            }
             JSONObject copy = new JSONObject(src.toString());
             copy.remove("ownerHash");
             copy.remove("bio");
+            copy.put("isPrivate", false);
             return copy;
         } catch (Exception e) {
             return src;
@@ -892,7 +935,7 @@ public final class GitHubCommunitySync {
         JSONObject out = new JSONObject();
         String endpoint = backendUrl + "/v1/users/" + userId;
         Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", "SmartTestSheet-Android/" + BuildConfig.VERSION_NAME);
+        headers.put("User-Agent", "PAGSmartSheet-Android/" + BuildConfig.VERSION_NAME);
         headers.put("Accept", "application/json");
         headers.put("X-User-Key", deviceKey);
 
@@ -1143,11 +1186,16 @@ public final class GitHubCommunitySync {
         JSONObject out = new JSONObject();
         out.put("schemaVersion", 2);
         out.put("userId", userId);
+        boolean isPrivate = raw.optBoolean("isPrivate", false);
+        out.put("isPrivate", isPrivate);
         out.put("displayName", cleanText(raw.optString("displayName", ""), 48));
-        out.put("goal", cleanText(raw.optString("goal", ""), 56));
         out.put("avatar", cleanText(raw.optString("avatar", "🎓"), 6));
         out.put("registeredAt", clampLong(raw.optLong("registeredAt", now), 0L, now));
         out.put("updatedAt", now);
+        if (isPrivate) {
+            return out;
+        }
+        out.put("goal", cleanText(raw.optString("goal", ""), 56));
         boolean studyingNow = raw.optBoolean("studyingNow", false);
         out.put("studyingNow", studyingNow);
         out.put("studyingTitle", studyingNow ? cleanText(raw.optString("studyingTitle", ""), 48) : "");
@@ -1245,9 +1293,9 @@ public final class GitHubCommunitySync {
     private static JSONArray sanitizeTaskArray(JSONArray arr, int maxItems) throws Exception {
         JSONArray res = new JSONArray();
         if (arr == null) return res;
-        for (int i = 0; i < Math.min(maxItems, arr.length()); i++) {
+        for (int i = 0; i < arr.length() && res.length() < maxItems; i++) {
             JSONObject t = arr.optJSONObject(i);
-            if (t == null) continue;
+            if (t == null || t.optBoolean("excludeFromStats", false)) continue;
             JSONObject ct = new JSONObject();
             ct.put("title", cleanText(t.optString("title", ""), 70));
             // Privacy: omit private free-text `desc` notes from public leaderboard JSON
@@ -1257,7 +1305,9 @@ public final class GitHubCommunitySync {
             ct.put("mode", "live".equals(t.optString("mode", "time")) ? "live" : "time");
             ct.put("from", cleanText(t.optString("from", ""), 10));
             ct.put("to", cleanText(t.optString("to", ""), 10));
-            ct.put("spent", clampLong(t.optLong("spent", 0), 0, 86400));
+            boolean exStudyTime = t.optBoolean("excludeFromStudyTime", false);
+            ct.put("spent", exStudyTime ? 0L : clampLong(t.optLong("spent", 0), 0, 86400));
+            ct.put("excludeFromStudyTime", exStudyTime);
             ct.put("testCount", clampLong(t.optLong("testCount", 0), 0, 5000));
             ct.put("done", t.optBoolean("done", false));
             ct.put("date", cleanText(t.optString("date", ""), 16));
@@ -1311,7 +1361,7 @@ public final class GitHubCommunitySync {
 
     private static Map<String, String> githubHeaders(String bearerToken, String etag) {
         Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", "SmartTestSheet-Android/" + BuildConfig.VERSION_NAME);
+        headers.put("User-Agent", "PAGSmartSheet-Android/" + BuildConfig.VERSION_NAME);
         headers.put("Accept", "application/vnd.github+json");
         headers.put("X-GitHub-Api-Version", "2022-11-28");
         if (bearerToken != null && !bearerToken.isEmpty()) {

@@ -985,4 +985,171 @@ test('migrates pre-existing anonymous Android profile cleanly on parsa_pag admin
   assert.equal(stealRes.status, 403);
 });
 
+test('enforces user profile privacy across D1 auth, PUT /v1/users/:id, GET /v1/users, GET /v1/leaderboard, and GET /v1/users/:id', async () => {
+  resetRateLimitsForTests();
+  const d1 = createMockD1();
+  const mock = createMockGitHubFetch();
+  const fullFetch = async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes('/community_users/_index.json') && s.includes('raw.githubusercontent.com')) {
+      const users = [...mock.store.values()].map(v => JSON.parse(Buffer.from(v.content, 'base64').toString('utf8')));
+      return new Response(JSON.stringify({ version: 2, updatedAt: Date.now(), users }), { status: 200 });
+    }
+    if (s.includes('/community_users/') && s.includes('raw.githubusercontent.com')) {
+      const m = s.match(/\/community_users\/(u_[A-Za-z0-9_-]+)\.json/);
+      if (m && mock.store.has(m[1])) {
+        const rawJson = Buffer.from(mock.store.get(m[1]).content, 'base64').toString('utf8');
+        return new Response(rawJson, { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    }
+    return mock.fetch(url, init);
+  };
+
+  const env = { DB: d1, AUTH_SERVER_PEPPER: 'priv-pepper', GITHUB_SYNC_TOKEN: 'test-gh-priv', __FETCH__: fullFetch };
+
+  // Unauthenticated POST /v1/auth/privacy rejected
+  const unauthPriv = await worker.fetch(new Request('https://proxy.example/v1/auth/privacy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isPrivate: true })
+  }), env);
+  assert.equal(unauthPriv.status, 401);
+
+  const sara = await registerTestAccount(env, 'sara_priv', 'SaraPriv!2026', 'dev_sara_p', 'android');
+  const ali = await registerTestAccount(env, 'ali_pub', 'AliPub!2026', 'dev_ali_p', 'ios');
+
+  // Ali publishes public profile with lower study sec (1800)
+  const aliPut = await worker.fetch(new Request('https://proxy.example/v1/users/u_ali_pub', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ali.json.sessionToken}`,
+      'CF-Connecting-IP': '10.1.1.1'
+    },
+    body: JSON.stringify({
+      isPrivate: false,
+      displayName: 'علی عمومی',
+      goal: 'پزشکی',
+      avatar: '🚀',
+      studyingNow: true,
+      studyingTitle: 'فیزیک',
+      stats: { totalStudySec: 1800, weekStudySec: 1800, todayStudySec: 1800 },
+      schedule: {
+        todayDate: '2026-12-09',
+        todayTasks: [
+          { title: 'فیزیک عادی', spent: 1800, excludeFromStats: false, excludeFromStudyTime: false },
+          { title: 'کار مخفی از آمار', spent: 3600, excludeFromStats: true, excludeFromStudyTime: true },
+          { title: 'کار فقط بدون ساعت', spent: 2400, excludeFromStats: false, excludeFromStudyTime: true }
+        ]
+      }
+    })
+  }), env);
+  assert.equal(aliPut.status, 200);
+
+  // Verify sanitizeProfilePayload excluded excludeFromStats and zeroed spent for excludeFromStudyTime
+  const aliStored = JSON.parse(Buffer.from(mock.store.get('u_ali_pub').content, 'base64').toString('utf8'));
+  assert.equal(aliStored.schedule.todayTasks.length, 2);
+  assert.equal(aliStored.schedule.todayTasks.some(t => t.title === 'کار مخفی از آمار'), false);
+  const noTimeTask = aliStored.schedule.todayTasks.find(t => t.title === 'کار فقط بدون ساعت');
+  assert.ok(noTimeTask);
+  assert.equal(noTimeTask.spent, 0);
+  assert.equal(noTimeTask.excludeFromStudyTime, true);
+
+  // Sara toggles D1 privacy on via POST /v1/auth/privacy & confirms persisted in /v1/auth/me
+  const privOn = await worker.fetch(new Request('https://proxy.example/v1/auth/privacy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sara.json.sessionToken}` },
+    body: JSON.stringify({ isPrivate: true })
+  }), env);
+  assert.equal(privOn.status, 200);
+  const privOnJson = await privOn.json();
+  assert.equal(privOnJson.isPrivate, true);
+  assert.equal(privOnJson.account.isPrivate, true);
+
+  const meRes = await (await worker.fetch(new Request('https://proxy.example/v1/auth/me', {
+    headers: { Authorization: `Bearer ${sara.json.sessionToken}` }
+  }), env)).json();
+  assert.equal(meRes.account.isPrivate, true);
+
+  // Sara publishes with isPrivate: true even if stats are passed -> PUT redacts everything
+  const saraPutPriv = await worker.fetch(new Request('https://proxy.example/v1/users/u_sara_priv', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sara.json.sessionToken}`,
+      'CF-Connecting-IP': '10.1.1.2'
+    },
+    body: JSON.stringify({
+      isPrivate: true,
+      displayName: 'سارا خصوصی',
+      goal: 'باید پنهان شود',
+      avatar: '🔒',
+      studyingNow: true,
+      studyingTitle: 'شیمی',
+      stats: { totalStudySec: 99999, weekStudySec: 50000, todayStudySec: 20000 },
+      studyStyle: { subjects: [{ name: 'شیمی', sec: 99999 }] },
+      schedule: { todayDate: '2026-12-09', todayTasks: [{ title: 'تست', spent: 3600 }] },
+      recentExams: [{ title: 'آزمون', percent: 95 }]
+    })
+  }), env);
+  assert.equal(saraPutPriv.status, 200);
+  assert.equal((await saraPutPriv.json()).isPrivate, true);
+
+  const saraStored = JSON.parse(Buffer.from(mock.store.get('u_sara_priv').content, 'base64').toString('utf8'));
+  assert.equal(saraStored.isPrivate, true);
+  assert.equal(saraStored.displayName, 'سارا خصوصی');
+  assert.equal(saraStored.stats, undefined);
+  assert.equal(saraStored.studyStyle, undefined);
+  assert.equal(saraStored.schedule, undefined);
+  assert.equal(saraStored.recentExams, undefined);
+  assert.equal(saraStored.goal, undefined);
+  assert.equal(saraStored.studyingNow, undefined);
+
+  // GET /v1/users, /v1/leaderboard, and /v1/users/:id sort private user AFTER public user & redact stats
+  for (const endpoint of ['/v1/users', '/v1/leaderboard']) {
+    const lb = await (await worker.fetch(new Request(`https://proxy.example${endpoint}`), env)).json();
+    assert.equal(lb.users.length, 2);
+    assert.equal(lb.users[0].userId, 'u_ali_pub');
+    assert.equal(lb.users[1].userId, 'u_sara_priv');
+    assert.equal(lb.users[1].isPrivate, true);
+    assert.equal(lb.users[1].stats, undefined);
+  }
+
+  // Even if D1 marks u_ali_pub private before GitHub snapshot catches up, GET routes enforce D1 privacy immediately!
+  await worker.fetch(new Request('https://proxy.example/v1/auth/privacy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ali.json.sessionToken}` },
+    body: JSON.stringify({ isPrivate: true })
+  }), env);
+
+  const aliDetailPriv = await (await worker.fetch(new Request('https://proxy.example/v1/users/u_ali_pub'), env)).json();
+  assert.equal(aliDetailPriv.user.isPrivate, true);
+  assert.equal(aliDetailPriv.user.stats, undefined);
+  assert.equal(aliDetailPriv.user.schedule, undefined);
+
+  const lbBothPriv = await (await worker.fetch(new Request('https://proxy.example/v1/users'), env)).json();
+  assert.equal(lbBothPriv.users.every(u => u.isPrivate === true && u.stats === undefined), true);
+
+  // Toggling Sara back to public restores full stats publishing
+  const saraPutPub = await worker.fetch(new Request('https://proxy.example/v1/users/u_sara_priv', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sara.json.sessionToken}`,
+      'CF-Connecting-IP': '10.1.1.3'
+    },
+    body: JSON.stringify({
+      isPrivate: false,
+      displayName: 'سارا خصوصی',
+      stats: { totalStudySec: 7200, weekStudySec: 3600, todayStudySec: 1800 }
+    })
+  }), env);
+  assert.equal(saraPutPub.status, 200);
+  const saraAfterPub = await (await worker.fetch(new Request('https://proxy.example/v1/users/u_sara_priv'), env)).json();
+  assert.equal(saraAfterPub.user.isPrivate, false);
+  assert.equal(saraAfterPub.user.stats.totalStudySec, 7200);
+});
+
+
 

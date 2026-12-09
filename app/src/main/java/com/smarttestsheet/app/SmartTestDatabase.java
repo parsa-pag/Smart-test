@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class SmartTestDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "smart_test_sheet.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
     private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
     static final String PRIMARY_DB_KEY = "sts_v5_db";
     static final String LAST_GOOD_DB_KEY = "sts_v5_db_last_good";
@@ -124,7 +124,9 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         "to_time TEXT, " +
                         "done INTEGER NOT NULL DEFAULT 0, " +
                         "done_day TEXT, " +
-                        "spent_seconds INTEGER NOT NULL DEFAULT 0)"
+                        "spent_seconds INTEGER NOT NULL DEFAULT 0, " +
+                        "exclude_from_stats INTEGER NOT NULL DEFAULT 0, " +
+                        "exclude_from_study_time INTEGER NOT NULL DEFAULT 0)"
         );
 
         db.execSQL(
@@ -152,6 +154,30 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         if (oldVersion < 2) {
             try {
                 db.execSQL("ALTER TABLE flashcards ADD COLUMN category_id INTEGER NOT NULL DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldVersion < 4) {
+            ensureColumnExists(db, "tasks", "exclude_from_stats", "INTEGER NOT NULL DEFAULT 0");
+            ensureColumnExists(db, "tasks", "exclude_from_study_time", "INTEGER NOT NULL DEFAULT 0");
+        }
+    }
+
+    private static void ensureColumnExists(SQLiteDatabase db, String table, String col, String sqlType) {
+        boolean found = false;
+        try (Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null)) {
+            int nameIdx = c.getColumnIndex("name");
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && col.equalsIgnoreCase(c.getString(nameIdx))) {
+                    found = true;
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (!found) {
+            try {
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + col + " " + sqlType);
             } catch (Exception ignored) {
             }
         }
@@ -527,6 +553,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         cv.put("done", t.optBoolean("done", false) ? 1 : 0);
                         cv.put("done_day", t.isNull("doneDay") ? null : t.optString("doneDay", null));
                         cv.put("spent_seconds", t.optLong("spent", 0));
+                        cv.put("exclude_from_stats", t.optBoolean("excludeFromStats", false) ? 1 : 0);
+                        cv.put("exclude_from_study_time", t.optBoolean("excludeFromStudyTime", false) ? 1 : 0);
                         db.insertWithOnConflict("tasks", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                     }
                 }
@@ -684,6 +712,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                             cv.put("done", t.optBoolean("done", false) ? 1 : 0);
                             cv.put("done_day", t.isNull("doneDay") ? null : t.optString("doneDay", null));
                             cv.put("spent_seconds", t.optLong("spent", 0));
+                            cv.put("exclude_from_stats", t.optBoolean("excludeFromStats", false) ? 1 : 0);
+                            cv.put("exclude_from_study_time", t.optBoolean("excludeFromStudyTime", false) ? 1 : 0);
                             db.insertWithOnConflict("tasks", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                         }
                     }

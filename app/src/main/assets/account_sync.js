@@ -313,6 +313,8 @@
     } else {
       base.spent = Math.max(Number(a.spent || 0), Number(b.spent || 0));
     }
+    base.excludeFromStats = Boolean(base.excludeFromStats);
+    base.excludeFromStudyTime = Boolean(base.excludeFromStudyTime);
     base.updatedAt = Math.max(tA, tB);
     return base;
   }
@@ -440,10 +442,23 @@
     var pA = a.profile || {};
     var pB = b.profile || {};
     var pWinner = (Number(pA.lastSyncedAt || 0) >= Number(pB.lastSyncedAt || 0) && pA.displayName) ? pA : (pB.displayName ? pB : pA);
+    var privTsA = Number(pA.isPrivateUpdatedAt || 0);
+    var privTsB = Number(pB.isPrivateUpdatedAt || 0);
+    var privUpdatedAt = Math.max(privTsA, privTsB);
+    var resolvedPrivate = false;
+    if (privTsA || privTsB) {
+      resolvedPrivate = privTsA >= privTsB ? Boolean(pA.isPrivate) : Boolean(pB.isPrivate);
+    } else if (pWinner && pWinner.isPrivate !== undefined) {
+      resolvedPrivate = Boolean(pWinner.isPrivate);
+    } else {
+      resolvedPrivate = Boolean(pA.isPrivate || pB.isPrivate);
+    }
     var profile = Object.assign({}, pB, pA, pWinner, {
       registered: Boolean(pA.registered || pB.registered),
       userId: pA.userId || pB.userId || '',
-      registeredAt: Math.min(Number(pA.registeredAt || Infinity), Number(pB.registeredAt || Infinity))
+      registeredAt: Math.min(Number(pA.registeredAt || Infinity), Number(pB.registeredAt || Infinity)),
+      isPrivate: resolvedPrivate,
+      isPrivateUpdatedAt: privUpdatedAt
     });
     if (!Number.isFinite(profile.registeredAt)) profile.registeredAt = 0;
 
@@ -565,7 +580,7 @@
           deviceId: cfg.deviceId || 'dev_and_fallback',
           platform: 'android',
           deviceName: cfg.deviceName || 'دستگاه اندروید',
-          appVersion: cfg.appVersion || '5.2'
+          appVersion: cfg.appVersion || '5.3'
         };
       } catch (e) {}
     }
@@ -589,7 +604,7 @@
       deviceId: devId,
       platform: isApple ? 'ios' : 'web',
       deviceName: devName,
-      appVersion: '5.2-pwa'
+      appVersion: '5.3-pwa'
     };
   }
 
@@ -1635,7 +1650,7 @@
       return;
     }
     if (_hooks && _hooks.saveFile) {
-      _hooks.saveFile('SmartTestSheet-PreMigration-Backup.json', raw);
+      _hooks.saveFile('PAGSmartSheet-PreMigration-Backup.json', raw);
       if (_hooks.toast) _hooks.toast('فایل پشتیبان پیش از همگام‌سازی ذخیره شد ✓', 'ok');
     }
   }
@@ -2074,12 +2089,34 @@
     }
   };
 
+  async function setPrivacy(isPrivate) {
+    var nextVal = Boolean(isPrivate);
+    if (state.account) {
+      state.account = Object.assign({}, state.account, { isPrivate: nextVal });
+    }
+    if (!state.sessionToken) return { ok: false, offline: true };
+    try {
+      var res = await apiCall('POST', '/v1/auth/privacy', { isPrivate: nextVal });
+      if (res.ok && res.data && res.data.ok) {
+        if (res.data.account) {
+          state.account = Object.assign({}, state.account || {}, res.data.account);
+          await persistSession(state.sessionToken, state.expiresAt, state.account, null);
+        }
+        return { ok: true, isPrivate: nextVal };
+      }
+      return { ok: false, error: (res.data && res.data.error) || 'خطا در ثبت حریم خصوصی' };
+    } catch (e) {
+      return { ok: false, offline: true };
+    }
+  }
+
   var ACCOUNT_SYNC = {
     state: state,
     init: init,
     onLocalDbChanged: onLocalDbChanged,
     onAppResume: onAppResume,
     syncNow: syncNow,
+    setPrivacy: setPrivacy,
     register: register,
     login: login,
     logout: logout,

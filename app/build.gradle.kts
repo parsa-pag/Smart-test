@@ -11,8 +11,8 @@ android {
         applicationId = "com.smarttestsheet.app2"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 7
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "5.2"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 8
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "5.3"
 
         buildConfigField("String", "GITHUB_REPO_OWNER", "\"parsa-pag\"")
         buildConfigField("String", "GITHUB_REPO_NAME", "\"Smart-test\"")

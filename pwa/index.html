@@ -7,11 +7,11 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="برگه تست هوشمند" />
+  <meta name="apple-mobile-web-app-title" content="PAG Smart Sheet" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <title>برگه تست هوشمند</title>
+  <title>PAG Smart Sheet</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -112,7 +112,7 @@ button:active { transform: scale(0.96); }
 .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar-left { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .app-logo {
-  width: 36px; height: 36px;
+  width: 38px; height: 38px;
   border-radius: 12px;
   background: var(--accent-bg);
   color: var(--accent-text);
@@ -120,7 +120,11 @@ button:active { transform: scale(0.96); }
   display: flex; align-items: center; justify-content: center;
   overflow: hidden; flex-shrink: 0;
 }
-.app-logo img { width: 100%; height: 100%; object-fit: cover; }
+.app-logo.default-brand {
+  background: transparent;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+.app-logo img { width: 100%; height: 100%; object-fit: contain; }
 .app-brand { min-width: 0; }
 .app-brand h1 { font-size: 15px; font-weight: 900; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-brand small { display: block; font-size: 11px; color: var(--text-3); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1039,6 +1043,73 @@ button:active { transform: scale(0.96); }
 .u-day-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
 .u-day-bar { width: 100%; max-width: 24px; border-radius: 8px 8px 4px 4px; background: var(--accent-bg); min-height: 4px; }
 
+/* Privacy Mode & Per-Task Statistical Exclusion Controls */
+.privacy-toggle-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 13px; border-radius: 16px;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  margin-bottom: 10px;
+}
+.privacy-toggle-box.is-private {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.10);
+}
+.privacy-lock-card {
+  text-align: center;
+  padding: 28px 18px;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1.5px solid rgba(245, 158, 11, 0.40);
+  box-shadow: var(--shadow);
+  margin-top: 10px;
+}
+.privacy-lock-ic {
+  width: 64px; height: 64px;
+  margin: 0 auto 12px;
+  border-radius: 20px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 30px;
+}
+.privacy-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 800;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.40);
+  color: #fbbf24;
+}
+.task-stat-opts {
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  margin-bottom: 14px;
+}
+.task-opt-row {
+  display: flex; align-items: flex-start; gap: 10px;
+  min-height: 48px;
+  padding: 7px 6px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.16s;
+}
+.task-opt-row:hover { background: var(--surface-hover); }
+.task-opt-row input[type="checkbox"] {
+  width: 19px; height: 19px; margin-top: 2px; flex-shrink: 0;
+  accent-color: var(--accent); cursor: pointer;
+}
+.task-opt-row b { display: block; font-size: 12.8px; font-weight: 800; line-height: 1.4; }
+.task-opt-row small { display: block; font-size: 11px; color: var(--text-3); line-height: 1.5; margin-top: 1px; }
+.task-stat-tag {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 800;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  color: var(--text-2);
+}
+
 /* Print Area */
 #printRoot { display: none; }
 @media print {
@@ -1063,9 +1134,9 @@ button:active { transform: scale(0.96); }
       <button class="icon-btn" onclick="APP.openDrawer()" aria-label="منو">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
       </button>
-      <div id="brandLogo" class="app-logo"></div>
+      <div id="brandLogo" class="app-logo default-brand"></div>
       <div class="app-brand">
-        <h1 id="brandTitle">برگه تست هوشمند</h1>
+        <h1 id="brandTitle">PAG Smart Sheet</h1>
         <small>برنامه‌ریزی، آزمون و تحلیل مطالعه</small>
       </div>
     </div>
@@ -1389,7 +1460,7 @@ function makeDefaultDB() {
   return {
     version: 5,
     settings: {
-      name: 'برگه تست هوشمند',
+      name: 'PAG Smart Sheet',
       logo: '',
       theme: 'midnight',
       custom: { bg: '#0f172a', accent: '#38bdf8', light: false },
@@ -1421,7 +1492,9 @@ function makeDefaultDB() {
       registered: false,
       registeredAt: 0,
       lastSyncedAt: 0,
-      syncState: 'idle'
+      syncState: 'idle',
+      isPrivate: false,
+      isPrivateUpdatedAt: 0
     },
     communityCache: {
       updatedAt: 0,
@@ -1446,30 +1519,54 @@ function loadLegacy(key, fallback) {
   try { const r = readRawKV(key); return r ? JSON.parse(r) : fallback; } catch(e) { return fallback; }
 }
 
+function normalizeLoadedTask(t) {
+  if (!t || typeof t !== 'object') return t;
+  return {
+    ...t,
+    excludeFromStats: !!t.excludeFromStats,
+    excludeFromStudyTime: !!t.excludeFromStudyTime
+  };
+}
+function normalizeLoadedDB(p, def) {
+  const mergedSettings = {
+    ...def.settings,
+    ...(p.settings || {}),
+    custom: { ...def.settings.custom, ...((p.settings || {}).custom || {}) },
+    reminders: { ...((p.settings || {}).reminders || {}) }
+  };
+  if (mergedSettings.name === 'برگه تست هوشمند') {
+    mergedSettings.name = 'PAG Smart Sheet';
+  }
+  const mergedProfile = { ...def.profile, ...(p.profile || {}) };
+  mergedProfile.isPrivate = !!mergedProfile.isPrivate;
+  mergedProfile.isPrivateUpdatedAt = Number(mergedProfile.isPrivateUpdatedAt || 0);
+  return {
+    ...def,
+    ...p,
+    settings: mergedSettings,
+    activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
+    profile: mergedProfile,
+    communityCache: {
+      updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
+      users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
+    },
+    ui: { collapsed: {}, ...(p.ui || {}) },
+    meta: { rvDone: 0, fcDone: 0, drafts: {}, ...(p.meta || {}) },
+    categories: Array.isArray(p.categories) ? p.categories : [],
+    tasks: Array.isArray(p.tasks) ? p.tasks.map(normalizeLoadedTask) : [],
+    sessions: Array.isArray(p.sessions) ? p.sessions : [],
+    exams: Array.isArray(p.exams) ? p.exams : [],
+    cards: Array.isArray(p.cards) ? p.cards : []
+  };
+}
+
 function loadDB() {
   const def = makeDefaultDB();
   try {
     const raw = readRawKV(DB_KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      return {
-        ...def,
-        ...p,
-        settings: { ...def.settings, ...(p.settings || {}), custom: { ...def.settings.custom, ...((p.settings||{}).custom || {}) }, reminders: { ...((p.settings||{}).reminders || {}) } },
-        activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
-        profile: { ...def.profile, ...(p.profile || {}) },
-        communityCache: {
-          updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
-          users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
-        },
-        ui: { collapsed: {}, ...(p.ui || {}) },
-        meta: { rvDone: 0, fcDone: 0, drafts: {}, ...(p.meta || {}) },
-        categories: Array.isArray(p.categories) ? p.categories : [],
-        tasks: Array.isArray(p.tasks) ? p.tasks : [],
-        sessions: Array.isArray(p.sessions) ? p.sessions : [],
-        exams: Array.isArray(p.exams) ? p.exams : [],
-        cards: Array.isArray(p.cards) ? p.cards : []
-      };
+      return normalizeLoadedDB(p, def);
     }
   } catch(e) {}
 
@@ -1482,7 +1579,7 @@ function loadDB() {
   const oldEx  = loadLegacy('smart_answer_sheet_pro_v1', null);
 
   if (oldSet) {
-    if (oldSet.name) def.settings.name = oldSet.name;
+    if (oldSet.name) def.settings.name = (oldSet.name === 'برگه تست هوشمند' ? 'PAG Smart Sheet' : oldSet.name);
     if (oldSet.logo) def.settings.logo = oldSet.logo;
     if (oldSet.theme && (THEMES[oldSet.theme] || oldSet.theme === 'custom')) def.settings.theme = oldSet.theme;
     if (oldSet.custom) def.settings.custom = { bg: oldSet.custom.bg || '#0f172a', accent: oldSet.custom.a || '#38bdf8', light: !!oldSet.custom.L };
@@ -1670,15 +1767,15 @@ const NB = {
           msg = 'تاریخ آزمون اصلی را در تنظیمات وارد کن ⏳';
         }
       }
-      abCall('scheduleDaily', id, hh || 9, mm || 0, DB.settings.name || 'برگه تست هوشمند', msg);
+      abCall('scheduleDaily', id, hh || 9, mm || 0, DB.settings.name || 'PAG Smart Sheet', msg);
     });
   },
   syncWidget() {
     const tk = dateKey();
-    const list = dayTasks(tk);
+    const list = getStatVisibleTasks(dayTasks(tk));
     const p = Math.round(calcCompletionPct(list));
     const payload = JSON.stringify({
-      n: DB.settings.name || 'برگه تست هوشمند',
+      n: DB.settings.name || 'PAG Smart Sheet',
       p: p,
       ps: fa(p) + '٪',
       ds: `${fa(list.filter(t => t.done).length)}/${fa(list.length)} کار امروز`,
@@ -1748,17 +1845,30 @@ const COMMUNITY = {
     const p = DB.profile;
     const uidStr = COMMUNITY.ensureUserId();
     const now = Date.now();
+    if (p.isPrivate) {
+      return {
+        schemaVersion: 2,
+        userId: uidStr,
+        isPrivate: true,
+        displayName: String(p.displayName || '').trim().slice(0, 48),
+        avatar: String(p.avatar || '🎓').slice(0, 6),
+        registeredAt: p.registeredAt || now,
+        updatedAt: now
+      };
+    }
+
     const tk = dateKey();
     const evs = allStudyEvents();
     const g = calcGamification();
     const ws = weekSummary(0);
     const liveSec = Math.round(liveFocusSec());
     const todaySec = Math.round(dayStudySec(tk));
-    const studyingNow = !!(DB.focus && DB.focus.phase === 'work' && !DB.focus.isPaused);
-    const activeFocusTask = (studyingNow && DB.focus.taskId) ? DB.tasks.find(x => x.id === DB.focus.taskId) : null;
+    const rawStudying = !!(DB.focus && DB.focus.phase === 'work' && !DB.focus.isPaused);
+    const activeFocusTask = (rawStudying && DB.focus.taskId) ? getTaskById(DB.focus.taskId) : null;
+    const studyingNow = rawStudying && !isTaskExcludedFromStats(activeFocusTask);
     const studyingTitle = studyingNow ? String((activeFocusTask && activeFocusTask.title) || 'مطالعه آزاد').slice(0, 48) : '';
 
-    // Peak study hours (top 3 golden hours)
+    // Peak study hours (top 3 golden hours, from countable study events)
     const hrBuckets = new Array(24).fill(0);
     evs.forEach(e => { if (e.hour >= 0 && e.hour < 24) hrBuckets[e.hour] += e.sec; });
     const peakHours = hrBuckets
@@ -1768,19 +1878,24 @@ const COMMUNITY = {
       .slice(0, 3)
       .map(x => x.h);
 
-    // Study style & method
-    let pomCount = 0, freeCount = 0, sessTotalSec = 0;
-    DB.sessions.forEach(s => {
+    // Study style & method (excluding tasks hidden from stats; study duration excludes excludeFromStudyTime)
+    const statVisibleSessions = DB.sessions.filter(s => !isSessionExcludedFromStats(s));
+    let pomCount = 0, freeCount = 0, sessTotalSec = 0, timeCountedSessions = 0;
+    statVisibleSessions.forEach(s => {
       if (s.mode === 'pom') pomCount++; else freeCount++;
-      sessTotalSec += (s.durationSec || 0);
+      if (!isSessionExcludedFromStudyTime(s)) {
+        sessTotalSec += (s.durationSec || 0);
+        timeCountedSessions++;
+      }
     });
-    const avgSessionMin = DB.sessions.length ? Math.round((sessTotalSec / DB.sessions.length) / 60) : 0;
+    const avgSessionMin = timeCountedSessions ? Math.round((sessTotalSec / timeCountedSessions) / 60) : 0;
 
-    // Activity breakdown
+    // Activity breakdown (excluding tasks hidden from stats)
+    const statVisibleTasks = getStatVisibleTasks(DB.tasks);
     const actCounts = { study: 0, test: 0, review: 0, exam: 0, sum: 0 };
-    DB.tasks.forEach(t => { if (actCounts[t.actType] !== undefined) actCounts[t.actType]++; });
+    statVisibleTasks.forEach(t => { if (actCounts[t.actType] !== undefined) actCounts[t.actType]++; });
 
-    // Subject breakdown (overall, today, and this week — including live timer)
+    // Subject breakdown (overall, today, and this week — including countable live timer)
     const secByCat = {};
     const todaySecByCat = {};
     const weekSecByCat = {};
@@ -1788,8 +1903,8 @@ const COMMUNITY = {
     evs.forEach(e => {
       const cid = e.catId || 0;
       secByCat[cid] = (secByCat[cid] || 0) + e.sec;
-      if (e.date === tk) todaySecByCat[cid] = (todaySecByCat[cid] || 0) + e.sec;
-      if (weekKeySet.has(e.date)) weekSecByCat[cid] = (weekSecByCat[cid] || 0) + e.sec;
+      if (e.date === tk || e.d === tk) todaySecByCat[cid] = (todaySecByCat[cid] || 0) + e.sec;
+      if (weekKeySet.has(e.date || e.d)) weekSecByCat[cid] = (weekSecByCat[cid] || 0) + e.sec;
     });
     if (liveSec > 0 && DB.focus) {
       const activeCid = DB.focus.catId || 0;
@@ -1820,11 +1935,11 @@ const COMMUNITY = {
     const todaySubjects = buildSubjList(todaySecByCat, true);
     const weekSubjects = buildSubjList(weekSecByCat, true);
 
-    // Last 7 days daily study (includes active live timer for today)
+    // Last 7 days daily study (includes countable active live timer for today)
     const daily7 = ws.days.map(d => ({
       d: d.key,
       name: d.name,
-      sec: Math.round(d.sec + (d.key === tk ? liveSec : 0))
+      sec: Math.round(d.sec)
     }));
 
     // Exam stats & reasons
@@ -1847,20 +1962,22 @@ const COMMUNITY = {
         mode: t.mode || 'time',
         from: t.from || '',
         to: t.to || '',
-        spent: Math.round(t.spent || 0),
+        spent: isTaskExcludedFromStudyTime(t) ? 0 : Math.round(t.spent || 0),
         testCount: t.testCount || 0,
         done: !!t.done,
-        date: t.date || ''
+        date: t.date || '',
+        excludeFromStats: false,
+        excludeFromStudyTime: !!t.excludeFromStudyTime
       };
     };
 
-    const todayList = dayTasks(tk).slice(0, 15).map(mapTask);
+    const todayList = getStatVisibleTasks(dayTasks(tk)).slice(0, 15).map(mapTask);
     const weekDaysList = weekDays(0).map((dk, idx) => ({
       date: dk,
       dayName: DAY_NAMES[idx],
-      tasks: dayTasks(dk).slice(0, 8).map(mapTask)
+      tasks: getStatVisibleTasks(dayTasks(dk)).slice(0, 8).map(mapTask)
     })).filter(d => d.tasks.length > 0);
-    const goalsList = weekGoals(0).slice(0, 12).map(mapTask);
+    const goalsList = getStatVisibleTasks(weekGoals(0)).slice(0, 12).map(mapTask);
 
     const recentExams = DB.exams.slice(0, 10).map(x => {
       const cat = getCategory(x.catId);
@@ -1878,8 +1995,9 @@ const COMMUNITY = {
     });
 
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       userId: uidStr,
+      isPrivate: false,
       displayName: String(p.displayName || '').trim().slice(0, 48),
       goal: String(p.goal || '').trim().slice(0, 56),
       avatar: String(p.avatar || '🎓').slice(0, 6),
@@ -1889,7 +2007,7 @@ const COMMUNITY = {
       studyingTitle,
       stats: {
         totalStudySec: Math.round(g.totalSec),
-        weekStudySec: Math.round(ws.totalSec + liveSec),
+        weekStudySec: Math.round(ws.totalSec),
         todayStudySec: todaySec,
         dailyGoalHours: DB.settings.dailyGoalHours || 4,
         streak: calcStreak(),
@@ -1899,10 +2017,10 @@ const COMMUNITY = {
         avgExamPct: examAvg,
         bestExamPct: bestExam,
         doneTasks: g.doneTasks,
-        totalTasks: DB.tasks.length,
+        totalTasks: statVisibleTasks.length,
         weekTaskPct: Math.round(ws.taskPct),
-        forestTrees: DB.sessions.filter(s => (s.durationSec || 0) >= 900).length,
-        sessionsCount: DB.sessions.length
+        forestTrees: statVisibleSessions.filter(s => !isSessionExcludedFromStudyTime(s) && (s.durationSec || 0) >= 900).length,
+        sessionsCount: statVisibleSessions.length
       },
       studyStyle: {
         preferredMode: pomCount > freeCount ? 'pom' : 'free',
@@ -1944,12 +2062,13 @@ const COMMUNITY = {
     if (DB.profile.registered && DB.profile.displayName) {
       const mine = COMMUNITY.buildMySnapshot();
       const prev = map.get(mine.userId);
-      if (!prev || mine.updatedAt >= (prev.updatedAt || 0)) {
+      if (!prev || mine.updatedAt >= (prev.updatedAt || 0) || Boolean(prev.isPrivate) !== Boolean(mine.isPrivate)) {
         map.set(mine.userId, mine);
       }
     }
     const arr = Array.from(map.values());
     const metric = u => {
+      if (u && u.isPrivate) return -1;
       const s = u.stats || {};
       if (UI.usersSort === 'week') return s.weekStudySec || 0;
       if (UI.usersSort === 'today') return s.todayStudySec || 0;
@@ -1957,6 +2076,7 @@ const COMMUNITY = {
       return s.totalStudySec || 0;
     };
     arr.sort((a, b) =>
+      ((a && a.isPrivate) ? 1 : 0) - ((b && b.isPrivate) ? 1 : 0) ||
       metric(b) - metric(a) ||
       ((b.stats && b.stats.totalStudySec) || 0) - ((a.stats && a.stats.totalStudySec) || 0) ||
       ((b.stats && b.stats.weekStudySec) || 0) - ((a.stats && a.stats.weekStudySec) || 0) ||
@@ -2207,14 +2327,16 @@ function applyTheme(id) {
 }
 
 function applyBrand() {
-  const name = DB.settings.name || 'برگه تست هوشمند';
+  const name = DB.settings.name || 'PAG Smart Sheet';
   $('#brandTitle').textContent = name;
   document.title = name;
   const logoEl = $('#brandLogo');
   if (DB.settings.logo) {
-    logoEl.innerHTML = `<img src="${DB.settings.logo}" alt="logo">`;
+    logoEl.classList.remove('default-brand');
+    logoEl.innerHTML = `<img src="${DB.settings.logo}" alt="${esc(name)}">`;
   } else {
-    logoEl.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="9" r="1.4" fill="currentColor"/><line x1="13" y1="9" x2="17" y2="9"/><circle cx="8.5" cy="15" r="1.4"/><line x1="13" y1="15" x2="17" y2="15"/></svg>`;
+    logoEl.classList.add('default-brand');
+    logoEl.innerHTML = `<img src="./logo.png" alt="PAG Smart Sheet">`;
   }
 }
 
@@ -2373,6 +2495,17 @@ function updateSoundStudioUI() {
 
 /* ==================== ANALYTICS & STUDY COMPUTATIONS ==================== */
 function getCategory(id) { return DB.categories.find(c => c.id === id) || null; }
+function getTaskById(taskId) {
+  const tid = Number(taskId);
+  if (!tid || !Array.isArray(DB.tasks)) return null;
+  return DB.tasks.find(x => x && Number(x.id) === tid) || null;
+}
+function isTaskExcludedFromStats(t) { return !!(t && t.excludeFromStats); }
+function isTaskExcludedFromStudyTime(t) { return !!(t && t.excludeFromStudyTime); }
+function isTaskTimeExcludedAnywhere(t) { return !!(t && (t.excludeFromStats || t.excludeFromStudyTime)); }
+function getStatVisibleTasks(list = DB.tasks) { return (Array.isArray(list) ? list : []).filter(t => !isTaskExcludedFromStats(t)); }
+function isSessionExcludedFromStats(s) { return !!(s && s.taskId && isTaskExcludedFromStats(getTaskById(s.taskId))); }
+function isSessionExcludedFromStudyTime(s) { return !!(s && s.taskId && isTaskTimeExcludedAnywhere(getTaskById(s.taskId))); }
 function dayTasks(k) { return DB.tasks.filter(t => t.kind === 'day' && t.date === k); }
 function weekGoals(offset=0) { return DB.tasks.filter(t => t.kind === 'goal' && t.date === weekStartKey(offset)); }
 function weekAllTasks(offset=0) {
@@ -2385,10 +2518,12 @@ function calcCompletionPct(list) {
 function allStudyEvents() {
   const out = [];
   DB.sessions.forEach(s => {
+    if (isSessionExcludedFromStudyTime(s)) return;
     const dt = new Date(s.startTs);
     out.push({ d: dateKey(dt), sec: s.durationSec || 0, catId: s.catId || 0, hour: dt.getHours() });
   });
   DB.tasks.forEach(t => {
+    if (isTaskTimeExcludedAnywhere(t)) return;
     if (t.done && t.mode === 'time' && t.doneDay) {
       out.push({ d: t.doneDay, sec: taskDurSec(t), catId: t.catId || 0, hour: Math.floor(timeToMin(t.from) / 60) % 24 });
     }
@@ -2398,12 +2533,18 @@ function allStudyEvents() {
   });
   return out;
 }
-function liveFocusSec() {
+function activeTaskElapsedSec() {
   const f = DB.focus;
   if (!f || f.phase !== 'work') return 0;
   const base = f.pausedElapsedSec || 0;
   if (f.isPaused) return base;
   return base + Math.max(0, (Date.now() - f.startedAt) / 1000);
+}
+function liveFocusSec() {
+  const f = DB.focus;
+  if (!f || f.phase !== 'work') return 0;
+  if (f.taskId && isTaskTimeExcludedAnywhere(getTaskById(f.taskId))) return 0;
+  return activeTaskElapsedSec();
 }
 function sumSecForDays(keys) {
   const set = new Set(keys);
@@ -2427,7 +2568,7 @@ function calcStreak() {
 }
 function calcGamification() {
   const totalSec = allStudyEvents().reduce((a, e) => a + e.sec, 0) + liveFocusSec();
-  const doneTasks = DB.tasks.filter(t => t.done).length;
+  const doneTasks = getStatVisibleTasks(DB.tasks).filter(t => t.done).length;
   const examCount = DB.exams.length;
   const xp = Math.floor(totalSec / 600) + doneTasks * 10 + examCount * 25 + (DB.meta.rvDone || 0) * 6 + (DB.meta.fcDone || 0) * 3;
   const level = Math.floor(Math.sqrt(xp / 45)) + 1;
@@ -2496,7 +2637,7 @@ function weekSummary(offset) {
     sec: evs.filter(e => e.d === k).reduce((a, e) => a + e.sec, 0) + (k === dateKey() ? liveFocusSec() : 0),
     tasks: dayTasks(k)
   }));
-  const tasks = weekAllTasks(offset);
+  const tasks = getStatVisibleTasks(weekAllTasks(offset));
   const doneCount = tasks.filter(t => t.done).length;
   const exams = DB.exams.filter(ex => set.has(dateKey(ex.ts)));
   const avgPct = exams.length ? exams.reduce((a, x) => a + x.percent, 0) / exams.length : null;
@@ -2504,7 +2645,7 @@ function weekSummary(offset) {
   evs.forEach(e => { byCat[e.catId] = (byCat[e.catId] || 0) + e.sec; });
   const reasons = { k: 0, c: 0, t: 0 };
   exams.forEach(ex => Object.values(ex.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
-  const forestCount = DB.sessions.filter(s => set.has(dateKey(s.startTs)) && s.durationSec >= 900).length;
+  const forestCount = DB.sessions.filter(s => set.has(dateKey(s.startTs)) && !isSessionExcludedFromStats(s) && !isSessionExcludedFromStudyTime(s) && s.durationSec >= 900).length;
   const totalSec = days.reduce((a, d) => a + d.sec, 0);
   return { ds, days, totalSec, tasks, doneCount, taskPct: calcCompletionPct(tasks), exams, avgPct, byCat, reasons, forestCount };
 }
@@ -2938,6 +3079,8 @@ function renderTodayTab() {
   const goalPct = Math.min(100, (todaySec / ((DB.settings.dailyGoalHours || 4) * 3600)) * 100);
   const tList = dayTasks(tk);
   const wList = weekAllTasks(0);
+  const tStatList = getStatVisibleTasks(tList);
+  const wStatList = getStatVisibleTasks(wList);
   const st = calcGamification();
   const streak = calcStreak();
   const dueRev = getDueHardQuestions();
@@ -2976,7 +3119,7 @@ function renderTodayTab() {
       </div>`;
   } else if (f.phase === 'work') {
     const task = f.taskId ? DB.tasks.find(x => x.id === f.taskId) : null;
-    const elapsed = liveFocusSec();
+    const elapsed = activeTaskElapsedSec();
     const displaySec = f.isPom
       ? Math.max(0, (f.isPaused ? (f.pomRemainingMs || 0) : (f.endAt - Date.now())) / 1000)
       : elapsed;
@@ -3074,8 +3217,8 @@ function renderTodayTab() {
       </div>
       <div class="rings-row">
         ${svgRing(goalPct, 'هدف امروز', '#22c55e')}
-        ${svgRing(calcCompletionPct(tList), 'برنامه روزانه', 'var(--accent)')}
-        ${svgRing(calcCompletionPct(wList), 'برنامه هفتگی', '#f59e0b')}
+        ${svgRing(calcCompletionPct(tStatList), 'برنامه روزانه', 'var(--accent)')}
+        ${svgRing(calcCompletionPct(wStatList), 'برنامه هفتگی', '#f59e0b')}
       </div>
     </div>
 
@@ -3091,7 +3234,7 @@ function renderTodayTab() {
 
     <div class="card">
       <div class="card-title">
-        <h3>☑️ کارهای امروز <span class="xs muted">(${fa(tList.filter(t => t.done).length)}/${fa(tList.length)})</span></h3>
+        <h3>☑️ کارهای امروز <span class="xs muted">(${fa(tStatList.filter(t => t.done).length)}/${fa(tStatList.length)})</span></h3>
         <button class="btn btn-xs btn-primary" onclick="APP.openTaskModal('${tk}', 0)">＋ افزودن</button>
       </div>
       ${tList.length ? tList.map(t => renderTaskRow(t, false)).join('') : '<div class="empty-box">برنامه‌ای برای امروز ثبت نشده است. با دکمه «＋ افزودن» شروع کن!</div>'}
@@ -3106,7 +3249,7 @@ function renderTaskRow(t, allowSelect) {
   const isSel = allowSelect && UI.planSelectMode;
   const checked = isSel ? UI.planPicked.has(t.id) : t.done;
   const isRunning = DB.focus && DB.focus.phase === 'work' && DB.focus.taskId === t.id;
-  const liveSpent = (t.spent || 0) + (isRunning ? liveFocusSec() : 0);
+  const liveSpent = (t.spent || 0) + (isRunning ? activeTaskElapsedSec() : 0);
 
   return `
     <div class="task-row ${t.done ? 'done' : ''}">
@@ -3119,6 +3262,8 @@ function renderTaskRow(t, allowSelect) {
           ${cat ? `<span>• ${esc(cat.name)}</span>` : ''}
           ${t.testCount ? `<span>• ${fa(t.testCount)} تست</span>` : ''}
           ${t.repeatWeekly ? `<span>• 🔁 هفتگی</span>` : ''}
+          ${t.excludeFromStats ? `<span class="task-stat-tag">🚫 بدون آمار</span>` : ''}
+          ${t.excludeFromStudyTime ? `<span class="task-stat-tag">⏱ بدون احتساب زمان</span>` : ''}
         </div>
       </div>
       ${!isSel && t.mode === 'live' && !t.done ? `
@@ -3810,16 +3955,18 @@ function renderUsersTab() {
   }
 
   const allUsers = COMMUNITY.getMergedUsers();
+  const publicUsers = allUsers.filter(u => !u.isPrivate);
   const p = DB.profile;
-  const myRankIdx = p.registered ? allUsers.findIndex(u => u.userId === p.userId) : -1;
-  const totalCommunitySec = allUsers.reduce((acc, u) => acc + ((u.stats && u.stats.totalStudySec) || 0), 0);
+  const myRankIdx = (p.registered && !p.isPrivate) ? publicUsers.findIndex(u => u.userId === p.userId) : -1;
+  const totalCommunitySec = publicUsers.reduce((acc, u) => acc + ((u.stats && u.stats.totalStudySec) || 0), 0);
   const onlineNowCount = allUsers.filter(isUserRecentlyOnline).length;
-  const top3 = allUsers.slice(0, 3);
+  const top3 = publicUsers.slice(0, 3);
   const podiumOrder = top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3;
   const podiumRanks = top3.length === 3 ? [2, 1, 3] : top3.map((_, i) => i + 1);
 
   const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
   const fmtMetric = u => {
+    if (u && u.isPrivate) return '🔒 خصوصی';
     const s = u.stats || {};
     if (UI.usersSort === 'week') return formatDurationShort(s.weekStudySec || 0);
     if (UI.usersSort === 'today') return formatDurationShort(s.todayStudySec || 0);
@@ -3849,7 +3996,7 @@ function renderUsersTab() {
       <div class="row-between" style="margin-bottom:10px">
         <div>
           <b style="font-size:16px">🏆 جدول رتبه‌بندی و گزارش کاربران</b>
-          <div class="xs sec-text" style="margin-top:2px">رتبه‌بندی آنلاین بر اساس بیشترین ساعت مطالعه • ذخیره روی گیت‌هاب</div>
+          <div class="xs sec-text" style="margin-top:2px">رتبه‌بندی آنلاین بر اساس بیشترین ساعت مطالعه</div>
         </div>
         <button class="btn btn-xs btn-soft" onclick="APP.refreshUsers()" ${UI.usersLoading ? 'disabled' : ''}>
           ${UI.usersLoading ? '⏳ ...' : '🔄 بروزرسانی'}
@@ -3859,7 +4006,7 @@ function renderUsersTab() {
       <div class="grid-3" style="margin-bottom:10px">
         <div class="stat-box"><strong class="num">${fa(allUsers.length)}</strong><small>کاربر ثبت‌نامی</small></div>
         <div class="stat-box"><strong class="num" style="color:var(--accent)">${formatDurationShort(totalCommunitySec)}</strong><small>مجموع کل مطالعه</small></div>
-        <div class="stat-box"><strong class="num" style="color:#22c55e">${myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount)}</strong><small>${myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر'}</small></div>
+        <div class="stat-box"><strong class="num" style="color:${p.isPrivate ? '#fbbf24' : '#22c55e'}">${p.isPrivate ? '🔒 خصوصی' : (myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount))}</strong><small>${p.isPrivate ? 'حالت پروفایل تو' : (myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر')}</small></div>
       </div>
 
       ${top3.length > 0 ? `
@@ -3880,7 +4027,7 @@ function renderUsersTab() {
         </div>
       ` : `
         <div class="empty-box" style="margin-top:8px">
-          ${UI.usersLoading ? '⏳ در حال دریافت لیست آنلاین کاربران از گیت‌هاب...' : 'اولین نفری باش که اسمت را ثبت می‌کنی و صدر جدول را می‌گیری! 🚀'}
+          ${UI.usersLoading ? '⏳ در حال دریافت لیست آنلاین کاربران...' : (allUsers.length ? 'کاربران عمومی در جدول نمایش داده می‌شوند.' : 'اولین نفری باش که اسمت را ثبت می‌کنی و صدر جدول را می‌گیری! 🚀')}
         </div>
       `}
     </div>
@@ -3889,7 +4036,10 @@ function renderUsersTab() {
     <div class="card">
       <div class="card-title">
         <h3>${p.registered ? `${esc(p.avatar || '🎓')} پروفایل من: ${esc(p.displayName)}` : '✨ ثبت نام در لیست کاربران'}</h3>
-        ${syncStatusPill}
+        <div class="row" style="gap:5px;flex-wrap:wrap">
+          ${p.isPrivate ? '<span class="privacy-pill">🔒 خصوصی</span>' : ''}
+          ${syncStatusPill}
+        </div>
       </div>
       ${p.registered ? `
         <p class="xs sec-text" style="margin-bottom:4px">
@@ -3897,6 +4047,20 @@ function renderUsersTab() {
           ${p.lastSyncedAt ? `آخرین همگام‌سازی: <b>${fmtRelTime(p.lastSyncedAt)}</b>` : 'در انتظار اولین همگام‌سازی خودکار...'}
         </p>
         <p class="xs muted" style="margin-bottom:10px">⏱ همگام‌سازی خودکار تایمر و آمار هر ۲۰ دقیقه (و پس از پایان هر مطالعه/آزمون) فعال است.</p>
+        <div class="privacy-toggle-box ${p.isPrivate ? 'is-private' : ''}">
+          <div style="flex:1;min-width:0">
+            <b class="small" style="display:block">🔒 خصوصی کردن صفحه پروفایل</b>
+            <small class="xs muted" style="display:block;line-height:1.55;margin-top:2px">
+              ${p.isPrivate
+                ? 'پروفایل شما خصوصی است؛ هیچ آمار، ساعت مطالعه، نمودار یا برنامه‌ای برای دیگران نمایش داده نمی‌شود.'
+                : 'در حالت خصوصی، دیگران آمار، ساعت مطالعه و برنامه درسی شما را نمی‌بینند و فقط خودتان به آمار شخصی دسترسی دارید.'}
+            </small>
+          </div>
+          <label class="sw-wrap">
+            <input id="profilePrivacyToggle" type="checkbox" ${p.isPrivate ? 'checked' : ''} onchange="APP.toggleProfilePrivacy(this.checked)" aria-label="خصوصی کردن صفحه پروفایل">
+            <span class="sw-track"></span>
+          </label>
+        </div>
         <div class="grid-3">
           <button class="btn btn-sm btn-primary" onclick="APP.syncMyProfile()" ${UI.usersSyncing ? 'disabled' : ''}>${UI.usersSyncing ? '⏳ در حال ارسال...' : '☁️ همگام‌سازی'}</button>
           <button class="btn btn-sm btn-soft" onclick="APP.openUserDetail('${esc(p.userId)}')">👁 صفحه من</button>
@@ -3945,12 +4109,13 @@ function renderUsersTab() {
 
 function renderUsersListInner(allUsers) {
   const list = allUsers || COMMUNITY.getMergedUsers();
+  const publicList = list.filter(u => !u.isPrivate);
   const q = (UI.usersSearch || '').trim().toLowerCase();
   const filtered = q
     ? list.filter(u =>
         String(u.displayName || '').toLowerCase().includes(q) ||
-        String(u.goal || '').toLowerCase().includes(q) ||
-        String(u.bio || '').toLowerCase().includes(q))
+        (!u.isPrivate && String(u.goal || '').toLowerCase().includes(q)) ||
+        (!u.isPrivate && String(u.bio || '').toLowerCase().includes(q)))
     : list;
   const p = DB.profile;
   const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
@@ -3967,11 +4132,30 @@ function renderUsersListInner(allUsers) {
       <span class="xs muted">مرتب‌شده بر اساس ${metricLabel}</span>
     </div>
     ${filtered.length ? filtered.map(u => {
-      const rank = list.findIndex(x => x.userId === u.userId) + 1;
+      const isMe = p.registered && u.userId === p.userId;
+      if (u.isPrivate) {
+        return `
+          <button class="user-row-card ${isMe ? 'is-me' : ''}" onclick="APP.openUserDetail('${esc(u.userId)}')">
+            <div class="user-rank-badge" title="پروفایل خصوصی">🔒</div>
+            <div class="user-avatar">${esc(u.avatar || '🎓')}</div>
+            <div style="flex:1;min-width:0">
+              <div class="row" style="gap:4px">
+                <b style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.displayName)}</b>
+                ${isMe ? '<span class="user-me-tag">من</span>' : ''}
+                <span class="privacy-pill">خصوصی</span>
+              </div>
+              <div class="xs muted" style="margin-top:3px">صفحه این کاربر خصوصی است.</div>
+            </div>
+            <div style="text-align:left;flex-shrink:0">
+              <div class="xs" style="font-weight:800;color:#fbbf24">🔒 قفل</div>
+              <div class="xs muted">جزئیات ‹</div>
+            </div>
+          </button>`;
+      }
+      const rank = publicList.findIndex(x => x.userId === u.userId) + 1;
       const rkCls = rank === 1 ? 'r1' : rank === 2 ? 'r2' : rank === 3 ? 'r3' : '';
       const s = u.stats || {};
       const st = u.studyStyle || {};
-      const isMe = p.registered && u.userId === p.userId;
       const online = isUserRecentlyOnline(u);
       const activeStudy = !!(u.studyingNow && u.updatedAt && (Date.now() - u.updatedAt) < 25 * 60 * 1000);
       const topSubj = (st.subjects && st.subjects[0]) ? st.subjects[0].name : '';
@@ -4008,12 +4192,56 @@ function renderUsersListInner(allUsers) {
 
 function renderUserDetailView(userId) {
   const allUsers = COMMUNITY.getMergedUsers();
-  const rank = allUsers.findIndex(u => u.userId === userId) + 1;
-  const u = allUsers[rank - 1];
+  const u = allUsers.find(x => x.userId === userId);
   if (!u) {
     return subHeader('👤 پروفایل کاربر', '', 'APP.backToUsersList()') +
       '<div class="empty-box">اطلاعات این کاربر یافت نشد.</div>';
   }
+  const isMe = DB.profile.registered && DB.profile.userId === u.userId;
+
+  if (u.isPrivate) {
+    return subHeader(
+      `👤 ${esc(u.displayName)}`,
+      isMe ? `<button class="btn btn-xs btn-soft" onclick="APP.toggleProfilePrivacy(false)">🔓 عمومی‌سازی</button>` : `<span class="privacy-pill">🔒 خصوصی</span>`,
+      'APP.backToUsersList()'
+    ) + `
+      <div class="card-hero">
+        <div class="row" style="gap:12px">
+          <div class="user-avatar" style="width:54px;height:54px;font-size:28px;border-radius:16px">
+            ${esc(u.avatar || '🎓')}
+          </div>
+          <div style="flex:1;min-width:0">
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <b style="font-size:16.5px">${esc(u.displayName)}</b>
+              <span class="privacy-pill">🔒 پروفایل خصوصی</span>
+            </div>
+            <div class="xs muted" style="margin-top:4px">${isMe ? 'صفحه شما برای سایر کاربران قفل است.' : 'نمایش اطلاعات عمومی محدود شده است.'}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="privacy-lock-card">
+        <div class="privacy-lock-ic">🔒</div>
+        <b style="display:block;font-size:16px;margin-bottom:8px">صفحه این کاربر خصوصی است.</b>
+        <p class="xs sec-text" style="max-width:360px;margin:0 auto;line-height:1.85">
+          ${isMe
+            ? 'سایر کاربران هنگام بازدید از پروفایل شما فقط همین پیام قفل را می‌بینند و به ساعت مطالعه، آمارها، نمودارها و برنامه‌های شما دسترسی ندارند. آمار شخصی خودتان همچنان در تب امروز و آمار در دسترس است.'
+            : 'این کاربر نمایش آمار، ساعت مطالعه، نمودارهای پیشرفت، برنامه درسی و نتایج آزمون‌های خود را برای دیگران خصوصی کرده است.'}
+        </p>
+        ${isMe ? `
+          <div class="grid-2" style="margin-top:16px;gap:8px">
+            <button class="btn btn-sm btn-primary" onclick="APP.goTab('stats')">📈 آمار شخصی من</button>
+            <button class="btn btn-sm btn-soft" onclick="APP.toggleProfilePrivacy(false)">🌐 تبدیل به پروفایل عمومی</button>
+          </div>
+        ` : `
+          <button class="btn btn-sm btn-soft" style="margin-top:16px" onclick="APP.backToUsersList()">بازگشت به لیست کاربران</button>
+        `}
+      </div>
+    `;
+  }
+
+  const publicUsers = allUsers.filter(x => !x.isPrivate);
+  const rank = publicUsers.findIndex(x => x.userId === userId) + 1;
 
   const s = u.stats || {};
   const st = u.studyStyle || {};
@@ -4025,7 +4253,6 @@ function renderUserDetailView(userId) {
   const weekDaysArr = Array.isArray(sch.weekDays) ? sch.weekDays : [];
   const weekGoalsArr = Array.isArray(sch.weekGoals) ? sch.weekGoals : [];
   const recentExams = Array.isArray(u.recentExams) ? u.recentExams : [];
-  const isMe = DB.profile.registered && DB.profile.userId === u.userId;
   const studyingLive = !!(u.studyingNow && (Date.now() - (u.updatedAt || 0) < 25 * 60 * 1000));
 
   const todayDateStr = sch.todayDate || dateKey();
@@ -4135,7 +4362,7 @@ function renderUserDetailView(userId) {
             <span style="font-size:15px">${t.done ? '✅' : '⬜'}</span>
             <div class="task-tx">
               <b>${t.catName ? `<i class="cat-dot" style="background:${safeColor(t.catColor, '#94a3b8')}"></i>` : ''}${esc(t.title)}</b>
-              <small>${t.catName ? esc(t.catName) + ' • ' : ''}${t.mode === 'time' ? `${fa(t.from)} تا ${fa(t.to)}` : `زمان ثبت‌شده: ${fmtHMS(t.spent || 0)}`}${t.testCount ? ` • ${fa(t.testCount)} تست` : ''}</small>
+              <small>${t.catName ? esc(t.catName) + ' • ' : ''}${t.mode === 'time' ? `${fa(t.from)} تا ${fa(t.to)}` : (t.excludeFromStudyTime ? '⏱ بدون احتساب زمان' : `زمان ثبت‌شده: ${fmtHMS(t.spent || 0)}`)}${t.testCount ? ` • ${fa(t.testCount)} تست` : ''}</small>
               ${t.desc ? `<small style="opacity:.85">${esc(t.desc)}</small>` : ''}
             </div>
           </div>`).join('') : '<div class="xs muted">برای امروز برنامه‌ای ثبت نشده است.</div>'}
@@ -4501,7 +4728,7 @@ function buildWeeklyReportPaperHtml(offset) {
   const prevTaskPct = b.tasks.length ? b.taskPct : null;
   return `
     <h2>📚 گزارش عملکرد هفتگی مطالعه</h2>
-    <div style="color:#475569">${fmtJalali(a.ds[0])} تا ${fmtJalali(a.ds[6])} • ${esc(DB.settings.name || 'برگه تست هوشمند')}</div>
+    <div style="color:#475569">${fmtJalali(a.ds[0])} تا ${fmtJalali(a.ds[6])} • ${esc(DB.settings.name || 'PAG Smart Sheet')}</div>
     <h4>خلاصه و درصد رشد نسبت به هفته قبل</h4>
     <div class="pk-grid">
       <div class="pk"><b>${formatDurationLong(a.totalSec)}</b>مجموع مطالعه ${growthTag(a.totalSec, b.totalSec, false)}</div>
@@ -4514,7 +4741,7 @@ function buildWeeklyReportPaperHtml(offset) {
     <h4>ساعت مطالعه به تفکیک درس</h4>
     ${subjList.length ? subjList.map(c => `<div>• <b>${esc(c.name)}:</b> ${formatDurationLong(a.byCat[c.id])}</div>`).join('') : '<div>موردی ثبت نشده است.</div>'}
     <h4>گزارش کارهای هفته</h4>
-    ${a.days.map(d => d.tasks.length ? `<div><b>${d.name} (${fmtJalali(d.key)}):</b> ${d.tasks.map(t => (t.done ? '✅ ' : '⬜ ') + esc(t.title)).join('، ')}</div>` : '').join('') || '<div>برنامه‌ای ثبت نشده است.</div>'}
+    ${a.days.map(d => { const vt = getStatVisibleTasks(d.tasks); return vt.length ? `<div><b>${d.name} (${fmtJalali(d.key)}):</b> ${vt.map(t => (t.done ? '✅ ' : '⬜ ') + esc(t.title)).join('، ')}</div>` : ''; }).join('') || '<div>برنامه‌ای ثبت نشده است.</div>'}
     <h4>آزمون‌های ثبت‌شده این هفته</h4>
     ${a.exams.length ? a.exams.map(x => `<div>• <b>${esc(x.title || `آزمون ${fa(x.count)} سوالی`)}:</b> ${fmtPct(x.percent)} (${fa(x.correct)} صحیح، ${fa(x.wrong)} غلط، ${fa(x.blank)} نزده)</div>`).join('') : '<div>آزمونی ثبت نشده است.</div>'}
     ${(a.reasons.k + a.reasons.c + a.reasons.t) > 0 ? `<h4>تحلیل دلیل غلط‌ها</h4><div>ندانستم: ${fa(a.reasons.k)} • بی‌دقتی: ${fa(a.reasons.c)} • کمبود زمان: ${fa(a.reasons.t)}</div>` : ''}
@@ -4646,13 +4873,13 @@ function renderSettingsView() {
         <button class="btn btn-soft" onclick="APP.openBackupPicker()">⬆️ بازیابی فایل</button>
       </div>
       <input id="backupFileIn" type="file" accept=".json,application/json,text/plain,*/*" hidden onchange="APP.importBackup(this)">
-      <button class="btn btn-soft btn-full" onclick="APP.downloadSelfHtml()">🌐 دانلود فایل HTML مستقل برنامه (v5 Pro)</button>
+      <button class="btn btn-soft btn-full" onclick="APP.downloadSelfHtml()">🌐 دانلود فایل HTML مستقل برنامه</button>
     </div>
 
     <div class="card">
       <div class="card-title">
         <h3>🔄 بروزرسانی برنامه</h3>
-        <span class="badge num">v${esc((COMMUNITY.getConfig().versionName) || '5.2')}</span>
+        <span class="badge num">v${esc((COMMUNITY.getConfig().versionName) || '5.3')}</span>
       </div>
       <p class="xs muted" style="margin-bottom:10px">نسخه‌های جدید یونیورسال با امضای ثابت ساخته می‌شوند؛ بنابراین برای آپدیت کافی است فایل جدید را نصب کنی و نیازی به پاک کردن برنامه یا از دست رفتن اطلاعات نیست.</p>
       <button class="btn btn-primary btn-full" onclick="APP.checkAppUpdate()" ${UI.checkingUpdate ? 'disabled' : ''}>${UI.checkingUpdate ? '⏳ در حال بررسی نسخه جدید...' : '🔍 بررسی و دانلود نسخه جدید از گیت‌هاب'}</button>
@@ -4730,7 +4957,7 @@ function updateTopLivePill() {
     const tEl = $('#topLiveText');
     if (tEl) {
       const sec = f.phase === 'work'
-        ? (f.isPom ? Math.max(0, (f.isPaused ? (f.pomRemainingMs||0) : (f.endAt - Date.now())) / 1000) : liveFocusSec())
+        ? (f.isPom ? Math.max(0, (f.isPaused ? (f.pomRemainingMs||0) : (f.endAt - Date.now())) / 1000) : activeTaskElapsedSec())
         : Math.max(0, (f.endAt - Date.now()) / 1000);
       tEl.textContent = (f.phase === 'break' ? '☕ ' : '') + fmtClock(sec);
     }
@@ -4771,7 +4998,7 @@ setInterval(() => {
         startBreakSession(DB.settings.pomBreak || 5, f.endAt);
         return;
       }
-      const elSec = liveFocusSec();
+      const elSec = activeTaskElapsedSec();
       if (!f.isPom && f.idleWarnSec && elSec >= f.idleWarnSec) {
         const warnedAt = f.idleWarnSec;
         f.idleWarnSec += (DB.settings.idleHours || 3) * 3600;
@@ -4806,7 +5033,7 @@ setInterval(() => {
   const fcEl = $('#focusClock');
   if (fcEl && f && (f.phase === 'work' || f.phase === 'break')) {
     if (f.phase === 'work') {
-      const elSec = liveFocusSec();
+      const elSec = activeTaskElapsedSec();
       fcEl.textContent = fmtHMS(f.isPom ? Math.max(0, (f.isPaused ? (f.pomRemainingMs||0) : (f.endAt - now))/1000) : elSec);
       const tr = $('#focusTree');
       if (tr) tr.textContent = treeEmoji(elSec / 60);
@@ -4817,7 +5044,7 @@ setInterval(() => {
   const liveTaskEl = $('[data-live-task="1"]');
   if (liveTaskEl && f && f.phase === 'work' && f.taskId) {
     const t = DB.tasks.find(x => x.id === f.taskId);
-    if (t) liveTaskEl.textContent = fmtHMS((t.spent || 0) + liveFocusSec());
+    if (t) liveTaskEl.textContent = fmtHMS((t.spent || 0) + activeTaskElapsedSec());
   }
 }, 1000);
 
@@ -4893,6 +5120,8 @@ function saveTaskDraft() {
     to: ($('#tfTo') || {}).value || '16:00',
     liveDur: ($('#tfLiveDur') || {}).value || '0',
     repeat: !!($('#tfRep') || {}).checked,
+    excludeFromStats: !!($('#tfExcludeStats') || {}).checked,
+    excludeFromStudyTime: !!($('#tfExcludeStudyTime') || {}).checked,
     mode: taskFormState.mode,
     actType: taskFormState.actType,
     catId: taskFormState.catId
@@ -4953,6 +5182,21 @@ window.APP = {
     COMMUNITY.syncMine(false);
     renderAll(true);
   },
+  toggleProfilePrivacy(isPriv) {
+    const nextVal = !!isPriv;
+    DB.profile.isPrivate = nextVal;
+    DB.profile.isPrivateUpdatedAt = Date.now();
+    saveDB();
+    renderAll(true);
+    if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.setPrivacy === 'function') {
+      window.ACCOUNT_SYNC.setPrivacy(nextVal);
+    }
+    if (DB.profile.registered && DB.profile.displayName) {
+      COMMUNITY.syncMine(false);
+    } else {
+      toast(nextVal ? 'حریم خصوصی پروفایل فعال شد 🔒' : 'پروفایل در حالت عمومی قرار گرفت 🌐', 'ok');
+    }
+  },
   openProfileModal() {
     const p = DB.profile;
     window._pfAvatar = p.avatar || '🎓';
@@ -4976,6 +5220,16 @@ window.APP = {
         <label>شعار یا معرفی کوتاه (اختیاری)</label>
         <textarea id="pfBioIn" class="textarea" rows="2" maxlength="140" placeholder="مثلاً: روزی ۸ ساعت مطالعه پیوسته 💪">${esc(p.bio)}</textarea>
       </div>
+      <div class="privacy-toggle-box ${p.isPrivate ? 'is-private' : ''}">
+        <div style="flex:1;min-width:0">
+          <b class="small" style="display:block">🔒 خصوصی کردن صفحه پروفایل</b>
+          <small class="xs muted" style="display:block;line-height:1.5;margin-top:2px">آمار، نمودارها و برنامه شما برای سایر کاربران نمایش داده نشود.</small>
+        </div>
+        <label class="sw-wrap">
+          <input type="checkbox" id="pfPrivateIn" ${p.isPrivate ? 'checked' : ''}>
+          <span class="sw-track"></span>
+        </label>
+      </div>
       <div class="grid-2">
         <button class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>
         <button class="btn btn-primary" onclick="APP.saveProfileModal()">ذخیره و همگام‌سازی</button>
@@ -4995,6 +5249,14 @@ window.APP = {
     DB.profile.goal = (($('#pfGoalIn') || {}).value || '').trim().slice(0, 56);
     DB.profile.bio = (($('#pfBioIn') || {}).value || '').trim().slice(0, 140);
     DB.profile.avatar = window._pfAvatar || '🎓';
+    const nextPriv = !!($('#pfPrivateIn') && $('#pfPrivateIn').checked);
+    if (nextPriv !== !!DB.profile.isPrivate) {
+      DB.profile.isPrivate = nextPriv;
+      DB.profile.isPrivateUpdatedAt = Date.now();
+      if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.setPrivacy === 'function') {
+        window.ACCOUNT_SYNC.setPrivacy(nextPriv);
+      }
+    }
     DB.profile.registered = true;
     if (!DB.profile.registeredAt) DB.profile.registeredAt = Date.now();
     closeModal();
@@ -5080,7 +5342,7 @@ window.APP = {
   },
   openDaySummary() {
     const tk = dateKey();
-    const list = dayTasks(tk);
+    const list = getStatVisibleTasks(dayTasks(tk));
     const done = list.filter(t => t.done).length;
     const exs = DB.exams.filter(x => dateKey(x.ts) === tk);
     const avg = exs.length ? Math.round(exs.reduce((a, x) => a + x.percent, 0) / exs.length) : null;
@@ -5160,7 +5422,9 @@ window.APP = {
       mode: draft ? draft.mode : 'time',
       from: draft ? draft.from : '15:00',
       to: draft ? draft.to : '16:00',
-      repeatWeekly: draft ? !!draft.repeat : false
+      repeatWeekly: draft ? !!draft.repeat : false,
+      excludeFromStats: draft ? !!draft.excludeFromStats : false,
+      excludeFromStudyTime: draft ? !!draft.excludeFromStudyTime : false
     };
 
     const existingHasSessions = existing ? getTaskSessions(existing.id).length > 0 : false;
@@ -5172,7 +5436,7 @@ window.APP = {
       ? formatMinutesInputValue(baseRecordedSec)
       : (draft && draft.liveDur !== undefined ? String(draft.liveDur) : '0');
     const timerRunningOnTask = !!(existing && isTaskTimerRunning(existing.id));
-    const liveRunningElapsedSec = timerRunningOnTask ? liveFocusSec() : 0;
+    const liveRunningElapsedSec = timerRunningOnTask ? activeTaskElapsedSec() : 0;
 
     taskFormState = {
       mode: init.mode,
@@ -5247,10 +5511,27 @@ window.APP = {
           </div>
         </div>` : ''}
       ${!isGoal ? `
-        <label class="row" style="gap:8px;margin-bottom:14px;cursor:pointer">
+        <label class="row" style="gap:8px;margin-bottom:12px;cursor:pointer">
           <input type="checkbox" id="tfRep" ${init.repeatWeekly ? 'checked' : ''} onchange="APP.draftTask()">
           <span class="small">🔁 تکرار خودکار هر هفته</span>
         </label>` : ''}
+      <div class="task-stat-opts">
+        <div class="xs muted" style="font-weight:800;margin-bottom:5px">⚙️ تنظیمات آماری این فعالیت</div>
+        <label class="task-opt-row">
+          <input type="checkbox" id="tfExcludeStats" ${init.excludeFromStats ? 'checked' : ''} onchange="APP.draftTask()">
+          <div>
+            <b>در آمار نمایش داده نشود</b>
+            <small>این فعالیت در آمار شخصی و آمار عمومی شما نمایش داده نمی‌شود.</small>
+          </div>
+        </label>
+        <label class="task-opt-row">
+          <input type="checkbox" id="tfExcludeStudyTime" ${init.excludeFromStudyTime ? 'checked' : ''} onchange="APP.draftTask()">
+          <div>
+            <b>جزو ساعت مطالعه حساب نشود</b>
+            <small>مدت این فعالیت به مجموع ساعت مطالعه اضافه نمی‌شود.</small>
+          </div>
+        </label>
+      </div>
       <div class="row" style="gap:8px">
         <button class="btn btn-soft" style="flex:1" onclick="APP.closeModal()">انصراف</button>
         ${existing ? `<button class="btn btn-danger" onclick="APP.deleteSingleTask(${existing.id})">حذف</button>` : ''}
@@ -5338,6 +5619,8 @@ window.APP = {
       from: re.test(from) ? from : '15:00',
       to: re.test(to) ? to : '16:00',
       repeatWeekly: !!($('#tfRep') && $('#tfRep').checked),
+      excludeFromStats: !!($('#tfExcludeStats') && $('#tfExcludeStats').checked),
+      excludeFromStudyTime: !!($('#tfExcludeStudyTime') && $('#tfExcludeStudyTime').checked),
       updatedAt: now
     };
 
@@ -5838,7 +6121,7 @@ window.APP = {
   },
 
   // Settings & Backup
-  setBrandName(v) { DB.settings.name = v.trim() || 'برگه تست هوشمند'; saveDB(); applyBrand(); },
+  setBrandName(v) { DB.settings.name = v.trim() || 'PAG Smart Sheet'; saveDB(); applyBrand(); },
   uploadLogo(input) {
     const file = input.files && input.files[0];
     if (!file) return;
@@ -5893,12 +6176,12 @@ window.APP = {
     NB.applyReminders();
   },
   exportBackup() {
-    const json = JSON.stringify({ app: 'SmartTestSheet', version: 5, exportedAt: Date.now(), db: DB }, null, 2);
-    NB.saveFile(`SmartTestSheet-Backup-${dateKey()}.json`, json);
+    const json = JSON.stringify({ app: 'PAGSmartSheet', legacyApp: 'SmartTestSheet', version: 5, exportedAt: Date.now(), db: DB }, null, 2);
+    NB.saveFile(`PAGSmartSheet-Backup-${dateKey()}.json`, json);
     toast('فایل پشتیبان آماده ذخیره شد ✓', 'ok');
   },
   downloadSelfHtml() {
-    const fname = 'Smart-Test-Sheet-v5-Pro.html';
+    const fname = 'PAG-Smart-Sheet-v5.3.html';
     if (AB && typeof AB.exportSelfHtml === 'function') {
       AB.exportSelfHtml(fname);
       toast('مسیر ذخیره فایل HTML را انتخاب کن ✓', 'ok');
@@ -5965,7 +6248,7 @@ window.APP = {
         mode = 'legacy';
         preview = 'فایل پشتیبان نسخه قبلی شناسایی شد و به نسخه جدید تبدیل می‌شود.';
       } else {
-        toast('این فایل مربوط به پشتیبان برگه تست هوشمند نیست', 'err');
+        toast('این فایل مربوط به پشتیبان PAG Smart Sheet نیست', 'err');
         return;
       }
 
@@ -6057,7 +6340,7 @@ window.APP = {
           return n.endsWith('.apk') && !n.includes('debug');
         });
         const asset = apks.find(a => (a.name || '').toLowerCase().includes('universal')) || apks[0] || null;
-        const curVer = String(cfg.versionName || '5.2').replace(/^v/i, '');
+        const curVer = String(cfg.versionName || '5.3').replace(/^v/i, '');
         const tagVer = String(tag).replace(/^v/i, '');
         const cmpVer = (a, b) => {
           const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number);
@@ -6212,24 +6495,7 @@ setTimeout(() => {
         const p = newDb && typeof newDb === 'object' ? newDb : {};
         _isRestoringBackup = true;
         try {
-          DB = {
-            ...def,
-            ...p,
-            settings: { ...def.settings, ...(p.settings || {}), custom: { ...def.settings.custom, ...((p.settings||{}).custom || {}) }, reminders: { ...((p.settings||{}).reminders || {}) } },
-            activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
-            profile: { ...def.profile, ...(p.profile || {}) },
-            communityCache: {
-              updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
-              users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
-            },
-            ui: { collapsed: {}, ...(p.ui || {}) },
-            meta: { rvDone: 0, fcDone: 0, drafts: {}, ...(p.meta || {}) },
-            categories: Array.isArray(p.categories) ? p.categories : [],
-            tasks: Array.isArray(p.tasks) ? p.tasks : [],
-            sessions: Array.isArray(p.sessions) ? p.sessions : [],
-            exams: Array.isArray(p.exams) ? p.exams : [],
-            cards: Array.isArray(p.cards) ? p.cards : []
-          };
+          DB = normalizeLoadedDB(p, def);
           const raw = JSON.stringify(DB);
           abCall('dbPut', DB_KEY, raw);
           try { localStorage.setItem(DB_KEY, raw); } catch(e) {}
