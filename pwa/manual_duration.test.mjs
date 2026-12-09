@@ -249,9 +249,10 @@ test('manual study duration: 120m -> 45m decreases session total and stats clean
   assert.equal(taskSessions.length, 1);
   assert.equal(taskSessions[0].durationSec, 2700);
 
-  // Verify stats UI displays 0.8 hours (2700s / 3600 = 0.75 -> toFixed(1) = 0.8) and hero shows 0:45:00
+  // Verify stats UI displays 0:45 (2700s -> 45m, no decimal hours) and hero shows 0:45:00
   h.window.APP.goTab('stats');
-  assert.match(h.el('appMain').innerHTML, /۰\.۸/);
+  assert.match(h.el('appMain').innerHTML, /۰:۴۵/);
+  assert.doesNotMatch(h.el('appMain').innerHTML, /۰\.۸/);
   h.window.APP.goTab('today');
   assert.match(h.el('appMain').innerHTML, /۰:۴۵:۰۰/);
 });

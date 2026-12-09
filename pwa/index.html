@@ -450,11 +450,19 @@ button:active { transform: scale(0.96); }
   background: var(--surface);
   border: 1px solid var(--border-soft);
   border-radius: 16px;
-  padding: 12px 8px;
+  padding: 12px 6px;
   text-align: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.stat-box strong { display: block; font-size: 20px; font-weight: 900; line-height: 1.25; }
-.stat-box small { font-size: 11px; color: var(--text-3); font-weight: 600; }
+.stat-box strong {
+  display: block;
+  font-size: clamp(14.5px, 4.2vw, 20px);
+  font-weight: 900;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.stat-box small { font-size: 11px; color: var(--text-3); font-weight: 600; display: block; margin-top: 2px; }
 
 /* Hero Rings */
 .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -537,11 +545,40 @@ button:active { transform: scale(0.96); }
 .cat-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 
 .day-card.is-today { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-soft), var(--shadow); }
+.day-head-btn { flex: 1; min-width: 0; }
+.day-head-meta { flex: 1; min-width: 0; }
+.day-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.day-dur-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.day-dur-pill.has-study {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--text);
+}
 .tri-btn {
   width: 28px; height: 28px; border-radius: 9px;
   background: var(--surface-2); color: var(--text);
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 11px; transition: transform 0.2s;
+  font-size: 11px; transition: transform 0.2s; flex-shrink: 0;
 }
 .tri-btn.collapsed { transform: rotate(90deg); }
 
@@ -685,11 +722,11 @@ button:active { transform: scale(0.96); }
 .mini-b.bad { background: #ef4444; color: #fff; border-color: transparent; opacity: 1; }
 
 /* Charts & Bars */
-.hbar { display: flex; align-items: center; gap: 9px; margin: 7px 0; font-size: 12px; }
+.hbar { display: flex; align-items: center; gap: 9px; margin: 7px 0; font-size: 12px; min-width: 0; }
 .hbar .lbl { width: 84px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
-.hbar .trk { flex: 1; height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.hbar .trk { flex: 1; min-width: 40px; height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .hbar .trk i { display: block; height: 100%; border-radius: 999px; transition: width 0.5s var(--ease); }
-.hbar .val { min-width: 48px; text-align: left; font-weight: 800; font-size: 11.5px; }
+.hbar .val { min-width: 50px; flex-shrink: 0; white-space: nowrap; text-align: left; font-weight: 800; font-size: 11.5px; }
 
 .hours-24 { display: flex; align-items: flex-end; gap: 3px; height: 84px; padding-top: 8px; }
 .hours-24 i { flex: 1; min-height: 3px; border-radius: 4px 4px 0 0; background: var(--accent); opacity: 0.85; transition: height 0.4s; }
@@ -1276,8 +1313,27 @@ function fmtHMS(sec) {
   const p = n => String(n).padStart(2, '0');
   return fa(`${h}:${p(m)}:${p(r)}`);
 }
+function durationParts(sec) {
+  const raw = Number(sec);
+  const safeSec = (Number.isFinite(raw) && raw > 0) ? Math.round(raw) : 0;
+  const totalMin = Math.floor((safeSec + 30) / 60);
+  const hours = Math.floor(totalMin / 60);
+  const minutes = totalMin % 60;
+  return { sec: safeSec, totalMin, hours, minutes };
+}
+function formatDurationShort(sec) {
+  const { hours, minutes } = durationParts(sec);
+  return fa(`${hours}:${String(minutes).padStart(2, '0')}`);
+}
+function formatDurationLong(sec, zeroLabel = '۰ دقیقه') {
+  const { totalMin, hours, minutes } = durationParts(sec);
+  if (totalMin <= 0) return zeroLabel;
+  if (hours === 0) return `${fa(minutes)} دقیقه`;
+  if (minutes === 0) return `${fa(hours)} ساعت`;
+  return `${fa(hours)} ساعت و ${fa(minutes)} دقیقه`;
+}
 function fmtHours(sec) {
-  return fa((Math.max(0, sec) / 3600).toFixed(1));
+  return formatDurationShort(sec);
 }
 function fmtPct(num) {
   const r = Math.round(num * 100) / 100;
@@ -2501,15 +2557,19 @@ function svgRing(pct, label, color, size=66) {
   </div>`;
 }
 
-function svgLineChart(values, labels, maxOverride, isInt, gradId='lg1') {
-  const W = 320, H = 132, padX = 24, padTop = 24, padBot = 24;
-  const mx = maxOverride || Math.max(1, ...values);
+function svgLineChart(values, labels, maxOverride, formatMode, gradId='lg1') {
+  const isDur = formatMode === 'dur';
+  const isInt = formatMode === true;
+  const W = 320, H = 134, padX = isDur ? 26 : 24, padTop = 24, padBot = 24;
+  const mx = maxOverride || (isDur ? Math.max(1800, ...values) : Math.max(1, ...values));
   const n = values.length;
   const x = i => n > 1 ? padX + i * (W - padX * 2) / (n - 1) : W / 2;
-  const y = v => H - padBot - (Math.max(0, v) / mx) * (H - padTop - padBot);
+  const y = v => H - padBot - (Math.max(0, Number(v) || 0) / mx) * (H - padTop - padBot);
   const pts = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
   const area = `M${x(0).toFixed(1)},${H-padBot} ` + pts.map(p => 'L' + p).join(' ') + ` L${x(n-1).toFixed(1)},${H-padBot} Z`;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;overflow:visible">
+  const fmtPt = v => isDur ? formatDurationShort(v) : fa(isInt ? Math.round(v) : (Number(v) || 0).toFixed(1));
+  const valFontSize = isDur ? '8.8' : '9.5';
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:100%;height:auto;overflow:visible">
     <defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.32"/>
       <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
@@ -2518,7 +2578,7 @@ function svgLineChart(values, labels, maxOverride, isInt, gradId='lg1') {
     <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
     ${values.map((v, i) => `
       <circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.6" fill="var(--accent)" stroke="var(--bg-solid)" stroke-width="1.5"/>
-      <text x="${x(i).toFixed(1)}" y="${(y(v)-9).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="currentColor">${fa(isInt ? Math.round(v) : v.toFixed(1))}</text>
+      <text x="${x(i).toFixed(1)}" y="${(y(v)-9).toFixed(1)}" text-anchor="middle" font-size="${valFontSize}" font-weight="800" fill="currentColor">${fmtPt(v)}</text>
       <text x="${x(i).toFixed(1)}" y="${H-5}" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.62">${labels[i]}</text>
     `).join('')}
   </svg>`;
@@ -3076,9 +3136,9 @@ function isCollapsed(key) {
 
 function renderPlanTab() {
   ensureWeeklyRepeats();
-  const ds = weekDays(UI.weekOffset);
-  const wAll = weekAllTasks(UI.weekOffset);
-  const wPct = Math.round(calcCompletionPct(wAll));
+  const ws = weekSummary(UI.weekOffset);
+  const ds = ws.ds;
+  const wPct = Math.round(ws.taskPct);
   const tk = dateKey();
   const weekTag = UI.weekOffset === 0 ? ' (این هفته)' : UI.weekOffset === -1 ? ' (هفته قبل)' : UI.weekOffset < 0 ? ` (${fa(Math.abs(UI.weekOffset))} هفته پیش)` : ` (${fa(UI.weekOffset)} هفته بعد)`;
 
@@ -3086,20 +3146,26 @@ function renderPlanTab() {
   const gCol = isCollapsed('goal');
 
   const dayCards = ds.map((k, idx) => {
-    const list = dayTasks(k);
+    const dayStat = ws.days[idx] || { sec: 0, tasks: dayTasks(k) };
+    const list = dayStat.tasks || dayTasks(k);
+    const daySec = dayStat.sec || 0;
+    const hasStudy = durationParts(daySec).totalMin > 0;
     const col = isCollapsed(k);
     const isToday = k === tk;
     return `
       <div class="card day-card ${isToday ? 'is-today' : ''}">
-        <div class="row-between">
-          <div class="row" style="cursor:pointer;flex:1" onclick="APP.toggleCollapse('${k}')">
+        <div class="row-between" style="min-width:0">
+          <div class="row day-head-btn" style="cursor:pointer" onclick="APP.toggleCollapse('${k}')">
             <button class="tri-btn ${col ? 'collapsed' : ''}">▼</button>
-            <div>
-              <b class="small">${DAY_NAMES[idx]} ${isToday ? '<span style="color:var(--accent)">• امروز</span>' : ''}</b>
+            <div class="day-head-meta">
+              <div class="day-title-row">
+                <b class="small">${DAY_NAMES[idx]} ${isToday ? '<span style="color:var(--accent)">• امروز</span>' : ''}</b>
+                <span class="day-dur-pill num ${hasStudy ? 'has-study' : ''}" data-day-key="${k}"><span aria-hidden="true">⏱</span> <span ${isToday ? 'data-plan-day-dur="today"' : ''}>${formatDurationLong(daySec, '۰ دقیقه')}</span></span>
+              </div>
               <div class="xs muted">${fmtJalali(k)} • ${fa(list.filter(t => t.done).length)}/${fa(list.length)} انجام‌شده</div>
             </div>
           </div>
-          <button class="btn btn-xs btn-primary" onclick="APP.openTaskModal('${k}', 0)">＋ افزودن</button>
+          <button class="btn btn-xs btn-primary" style="flex-shrink:0" onclick="APP.openTaskModal('${k}', 0)">＋ افزودن</button>
         </div>
         ${col ? '' : `<div style="margin-top:8px">${list.length ? list.map(t => renderTaskRow(t, true)).join('') : '<div class="xs muted" style="padding:8px 4px">هنوز برنامه‌ای برای این روز ننوشته‌ای</div>'}</div>`}
       </div>`;
@@ -3109,9 +3175,9 @@ function renderPlanTab() {
     <div class="card">
       <div class="row-between" style="margin-bottom:10px">
         <button class="btn btn-xs btn-soft" onclick="APP.shiftWeek(-1)">› هفته قبل</button>
-        <div style="text-align:center">
+        <div style="text-align:center;min-width:0">
           <b class="small">${fmtJalali(ds[0])} تا ${fmtJalali(ds[6])}</b>
-          <div class="xs muted">${weekTag}</div>
+          <div class="xs muted">${weekTag} • ⏱ ${formatDurationLong(ws.totalSec, '۰ دقیقه')}</div>
         </div>
         <button class="btn btn-xs btn-soft" onclick="APP.shiftWeek(1)">هفته بعد ‹</button>
       </div>
@@ -3627,7 +3693,7 @@ function renderStatsTab() {
   const catRows = [{ id: 0, name: 'بدون دسته', color: '#94a3b8' }].concat(DB.categories)
     .filter(c => byCat[c.id] > 0)
     .sort((a, b) => byCat[b.id] - byCat[a.id])
-    .map(c => `<div class="hbar"><span class="lbl"><i class="cat-dot" style="background:${c.color};margin-left:5px"></i>${esc(c.name)}</span><div class="trk"><i style="width:${(byCat[c.id]/catMax)*100}%;background:${c.color}"></i></div><span class="val num">${fmtHours(byCat[c.id])} س</span></div>`).join('');
+    .map(c => `<div class="hbar"><span class="lbl"><i class="cat-dot" style="background:${c.color};margin-left:5px"></i>${esc(c.name)}</span><div class="trk"><i style="width:${(byCat[c.id]/catMax)*100}%;background:${c.color}"></i></div><span class="val num" title="${esc(formatDurationLong(byCat[c.id]))}">${formatDurationShort(byCat[c.id])}</span></div>`).join('');
 
   const forgotten = getForgottenSubjects();
 
@@ -3670,15 +3736,15 @@ function renderStatsTab() {
     </div>
 
     <div class="grid-4" style="margin-bottom:12px">
-      <div class="stat-box"><strong class="num">${fmtHours(sToday)}</strong><small>امروز (س)</small></div>
-      <div class="stat-box"><strong class="num">${fmtHours(sWeek)}</strong><small>این هفته</small></div>
-      <div class="stat-box"><strong class="num">${fmtHours(sMonth)}</strong><small>۳۰ روز</small></div>
-      <div class="stat-box"><strong class="num">${fmtHours(allSec)}</strong><small>کل (س)</small></div>
+      <div class="stat-box" title="${esc(formatDurationLong(sToday))}"><strong class="num">${formatDurationShort(sToday)}</strong><small>امروز</small></div>
+      <div class="stat-box" title="${esc(formatDurationLong(sWeek))}"><strong class="num">${formatDurationShort(sWeek)}</strong><small>این هفته</small></div>
+      <div class="stat-box" title="${esc(formatDurationLong(sMonth))}"><strong class="num">${formatDurationShort(sMonth)}</strong><small>۳۰ روز</small></div>
+      <div class="stat-box" title="${esc(formatDurationLong(allSec))}"><strong class="num">${formatDurationShort(allSec)}</strong><small>کل</small></div>
     </div>
 
     <div class="card">
-      <div class="card-title"><h3>📊 ساعت مطالعه ۷ روز گذشته</h3></div>
-      ${svgLineChart(d7.map(k => dayStudySec(k) / 3600), d7.map(k => DAY_NAMES[(parseKey(k).getDay()+1)%7].slice(0, 3)), 0, false, 'lg7d')}
+      <div class="card-title"><h3>📊 ساعت مطالعه ۷ روز گذشته</h3><span class="xs muted">جمع: ${formatDurationLong(d7.reduce((a, k) => a + dayStudySec(k), 0))}</span></div>
+      ${svgLineChart(d7.map(k => dayStudySec(k)), d7.map(k => DAY_NAMES[(parseKey(k).getDay()+1)%7].slice(0, 3)), 0, 'dur', 'lg7d')}
     </div>
 
     <div class="card">
@@ -3755,10 +3821,10 @@ function renderUsersTab() {
   const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
   const fmtMetric = u => {
     const s = u.stats || {};
-    if (UI.usersSort === 'week') return `${fmtHours(s.weekStudySec || 0)} س`;
-    if (UI.usersSort === 'today') return `${fmtHours(s.todayStudySec || 0)} س`;
+    if (UI.usersSort === 'week') return formatDurationShort(s.weekStudySec || 0);
+    if (UI.usersSort === 'today') return formatDurationShort(s.todayStudySec || 0);
     if (UI.usersSort === 'exam') return (s.avgExamPct !== null && s.avgExamPct !== undefined) ? `${fa(Math.round(s.avgExamPct))}٪` : '—';
-    return `${fmtHours(s.totalStudySec || 0)} س`;
+    return formatDurationShort(s.totalStudySec || 0);
   };
 
   const hasPendingOffline = !!(AB && typeof AB.ghHasPendingSync === 'function' && abCall('ghHasPendingSync'));
@@ -3792,7 +3858,7 @@ function renderUsersTab() {
 
       <div class="grid-3" style="margin-bottom:10px">
         <div class="stat-box"><strong class="num">${fa(allUsers.length)}</strong><small>کاربر ثبت‌نامی</small></div>
-        <div class="stat-box"><strong class="num" style="color:var(--accent)">${fmtHours(totalCommunitySec)} س</strong><small>مجموع کل مطالعه</small></div>
+        <div class="stat-box"><strong class="num" style="color:var(--accent)">${formatDurationShort(totalCommunitySec)}</strong><small>مجموع کل مطالعه</small></div>
         <div class="stat-box"><strong class="num" style="color:#22c55e">${myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount)}</strong><small>${myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر'}</small></div>
       </div>
 
@@ -3890,10 +3956,10 @@ function renderUsersListInner(allUsers) {
   const metricLabel = UI.usersSort === 'week' ? 'این هفته' : UI.usersSort === 'today' ? 'امروز' : UI.usersSort === 'exam' ? 'میانگین درصد' : 'کل مطالعه';
   const fmtMetric = u => {
     const s = u.stats || {};
-    if (UI.usersSort === 'week') return `${fmtHours(s.weekStudySec || 0)} س`;
-    if (UI.usersSort === 'today') return `${fmtHours(s.todayStudySec || 0)} س`;
+    if (UI.usersSort === 'week') return formatDurationShort(s.weekStudySec || 0);
+    if (UI.usersSort === 'today') return formatDurationShort(s.todayStudySec || 0);
     if (UI.usersSort === 'exam') return (s.avgExamPct !== null && s.avgExamPct !== undefined) ? `${fa(Math.round(s.avgExamPct))}٪` : '—';
-    return `${fmtHours(s.totalStudySec || 0)} س`;
+    return formatDurationShort(s.totalStudySec || 0);
   };
   return `
     <div class="row-between" style="margin:6px 4px 10px">
@@ -3926,7 +3992,7 @@ function renderUsersListInner(allUsers) {
               ${u.goal ? `${esc(u.goal)} • ` : ''}${st.preferredMode === 'pom' ? '🍅 پومودورو' : '⏱ مطالعه آزاد'}${topSubj ? ` • ${esc(topSubj)}` : ''}
             </div>
             <div class="xs muted" style="margin-top:2px">
-              امروز: <b class="num">${fmtHours(s.todayStudySec || 0)} س</b> • هفته: <b class="num">${fmtHours(s.weekStudySec || 0)} س</b>${s.examCount ? ` • آزمون: <b class="num">${fa(s.examCount)}</b>` : ''} • 🔥 ${fa(s.streak || 0)}
+              امروز: <b class="num">${formatDurationShort(s.todayStudySec || 0)}</b> • هفته: <b class="num">${formatDurationShort(s.weekStudySec || 0)}</b>${s.examCount ? ` • آزمون: <b class="num">${fa(s.examCount)}</b>` : ''} • 🔥 ${fa(s.streak || 0)}
             </div>
           </div>
           <div style="text-align:left;flex-shrink:0">
@@ -4032,8 +4098,8 @@ function renderUserDetailView(userId) {
           <span class="xs muted">${fmtJalali(todayDateStr)}</span>
         </div>
         <div class="grid-3">
-          <div class="stat-box">
-            <strong class="num" style="color:var(--accent)">${fmtHours(s.todayStudySec || 0)} س</strong>
+          <div class="stat-box" title="${esc(formatDurationLong(s.todayStudySec || 0))}">
+            <strong class="num" style="color:var(--accent)">${formatDurationShort(s.todayStudySec || 0)}</strong>
             <small>مطالعه امروز (${fa(todayGoalPct)}٪ هدف)</small>
           </div>
           <div class="stat-box">
@@ -4054,7 +4120,7 @@ function renderUserDetailView(userId) {
             <div class="hbar">
               <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
               <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / todaySubjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
-              <span class="val num" style="width:68px">${fmtHours(sb.sec || 0)} س</span>
+              <span class="val num" style="min-width:54px" title="${esc(formatDurationLong(sb.sec || 0))}">${formatDurationShort(sb.sec || 0)}</span>
             </div>`).join('')}
         </div>
       ` : ''}
@@ -4090,8 +4156,8 @@ function renderUserDetailView(userId) {
           <span class="xs muted">🔥 ${fa(s.streak || 0)} روز پیاپی</span>
         </div>
         <div class="grid-3">
-          <div class="stat-box">
-            <strong class="num" style="color:var(--accent)">${fmtHours(s.weekStudySec || 0)} س</strong>
+          <div class="stat-box" title="${esc(formatDurationLong(s.weekStudySec || 0))}">
+            <strong class="num" style="color:var(--accent)">${formatDurationShort(s.weekStudySec || 0)}</strong>
             <small>مطالعه این هفته</small>
           </div>
           <div class="stat-box">
@@ -4107,13 +4173,13 @@ function renderUserDetailView(userId) {
 
       ${daily7.length ? `
         <div class="card">
-          <div class="card-title"><h3>📊 نمودار ساعت مطالعه این هفته</h3><span class="xs muted">جمع: ${fmtHours(s.weekStudySec || 0)} ساعت</span></div>
+          <div class="card-title"><h3>📊 نمودار ساعت مطالعه این هفته</h3><span class="xs muted">جمع: ${formatDurationLong(s.weekStudySec || 0)}</span></div>
           <div class="u-day-bars">
             ${daily7.map(d => {
               const pct = Math.max(6, Math.round(((d.sec || 0) / dMax) * 100));
               return `
                 <div class="u-day-col">
-                  <span class="xs num muted" style="font-size:9.5px">${d.sec > 0 ? fmtHours(d.sec) : '۰'}</span>
+                  <span class="xs num muted" style="font-size:9px">${d.sec > 0 ? formatDurationShort(d.sec) : '۰:۰۰'}</span>
                   <div class="u-day-bar" style="height:${pct}%;opacity:${d.sec > 0 ? 1 : 0.25}"></div>
                   <span class="xs muted" style="font-size:9.5px">${esc(String(d.name || '').slice(0, 6))}</span>
                 </div>`;
@@ -4129,7 +4195,7 @@ function renderUserDetailView(userId) {
             <div class="hbar">
               <span class="lbl"><i class="cat-dot" style="background:${safeColor(sb.color)}"></i>${esc(sb.name)}</span>
               <div class="trk"><i style="width:${Math.max(4, ((sb.sec || 0) / weekSubjMax) * 100)}%;background:${safeColor(sb.color)}"></i></div>
-              <span class="val num" style="width:74px">${fmtHours(sb.sec || 0)} س${sb.avgPct !== null && sb.avgPct !== undefined ? ` • ${fa(sb.avgPct)}٪` : ''}</span>
+              <span class="val num" style="min-width:68px" title="${esc(formatDurationLong(sb.sec || 0))}">${formatDurationShort(sb.sec || 0)}${sb.avgPct !== null && sb.avgPct !== undefined ? ` • ${fa(sb.avgPct)}٪` : ''}</span>
             </div>`).join('')}
         </div>
       ` : ''}
@@ -4438,15 +4504,15 @@ function buildWeeklyReportPaperHtml(offset) {
     <div style="color:#475569">${fmtJalali(a.ds[0])} تا ${fmtJalali(a.ds[6])} • ${esc(DB.settings.name || 'برگه تست هوشمند')}</div>
     <h4>خلاصه و درصد رشد نسبت به هفته قبل</h4>
     <div class="pk-grid">
-      <div class="pk"><b>${fmtHours(a.totalSec)} ساعت</b>مجموع مطالعه ${growthTag(a.totalSec, b.totalSec, false)}</div>
+      <div class="pk"><b>${formatDurationLong(a.totalSec)}</b>مجموع مطالعه ${growthTag(a.totalSec, b.totalSec, false)}</div>
       <div class="pk"><b>${fa(Math.round(a.taskPct))}٪</b>اجرای برنامه (${fa(a.doneCount)} از ${fa(a.tasks.length)}) ${growthTag(a.taskPct, prevTaskPct, true)}</div>
       <div class="pk"><b>${fa(a.exams.length)} آزمون</b>${a.avgPct !== null ? 'میانگین ' + fa(Math.round(a.avgPct)) + '٪ ' : ''}${a.avgPct !== null && b.avgPct !== null ? growthTag(a.avgPct, b.avgPct, true) : ''}</div>
       <div class="pk"><b>${fa(a.forestCount)} درخت</b>جنگل تمرکز ${'🌳'.repeat(Math.min(a.forestCount, 6))}</div>
     </div>
     <h4>ساعت مطالعه هر روز</h4>
-    ${a.days.map(d => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span style="width:68px;font-weight:700">${d.name}</span><div class="pbar"><i style="width:${(d.sec/mxDay)*100}%"></i></div><span style="width:52px;text-align:left;font-weight:700">${fmtHours(d.sec)} س</span></div>`).join('')}
+    ${a.days.map(d => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span style="width:68px;font-weight:700">${d.name}</span><div class="pbar"><i style="width:${(d.sec/mxDay)*100}%"></i></div><span style="min-width:52px;text-align:left;font-weight:700;white-space:nowrap">${formatDurationShort(d.sec)}</span></div>`).join('')}
     <h4>ساعت مطالعه به تفکیک درس</h4>
-    ${subjList.length ? subjList.map(c => `<div>• <b>${esc(c.name)}:</b> ${fmtHours(a.byCat[c.id])} ساعت</div>`).join('') : '<div>موردی ثبت نشده است.</div>'}
+    ${subjList.length ? subjList.map(c => `<div>• <b>${esc(c.name)}:</b> ${formatDurationLong(a.byCat[c.id])}</div>`).join('') : '<div>موردی ثبت نشده است.</div>'}
     <h4>گزارش کارهای هفته</h4>
     ${a.days.map(d => d.tasks.length ? `<div><b>${d.name} (${fmtJalali(d.key)}):</b> ${d.tasks.map(t => (t.done ? '✅ ' : '⬜ ') + esc(t.title)).join('، ')}</div>` : '').join('') || '<div>برنامه‌ای ثبت نشده است.</div>'}
     <h4>آزمون‌های ثبت‌شده این هفته</h4>
@@ -4710,13 +4776,13 @@ setInterval(() => {
         const warnedAt = f.idleWarnSec;
         f.idleWarnSec += (DB.settings.idleHours || 3) * 3600;
         saveDB();
-        NB.notify('هنوز در حال مطالعه‌ای؟', `زمان‌سنج ${fmtHours(warnedAt)} ساعته روشنه.`);
+        NB.notify('هنوز در حال مطالعه‌ای؟', `زمان‌سنج ${formatDurationLong(warnedAt)} روشنه.`);
         openModal(`
           <h3>⏳ هنوز در حال مطالعه‌ای؟</h3>
-          <p class="sec-text small" style="margin-bottom:14px">زمان‌سنج مطالعه الان از <b>${fmtHours(warnedAt)} ساعت</b> گذشته است. اگر فراموش کرده‌ای خاموشش کنی، می‌توانی زمان اضافی را اصلاح کنی.</p>
+          <p class="sec-text small" style="margin-bottom:14px">زمان‌سنج مطالعه الان از <b>${formatDurationLong(warnedAt)}</b> گذشته است. اگر فراموش کرده‌ای خاموشش کنی، می‌توانی زمان اضافی را اصلاح کنی.</p>
           <div class="grid-2">
             <button class="btn btn-primary" onclick="APP.closeModal()">بله، ادامه می‌دهم</button>
-            <button class="btn btn-danger-solid" onclick="APP.trimIdleFocus(${warnedAt})">توقف و ثبت ${fmtHours(warnedAt)} س</button>
+            <button class="btn btn-danger-solid" onclick="APP.trimIdleFocus(${warnedAt})">توقف و ثبت ${formatDurationShort(warnedAt)}</button>
           </div>
         `);
       }
@@ -4727,8 +4793,16 @@ setInterval(() => {
   }
 
   updateTopLivePill();
+  const todayTotalSec = dayStudySec(dateKey());
   const heroEl = $('#heroStudyTime');
-  if (heroEl) heroEl.textContent = fmtHMS(dayStudySec(dateKey()));
+  if (heroEl) heroEl.textContent = fmtHMS(todayTotalSec);
+  const planTodayEl = $('[data-plan-day-dur="today"]');
+  if (planTodayEl) {
+    planTodayEl.textContent = formatDurationLong(todayTotalSec, '۰ دقیقه');
+    if (durationParts(todayTotalSec).totalMin > 0 && planTodayEl.parentNode && planTodayEl.parentNode.classList) {
+      planTodayEl.parentNode.classList.add('has-study');
+    }
+  }
   const fcEl = $('#focusClock');
   if (fcEl && f && (f.phase === 'work' || f.phase === 'break')) {
     if (f.phase === 'work') {
@@ -5014,7 +5088,7 @@ window.APP = {
     openModal(`
       <h3>📊 گزارش پایان روز (${fmtJalali(tk)})</h3>
       <div class="grid-2" style="margin-bottom:12px">
-        <div class="stat-box"><strong class="num">${fmtHours(dayStudySec(tk))} س</strong><small>ساعت مطالعه</small></div>
+        <div class="stat-box" title="${esc(formatDurationLong(dayStudySec(tk)))}"><strong class="num">${formatDurationLong(dayStudySec(tk))}</strong><small>زمان مطالعه امروز</small></div>
         <div class="stat-box"><strong class="num">${fa(done)} / ${fa(list.length)}</strong><small>کارهای انجام‌شده</small></div>
         <div class="stat-box"><strong class="num">${fa(exs.length)}</strong><small>آزمون امروز ${avg !== null ? `(${fa(avg)}٪)` : ''}</small></div>
         <div class="stat-box"><strong class="num">🔥 ${fa(calcStreak())}</strong><small>روز پیاپی • ${fa(g.xp)} XP</small></div>
