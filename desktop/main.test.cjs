@@ -11,12 +11,11 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 
 
 test('desktop package points to the Electron entry point', () => {
   assert.equal(packageJson.main, 'desktop/main.cjs');
-  assert.ok(fs.existsSync(path.join(root, 'pwa', 'index.html')));
-  assert.ok(fs.existsSync(path.join(root, 'pwa', 'account_sync.js')));
+  assert.ok(fs.existsSync(path.join(__dirname, 'offline.html')));
 });
 
 test('desktop package includes the PWA runtime files', () => {
-  assert.ok(packageJson.build.files.includes('pwa/**/*'));
+  assert.ok(packageJson.build.files.includes('desktop/**/*'));
   assert.equal(packageJson.build.appId, 'com.smarttestsheet.desktop');
 });
 
@@ -31,6 +30,8 @@ test('external navigation is restricted to HTTP and HTTPS and opened externally'
   assert.match(main, /url\.protocol === 'https:' \|\| url\.protocol === 'http:'/);
   assert.match(main, /setWindowOpenHandler/);
   assert.match(main, /will-navigate/);
+  assert.match(main, /https:\/\/parsa-pag\.github\.io\/Smart-test\//);
+  assert.match(main, /target\.origin === APP_ORIGIN/);
 });
 
 test('Windows installer and portable targets are configured', () => {
