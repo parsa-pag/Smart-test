@@ -47,14 +47,17 @@ jobs:
             $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
             $match = $releases | Where-Object { $_.target_commitish -eq $env:WORKFLOW_SHA } | Select-Object -First 1
             $tag = if ($match) { $match.tag_name } else { '' }
+            $targetCommitish = if ($match) { $match.target_commitish } else { '' }
           } else {
             $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
             $tag = $latest.tag_name
+            $targetCommitish = $latest.target_commitish
           }
           if ([string]::IsNullOrWhiteSpace($tag)) {
             throw "Could not find the GitHub Release for this source commit."
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "target_commitish=$targetCommitish" >> $env:GITHUB_OUTPUT
           $env:DESKTOP_VERSION = $tag.TrimStart('v')
           "DESKTOP_VERSION=$env:DESKTOP_VERSION" >> $env:GITHUB_ENV
           Write-Host "Building Windows desktop assets for release $tag"
@@ -91,6 +94,8 @@ jobs:
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           fail_on_unmatched_files: true
+          target_commitish: ${{ steps.release.outputs.target_commitish }}
+          token: ${{ secrets.APP_GITHUB_SYNC_TOKEN }}
           files: |
             dist/*.exe
             dist/*.sha256
