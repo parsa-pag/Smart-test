@@ -99,3 +99,69 @@ jobs:
           files: |
             dist/*.exe
             dist/*.sha256
+
+      - name: Update README with the exact latest release downloads
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        with:
+          script: |
+            const tag = process.env.RELEASE_TAG;
+            const { owner, repo } = context.repo;
+            const releaseResponse = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+            const release = releaseResponse.data;
+            const assets = release.assets || [];
+            if (!assets.some(a => a.name.endsWith('.apk')) ||
+                !assets.some(a => a.name.endsWith('.aab')) ||
+                !assets.some(a => a.name.endsWith('.exe'))) {
+              throw new Error('Release is missing one or more required Android/Windows assets; README was not changed.');
+            }
+
+            const describe = name => {
+              if (name.endsWith('.apk')) return 'نصب مستقیم روی گوشی و تبلت اندرویدی';
+              if (name.endsWith('.aab')) return 'بسته انتشار اندروید برای مارکت‌ها';
+              if (name.endsWith('.html')) return 'نسخه مستقل HTML';
+              if (name.endsWith('.exe.sha256')) return 'فایل بررسی صحت SHA-256 نسخه ویندوز';
+              if (name.endsWith('.exe')) return name.includes('portable') ? 'نسخه قابل‌حمل ویندوز (x64)' : 'نصب‌کننده ویندوز (x64)';
+              if (name.endsWith('.sha256')) return 'فایل بررسی صحت SHA-256';
+              return 'فایل انتشار';
+            };
+            const rows = assets
+              .filter(a => !a.name.endsWith('.blockmap'))
+              .sort((a,b) => a.name.localeCompare(b.name))
+              .map(a => `| [دانلود ${a.name}](${a.browser_download_url}) | ${describe(a.name)} |`);
+            const section = [
+              `### آخرین نسخه منتشرشده: ${tag}`,
+              '',
+              '| فایل | توضیحات |',
+              '|---|---|',
+              ...rows,
+              '',
+              `[مشاهده صفحه کامل Release ${tag}](${release.html_url})`
+            ].join('\\n');
+
+            const readmeResponse = await github.rest.repos.getContent({ owner, repo, path: 'README.md', ref: 'main' });
+            if (!('content' in readmeResponse.data) || !readmeResponse.data.content) {
+              throw new Error('Could not read README.md; no changes were made.');
+            }
+            const current = Buffer.from(readmeResponse.data.content, 'base64').toString('utf8');
+            const start = '<!-- AUTO-RELEASE-INFO:START -->';
+            const end = '<!-- AUTO-RELEASE-INFO:END -->';
+            const startIndex = current.indexOf(start);
+            const endIndex = current.indexOf(end);
+            if (startIndex < 0 || endIndex < startIndex) {
+              throw new Error('README auto-update markers are missing or malformed.');
+            }
+            const updated = current.slice(0, startIndex + start.length) +
+              '\\n\\n' + section + '\\n\\n' +
+              current.slice(endIndex);
+            await github.rest.repos.createOrUpdateFileContents({
+              owner,
+              repo,
+              path: 'README.md',
+              message: `docs: update README download links for ${tag}`,
+              sha: readmeResponse.data.sha,
+              branch: 'main',
+              content: Buffer.from(updated, 'utf8').toString('base64')
+            });
+            core.info(`README download links updated for ${tag} (${assets.length} release assets).`);
