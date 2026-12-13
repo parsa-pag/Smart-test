@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, shell, dialog, session } = require('electron');
+const path = require('node:path');
 const APP_URL = 'https://parsa-pag.github.io/Smart-test/';
 const APP_ORIGIN = new URL(APP_URL).origin;
 const APP_PATH_PREFIX = '/Smart-test/';
