@@ -11,6 +11,7 @@
   <a href="https://github.com/parsa-pag/Smart-test/releases/latest"><img src="https://img.shields.io/github/v/release/parsa-pag/Smart-test?display_name=tag&label=Latest%20release" alt="Latest release"></a>
   <a href="https://github.com/parsa-pag/Smart-test/actions/workflows/release.yml"><img src="https://github.com/parsa-pag/Smart-test/actions/workflows/release.yml/badge.svg" alt="Android release build"></a>
   <a href="https://github.com/parsa-pag/Smart-test/actions/workflows/deploy-pwa.yml"><img src="https://github.com/parsa-pag/Smart-test/actions/workflows/deploy-pwa.yml/badge.svg" alt="PWA deployment"></a>
+  <a href="https://github.com/parsa-pag/Smart-test/actions/workflows/windows-release.yml"><img src="https://github.com/parsa-pag/Smart-test/actions/workflows/windows-release.yml/badge.svg" alt="Windows desktop release"></a>
   <img src="https://img.shields.io/badge/Language-Kotlin%20%7C%20Java%20%7C%20JavaScript-blue" alt="Languages">
   <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Web%20PWA-brightgreen" alt="Platforms">
   <img src="https://img.shields.io/badge/Interface-Persian%20%7C%20RTL-purple" alt="Persian RTL">
@@ -39,12 +40,8 @@
 
 | فایل | توضیحات |
 |---|---|
-| [دانلود مستقیم APK یونیورسال](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.20/PAG-Smart-Sheet-v5.3.20-universal.apk) | نصب مستقیم روی گوشی و تبلت اندرویدی |
-| [نسخه HTML مستقل](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.20/PAG-Smart-Sheet-v5.3.20.html) | اجرای نسخه وب/آفلاین در مرورگر سازگار |
-| [فایل AAB](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.20/PAG-Smart-Sheet-v5.3.20.aab) | بسته استاندارد انتشار در فروشگاه‌های اندرویدی |
-| [فایل بررسی SHA-256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.20/PAG-Smart-Sheet-v5.3.20-universal.apk.sha256) | بررسی صحت فایل APK دانلودشده |
-
-> لینک‌های نسخه‌دار بالا مربوط به Release موجود هنگام به‌روزرسانی این README هستند. برای دریافت نسخه جدیدتر، همیشه صفحه [Latest Release](https://github.com/parsa-pag/Smart-test/releases/latest) را باز کنید.
+<!-- AUTO-RELEASE-INFO:START -->
+<!-- AUTO-RELEASE-INFO:END -->
 
 ### نسخه دسکتاپ ویندوز
 
@@ -261,6 +258,7 @@ Secretهای مورد نیاز Worker طبق راهنمای Backend شامل م�
 |---|---|
 | [Build & Publish Universal Android Release](.github/workflows/release.yml) | اجرای تست‌ها، ساخت APK و AAB امضاشده، بررسی امضا و انتشار GitHub Release |
 | [Deploy PWA to GitHub Pages](.github/workflows/deploy-pwa.yml) | همگام‌سازی دارایی‌ها، تست و استقرار نسخه PWA در GitHub Pages |
+| [Build & Attach Windows Desktop Release](.github/workflows/windows-release.yml) | ساخت خودکار Installer و Portable ویندوز و افزودن آن‌ها به Release متناظر |
 | [Sync Community Users Leaderboard](.github/workflows/sync-leaderboard.yml) | اعتبارسنجی داده‌های کاربران و بازسازی `community_users/_index.json` |
 
 برای مشاهده وضعیت ساخت‌ها و خطاهای احتمالی به [صفحه GitHub Actions](https://github.com/parsa-pag/Smart-test/actions) بروید.
