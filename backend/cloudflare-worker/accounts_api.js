@@ -909,6 +909,26 @@ export async function handleAccountRequest(request, env, url) {
       .prepare(`UPDATE accounts SET is_private = ?, updated_at = ? WHERE account_id = ?`)
       .bind(isPrivate ? 1 : 0, now, auth.accountId)
       .run();
+    const updated = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).bind(auth.accountId).first();
+    if (updated && updated.public_user_id) {
+      if (isPrivate) {
+        await db
+          .prepare(
+            `UPDATE daily_study_snapshots
+             SET is_private = 1, study_sec = 0, studying_now = 0, studying_title = '', prev_rank = NULL, updated_at = ?
+             WHERE public_user_id = ?`
+          )
+          .bind(now, String(updated.public_user_id))
+          .run();
+      } else {
+        await db
+          .prepare(
+            `UPDATE daily_study_snapshots SET is_private = 0, updated_at = ? WHERE public_user_id = ?`
+          )
+          .bind(now, String(updated.public_user_id))
+          .run();
+      }
+    }
     await recordSyncEvent(db, schemaInfo, {
       accountId: auth.accountId,
       deviceId: auth.deviceId,
@@ -916,7 +936,6 @@ export async function handleAccountRequest(request, env, url) {
       details: `isPrivate=${isPrivate ? 1 : 0}`,
       now
     });
-    const updated = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).bind(auth.accountId).first();
     return apiJson(request, env, 200, { ok: true, isPrivate, account: serializeAccount(updated) });
   }
 

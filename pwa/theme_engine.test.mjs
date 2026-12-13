@@ -226,14 +226,14 @@ function compositeHex(bgHex, surfaceCss) {
   return `#${mix(sr, bg.r)}${mix(sg, bg.g)}${mix(sb, bg.b)}`;
 }
 
-test('all 40 themes across 5 categories exist, are distinct, pass WCAG contrast checks, and use zero copyrighted assets', () => {
+test('all 41 themes across 5 categories exist, are distinct, pass WCAG contrast checks, and keep original default midnight untouched', () => {
   const h = createThemeHarness();
   const { THEME_REGISTRY, THEME_ENGINE, FEATURED_THEME_IDS, contrastRatio } = h.api;
 
   const ids = Object.keys(THEME_REGISTRY);
-  assert.equal(ids.length, 40, `Expected exactly 40 built-in themes, got ${ids.length}`);
-  assert.equal(FEATURED_THEME_IDS.length, 7, 'Expected 7 featured showcase themes including Midnight Blue');
-  assert.equal(FEATURED_THEME_IDS[0], 'midnight', 'Midnight Blue must be first featured priority theme');
+  assert.equal(ids.length, 41, `Expected exactly 41 built-in themes, got ${ids.length}`);
+  assert.equal(FEATURED_THEME_IDS.length, 7, 'Expected 7 featured showcase themes including midnight-blue');
+  assert.equal(FEATURED_THEME_IDS[0], 'midnight-blue', 'Independent midnight-blue must be first featured theme');
 
   const counts = { gaming: 0, luxury: 0, tech: 0, nature: 0, minimal: 0 };
   const requiredVars = [
@@ -279,15 +279,32 @@ test('all 40 themes across 5 categories exist, are distinct, pass WCAG contrast 
     assert.ok(accentBtnRatio >= 4.5, `Expected accent/accentText contrast >= 4.5 for ${id} (${spec.accent} vs ${spec.accentText}), got ${accentBtnRatio.toFixed(2)}`);
   }
 
-  assert.deepEqual(counts, { gaming: 8, luxury: 7, tech: 7, nature: 9, minimal: 9 });
-  assert.equal(THEME_REGISTRY.midnight.priority, true);
-  assert.equal(THEME_REGISTRY.midnight.featured, true);
-  assert.equal(THEME_REGISTRY.midnight.anim, 'midnight');
+  assert.deepEqual(counts, { gaming: 8, luxury: 7, tech: 7, nature: 9, minimal: 10 });
+  // Original default theme 'midnight' must remain untouched!
+  assert.equal(THEME_REGISTRY.midnight.solid, '#090f24');
+  assert.equal(THEME_REGISTRY.midnight.primary, '#38bdf8');
+  assert.equal(THEME_REGISTRY.midnight.secondary, '#6366f1');
+  assert.equal(THEME_REGISTRY.midnight.anim, 'none');
+  // Independent new theme 'midnight-blue'
+  assert.ok(THEME_REGISTRY['midnight-blue']);
+  assert.equal(THEME_REGISTRY['midnight-blue'].solid, '#040a1a');
+  assert.equal(THEME_REGISTRY['midnight-blue'].featured, true);
+  assert.equal(THEME_REGISTRY['midnight-blue'].anim, 'midnight');
+  // Redesigned GTA VI / Vice City (restrained Miami Coastal Dusk palette, independent from other themes)
+  assert.equal(THEME_REGISTRY.gta_vice.solid, '#0c1324');
+  assert.equal(THEME_REGISTRY.gta_vice.primary, '#f07194');
+  assert.equal(THEME_REGISTRY.gta_vice.secondary, '#4fa8c5');
+  assert.deepEqual([...THEME_REGISTRY.gta_vice.chartPalette], ['#f07194', '#4fa8c5', '#e8915a', '#9b87c7']);
+  const rawHtml = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
+  assert.match(rawHtml, /body\.theme-gta_vice \.card-hero\s*\{/);
+  assert.match(rawHtml, /body\.theme-gta_vice \.topbar\s*\{/);
+  assert.match(rawHtml, /body\.theme-gta_vice \.bottom-nav\s*\{/);
+  assert.match(rawHtml, /body\.theme-gta_vice \.stat-box\s*\{/);
+  assert.match(rawHtml, /body\.theme-gta_vice \.podium-card\.r1\s*\{/);
   assert.ok(THEME_REGISTRY.platinum && THEME_REGISTRY.platinum.category === 'luxury');
   assert.ok(THEME_REGISTRY.digital_pulse && THEME_REGISTRY.digital_pulse.category === 'tech');
   assert.ok(THEME_REGISTRY.alpine && THEME_REGISTRY.alpine.category === 'nature');
   assert.ok(THEME_REGISTRY.minimal_dark && THEME_REGISTRY.minimal_dark.category === 'minimal');
-  assert.equal(THEME_REGISTRY.gta_vice.solid, '#0b061d');
   assert.equal(THEME_REGISTRY.cyberpunk_2077.cardStyle, 'sharp');
   assert.equal(THEME_REGISTRY.minecraft.cardStyle, 'blocky');
   assert.equal(THEME_REGISTRY.swiss_minimal.light, true);
@@ -378,7 +395,7 @@ test('live preview applies visually without saving, cancel («بازگشت») re
   assert.equal(api.DB.settings.theme, 'midnight');
   assert.match(h.bodyClass, /\btheme-gta_vice\b/);
   assert.match(h.bodyClass, /\banim-sunset\b/);
-  assert.equal(h.metaThemeColor, '#0b061d');
+  assert.equal(h.metaThemeColor, '#0c1324');
   assert.match(h.fullscreenHtml, /data-testid="theme_fullscreen_preview"/);
   assert.match(h.fullscreenHtml, /data-testid="theme_preview_browse_btn"/);
   assert.match(h.fullscreenHtml, /اعمال تم/);
@@ -397,11 +414,10 @@ test('live preview applies visually without saving, cancel («بازگشت») re
   assert.match(h.bodyClass, /\btheme-gta_vice\b/);
   assert.match(h.previewBarHtml, /پیش‌نمایش زنده/);
 
-  // Revert preview
+  // Revert preview restores untouched original default midnight (#090f24)
   APP.cancelThemePreview();
   assert.match(h.bodyClass, /\btheme-midnight\b/);
-  assert.match(h.bodyClass, /\banim-midnight\b/);
-  assert.equal(h.metaThemeColor, '#040a1a');
+  assert.equal(h.metaThemeColor, '#090f24');
   assert.equal(h.previewBarHtml.trim(), '');
   assert.equal(h.fullscreenHtml.trim(), '');
   assert.equal(api.DB.settings.theme, 'midnight');
@@ -560,7 +576,7 @@ test('SMART_MERGE syncs theme, appearance, deduplicated customThemes, and recent
   );
 });
 
-test('Android HTML and synced PWA assets + Service Worker cache v5.5.0 stay aligned', () => {
+test('Android HTML and synced PWA assets + Service Worker cache v5.6.0 stay aligned', () => {
   const androidHtml = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
   const pwaHtml = fs.readFileSync(path.join(rootDir, 'pwa/index.html'), 'utf8');
   const androidSync = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/account_sync.js'), 'utf8');
@@ -569,10 +585,10 @@ test('Android HTML and synced PWA assets + Service Worker cache v5.5.0 stay alig
 
   assert.equal(androidSync, pwaSync);
   assert.match(pwaHtml, /manifest\.webmanifest/);
-  assert.match(swJs, /pag-smart-sheet-pwa-v5\.5\.0/);
+  assert.match(swJs, /pag-smart-sheet-pwa-v5\.6\.0/);
 
   const pwaHarness = createThemeHarness({}, 'pwa/index.html');
-  assert.equal(Object.keys(pwaHarness.api.THEME_REGISTRY).length, 40);
+  assert.equal(Object.keys(pwaHarness.api.THEME_REGISTRY).length, 41);
   assert.deepEqual(
     Object.keys(pwaHarness.api.THEME_REGISTRY),
     Object.keys(createThemeHarness().api.THEME_REGISTRY)

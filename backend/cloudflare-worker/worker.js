@@ -22,6 +22,8 @@ import {
 
 const SAFE_USER_ID = /^u_[A-Za-z0-9_-]{3,48}$/;
 const SAFE_COLOR = /^#[0-9a-fA-F]{3,8}$/;
+const SAFE_DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const DEFAULT_TZ_OFFSET_MIN = 210; // Asia/Tehran (+03:30)
 const MAX_BODY_BYTES = 96 * 1024;
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_WRITES_PER_IP_WINDOW = 15;
@@ -85,6 +87,124 @@ function decodeBase64Utf8(b64) {
     bytes[i] = bin.charCodeAt(i);
   }
   return new TextDecoder().decode(bytes);
+}
+
+export function formatDateKeyWithOffset(ms, tzOffsetMin = DEFAULT_TZ_OFFSET_MIN) {
+  const safeOffset = Math.round(clampNum(tzOffsetMin, -720, 840, DEFAULT_TZ_OFFSET_MIN));
+  const shifted = new Date(Number(ms) + safeOffset * 60_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function resolveUserDailyStudySec(userObj, targetDateKey, snapshotEntry = null) {
+  if (!userObj || typeof userObj !== 'object' || userObj.isPrivate) return null;
+  if (snapshotEntry && typeof snapshotEntry.study_sec === 'number' && !snapshotEntry.is_private) {
+    return Math.round(clampNum(snapshotEntry.study_sec, 0, 86400, 0));
+  }
+  const daily7 = userObj?.studyStyle?.daily7;
+  if (Array.isArray(daily7) && SAFE_DAY_KEY.test(String(targetDateKey || ''))) {
+    const match = daily7.find(x => x && x.d === targetDateKey);
+    if (match) {
+      return Math.round(clampNum(match.sec, 0, 86400, 0));
+    }
+  }
+  const profileToday = userObj?.schedule?.todayDate;
+  if (profileToday && profileToday === targetDateKey) {
+    return Math.round(clampNum(userObj?.stats?.todayStudySec, 0, 86400, 0));
+  }
+  return null;
+}
+
+export function rankLeaderboardUsers(users, options = {}) {
+  const targetDateKey = SAFE_DAY_KEY.test(String(options.targetDateKey || ''))
+    ? String(options.targetDateKey)
+    : formatDateKeyWithOffset(Date.now(), DEFAULT_TZ_OFFSET_MIN);
+  const sortMode = ['today', 'week', 'total', 'exam'].includes(options.sortMode) ? options.sortMode : 'today';
+  const snapshotMap = options.snapshotMap instanceof Map ? options.snapshotMap : null;
+  const prevRankMap = options.prevRankMap instanceof Map ? options.prevRankMap : null;
+  const isHistorical = Boolean(options.isHistorical);
+
+  const mapped = (Array.isArray(users) ? users : []).map(u => {
+    if (!u || typeof u !== 'object') return null;
+    if (u.isPrivate) {
+      return {
+        ...redactPrivatePublicProfile(u, true),
+        dailyDateKey: targetDateKey,
+        dailyStudySec: null,
+        rank: null,
+        prevRank: null,
+        rankDelta: null
+      };
+    }
+    const snap = snapshotMap ? snapshotMap.get(u.userId) : null;
+    const rawDaily = resolveUserDailyStudySec(u, targetDateKey, snap);
+    const dailyStudySec = rawDaily !== null ? rawDaily : (isHistorical ? null : 0);
+    const stats = u.stats && typeof u.stats === 'object' ? { ...u.stats } : {};
+    if (!isHistorical && dailyStudySec !== null) {
+      stats.todayStudySec = dailyStudySec;
+    }
+    const prevRank = prevRankMap && prevRankMap.has(u.userId) ? prevRankMap.get(u.userId) : null;
+    return {
+      ...u,
+      stats,
+      dailyDateKey: targetDateKey,
+      dailyStudySec,
+      rank: null,
+      prevRank: typeof prevRank === 'number' && prevRank > 0 ? prevRank : null,
+      rankDelta: null
+    };
+  }).filter(Boolean);
+
+  const metricFor = u => {
+    if (u.isPrivate) return -1;
+    if (sortMode === 'week') return Math.round(clampNum(u?.stats?.weekStudySec, 0, 7 * 86400, 0));
+    if (sortMode === 'total') return Math.round(clampNum(u?.stats?.totalStudySec, 0, 100_000_000, 0));
+    if (sortMode === 'exam') {
+      const avg = u?.stats?.avgExamPct;
+      return avg !== null && avg !== undefined && Number.isFinite(Number(avg)) ? Number(avg) : -999;
+    }
+    return u.dailyStudySec === null ? -1 : u.dailyStudySec;
+  };
+
+  mapped.sort((a, b) => {
+    const pa = a.isPrivate ? 1 : 0;
+    const pb = b.isPrivate ? 1 : 0;
+    if (pa !== pb) return pa - pb;
+    const dm = metricFor(b) - metricFor(a);
+    if (dm !== 0) return dm;
+    // Stable, transparent tie-breaker (never uses lifetime totalStudySec to override daily rank!)
+    const dUp = Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+    if (dUp !== 0) return dUp;
+    return String(a.userId || '').localeCompare(String(b.userId || ''));
+  });
+
+  // Standard competition ranking (1, 1, 3) only for users with positive metric in selected mode
+  let seenPublic = 0;
+  let lastMetric = null;
+  let lastRank = 0;
+  for (const u of mapped) {
+    if (u.isPrivate) continue;
+    const m = metricFor(u);
+    const hasPositive = sortMode === 'exam' ? m > -999 : m > 0;
+    if (!hasPositive) {
+      u.rank = null;
+      u.rankDelta = null;
+      continue;
+    }
+    seenPublic += 1;
+    if (lastMetric !== null && m === lastMetric) {
+      u.rank = lastRank;
+    } else {
+      u.rank = seenPublic;
+      lastRank = seenPublic;
+      lastMetric = m;
+    }
+    u.rankDelta = (u.prevRank && u.prevRank > 0) ? (u.prevRank - u.rank) : null;
+  }
+
+  return mapped;
 }
 
 export function redactPrivatePublicProfile(userObj, forcedPrivate = false) {
@@ -173,12 +293,19 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
           }))
       : [];
 
+  const daily7Seen = new Set();
   const daily7 = Array.isArray(st.daily7)
-    ? st.daily7.slice(0, 7).map(d => ({
-        d: cleanText(d?.d, 16),
-        name: cleanText(d?.name, 20),
-        sec: Math.round(clampNum(d?.sec, 0, 86400, 0))
-      }))
+    ? st.daily7.slice(0, 7).reduce((acc, d) => {
+        const dk = cleanText(d?.d, 16);
+        if (!SAFE_DAY_KEY.test(dk) || daily7Seen.has(dk)) return acc;
+        daily7Seen.add(dk);
+        acc.push({
+          d: dk,
+          name: cleanText(d?.name, 20),
+          sec: Math.round(clampNum(d?.sec, 0, 86400, 0))
+        });
+        return acc;
+      }, [])
     : [];
 
   const weekDays = Array.isArray(sch.weekDays)
@@ -203,7 +330,16 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
       }))
     : [];
 
-  const todayStudySec = Math.round(clampNum(s.todayStudySec, 0, 86400, 0));
+  const tzOffsetMin = Math.round(clampNum(raw.tzOffsetMin, -720, 840, DEFAULT_TZ_OFFSET_MIN));
+  const rawTodayDate = cleanText(sch.todayDate, 16);
+  const effectiveTodayDate = SAFE_DAY_KEY.test(rawTodayDate) ? rawTodayDate : formatDateKeyWithOffset(now, tzOffsetMin);
+
+  let todayStudySec = Math.round(clampNum(s.todayStudySec, 0, 86400, 0));
+  const matchingDailyToday = daily7.find(x => x.d === effectiveTodayDate);
+  if (matchingDailyToday) {
+    // Reconcile against authoritative daily7 entry to avoid client-side drift or double counting
+    todayStudySec = Math.min(todayStudySec, matchingDailyToday.sec);
+  }
   const weekStudySec = Math.max(todayStudySec, Math.round(clampNum(s.weekStudySec, 0, 7 * 86400, 0)));
   const totalStudySec = Math.max(weekStudySec, Math.round(clampNum(s.totalStudySec, 0, 100_000_000, 0)));
 
@@ -259,11 +395,12 @@ export function sanitizeProfilePayload(userId, raw, ownerHash, now) {
         daily7
       },
       schedule: {
-        todayDate: cleanText(sch.todayDate, 16),
+        todayDate: effectiveTodayDate,
         todayTasks: mapTask(sch.todayTasks),
         weekDays,
         weekGoals: mapTask(sch.weekGoals).slice(0, 12)
       },
+      tzOffsetMin,
       recentExams
     }
   };
@@ -542,9 +679,25 @@ export default {
       if (accountRes) return accountRes;
     }
 
-    // Public Leaderboard Read Routes
+    // Public Leaderboard Read Routes (Daily Ranking Default + Real Historical Snapshots + Server-Side Privacy)
     if (request.method === 'GET' && (url.pathname === '/v1/leaderboard' || url.pathname === '/v1/users')) {
+      const serverTime = Date.now();
+      const tzParam = url.searchParams.get('tzOffset');
+      const tzOffsetMin = tzParam !== null
+        ? Math.round(clampNum(tzParam, -720, 840, DEFAULT_TZ_OFFSET_MIN))
+        : DEFAULT_TZ_OFFSET_MIN;
+      const todayKey = formatDateKeyWithOffset(serverTime, tzOffsetMin);
+      const reqDate = cleanText(url.searchParams.get('date') || '', 16);
+      const targetDateKey = SAFE_DAY_KEY.test(reqDate) ? reqDate : todayKey;
+      const isHistorical = targetDateKey !== todayKey;
+      const reqSort = cleanText(url.searchParams.get('sort') || 'today', 16);
+      const sortMode = ['today', 'week', 'total', 'exam'].includes(reqSort) ? reqSort : 'today';
+
       const privateMap = new Map();
+      const snapshotMap = new Map();
+      const prevRankMap = new Map();
+      const availableDateSet = new Set();
+
       if (env.DB) {
         try {
           await ensureD1Schema(env.DB);
@@ -556,37 +709,92 @@ export default {
               privateMap.set(String(r.public_user_id), Boolean(r.is_private));
             }
           }
+          const snapRows = await env.DB
+            .prepare(`SELECT public_user_id, study_sec, is_private, prev_rank, updated_at FROM daily_study_snapshots WHERE day_key = ?`)
+            .bind(targetDateKey)
+            .all();
+          for (const sr of snapRows?.results || []) {
+            const uid = String(sr?.public_user_id || '');
+            if (!uid) continue;
+            if (!Boolean(sr.is_private) && !Boolean(privateMap.get(uid))) {
+              snapshotMap.set(uid, sr);
+              if (sr.prev_rank !== null && sr.prev_rank !== undefined && Number(sr.prev_rank) > 0) {
+                prevRankMap.set(uid, Number(sr.prev_rank));
+              }
+            }
+          }
+          const dateRows = await env.DB
+            .prepare(`SELECT DISTINCT day_key FROM daily_study_snapshots WHERE is_private = 0 AND study_sec > 0 ORDER BY day_key DESC LIMIT 60`)
+            .all();
+          for (const dr of dateRows?.results || []) {
+            if (dr?.day_key && SAFE_DAY_KEY.test(String(dr.day_key))) {
+              availableDateSet.add(String(dr.day_key));
+            }
+          }
         } catch {
-          // Best-effort D1 privacy lookup
+          // Best-effort D1 privacy & daily snapshot lookup
         }
       }
 
-      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/_index.json?t=${Date.now()}`;
+      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dir}/_index.json?t=${serverTime}`;
       const res = await fetchImpl(rawUrl, { headers: { 'User-Agent': 'PAGSmartSheet-SyncProxy/2.0' } });
       if (res.status === 404) {
-        return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users: [] }, {}, true);
+        return apiJson(request, env, 200, {
+          ok: true,
+          writeEnabled: Boolean(token),
+          updatedAt: serverTime,
+          serverTime,
+          dateKey: targetDateKey,
+          todayKey,
+          isHistorical,
+          historyAvailable: snapshotMap.size > 0,
+          availableDates: Array.from(availableDateSet).sort().reverse(),
+          sortMode,
+          timezoneOffsetMin: tzOffsetMin,
+          users: []
+        }, {}, true);
       }
       if (!res.ok) {
         return apiJson(request, env, 502, { ok: false, error: 'دریافت جدول رتبه‌بندی از گیت‌هاب ناموفق بود' }, {}, true);
       }
       const data = await res.json();
-      const users = (Array.isArray(data?.users) ? data.users : [])
-        .map(u => redactPrivatePublicProfile(u, Boolean(privateMap.get(u?.userId))))
-        .sort((a, b) => {
-          const pa = a?.isPrivate ? 1 : 0;
-          const pb = b?.isPrivate ? 1 : 0;
-          if (pa !== pb) return pa - pb;
-          const dTot = Number(b?.stats?.totalStudySec || 0) - Number(a?.stats?.totalStudySec || 0);
-          if (dTot !== 0) return dTot;
-          const dWk = Number(b?.stats?.weekStudySec || 0) - Number(a?.stats?.weekStudySec || 0);
-          if (dWk !== 0) return dWk;
-          const dTd = Number(b?.stats?.todayStudySec || 0) - Number(a?.stats?.todayStudySec || 0);
-          if (dTd !== 0) return dTd;
-          const dUp = Number(b?.updatedAt || 0) - Number(a?.updatedAt || 0);
-          if (dUp !== 0) return dUp;
-          return String(a?.userId || '').localeCompare(String(b?.userId || ''));
+      const rawUsers = (Array.isArray(data?.users) ? data.users : [])
+        .map(u => {
+          const cleaned = redactPrivatePublicProfile(u, Boolean(privateMap.get(u?.userId)));
+          if (!cleaned.isPrivate && Array.isArray(cleaned?.studyStyle?.daily7)) {
+            cleaned.studyStyle.daily7.forEach(entry => {
+              if (entry && SAFE_DAY_KEY.test(String(entry.d || '')) && Number(entry.sec || 0) > 0) {
+                availableDateSet.add(String(entry.d));
+              }
+            });
+          }
+          return cleaned;
         });
-      return apiJson(request, env, 200, { ok: true, writeEnabled: Boolean(token), updatedAt: Date.now(), users }, {}, true);
+
+      const users = rankLeaderboardUsers(rawUsers, {
+        targetDateKey,
+        sortMode,
+        snapshotMap,
+        prevRankMap,
+        isHistorical
+      });
+      const historyAvailable = snapshotMap.size > 0 || rawUsers.some(u => !u.isPrivate && resolveUserDailyStudySec(u, targetDateKey, null) !== null);
+      const availableDates = Array.from(availableDateSet).sort().reverse().slice(0, 60);
+
+      return apiJson(request, env, 200, {
+        ok: true,
+        writeEnabled: Boolean(token),
+        updatedAt: serverTime,
+        serverTime,
+        dateKey: targetDateKey,
+        todayKey,
+        isHistorical,
+        historyAvailable,
+        availableDates,
+        sortMode,
+        timezoneOffsetMin: tzOffsetMin,
+        users
+      }, {}, true);
     }
 
     const match = url.pathname.match(/^\/v1\/users\/(u_[A-Za-z0-9_-]{3,48})$/);
@@ -794,6 +1002,7 @@ export default {
           const putJson = await putRes.json();
           const committedSha = putJson?.content?.sha || '';
           if (env.DB && authedAccount) {
+            const syncTs = Date.now();
             await env.DB
               .prepare(
                 `UPDATE accounts
@@ -802,8 +1011,87 @@ export default {
                      updated_at = ?
                  WHERE account_id = ?`
               )
-              .bind(userId, sanitized.data.isPrivate ? 1 : 0, Date.now(), authedAccount.accountId)
+              .bind(userId, sanitized.data.isPrivate ? 1 : 0, syncTs, authedAccount.accountId)
               .run();
+
+            if (sanitized.data.isPrivate) {
+              await env.DB
+                .prepare(
+                  `UPDATE daily_study_snapshots
+                   SET is_private = 1, study_sec = 0, studying_now = 0, studying_title = '', prev_rank = NULL, updated_at = ?
+                   WHERE public_user_id = ?`
+                )
+                .bind(syncTs, userId)
+                .run();
+            } else {
+              const entriesToSave = new Map();
+              const todayDateKey = sanitized.data?.schedule?.todayDate;
+              if (SAFE_DAY_KEY.test(String(todayDateKey || ''))) {
+                entriesToSave.set(todayDateKey, Math.round(clampNum(sanitized.data?.stats?.todayStudySec, 0, 86400, 0)));
+              }
+              if (Array.isArray(sanitized.data?.studyStyle?.daily7)) {
+                sanitized.data.studyStyle.daily7.forEach(d => {
+                  if (d && SAFE_DAY_KEY.test(String(d.d || ''))) {
+                    entriesToSave.set(d.d, Math.round(clampNum(d.sec, 0, 86400, 0)));
+                  }
+                });
+              }
+              for (const [dayKey, studySec] of entriesToSave.entries()) {
+                let prevRankVal = null;
+                if (dayKey === todayDateKey && studySec > 0) {
+                  const higher = await env.DB
+                    .prepare(
+                      `SELECT COUNT(*) AS cnt FROM daily_study_snapshots
+                       WHERE day_key = ? AND is_private = 0 AND public_user_id != ? AND study_sec > ?`
+                    )
+                    .bind(dayKey, userId, studySec)
+                    .first();
+                  const existingSnap = await env.DB
+                    .prepare(`SELECT study_sec, prev_rank FROM daily_study_snapshots WHERE day_key = ? AND public_user_id = ?`)
+                    .bind(dayKey, userId)
+                    .first();
+                  if (existingSnap && Number(existingSnap.study_sec || 0) > 0) {
+                    const prevHigher = await env.DB
+                      .prepare(
+                        `SELECT COUNT(*) AS cnt FROM daily_study_snapshots
+                         WHERE day_key = ? AND is_private = 0 AND public_user_id != ? AND study_sec > ?`
+                      )
+                      .bind(dayKey, userId, Number(existingSnap.study_sec || 0))
+                      .first();
+                    prevRankVal = Number(prevHigher?.cnt || 0) + 1;
+                  } else if (higher) {
+                    prevRankVal = null;
+                  }
+                }
+                await env.DB
+                  .prepare(
+                    `INSERT INTO daily_study_snapshots
+                       (day_key, public_user_id, study_sec, is_private, display_name, avatar, studying_now, studying_title, prev_rank, updated_at)
+                     VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(day_key, public_user_id) DO UPDATE SET
+                       study_sec = excluded.study_sec,
+                       is_private = 0,
+                       display_name = excluded.display_name,
+                       avatar = excluded.avatar,
+                       studying_now = excluded.studying_now,
+                       studying_title = excluded.studying_title,
+                       prev_rank = COALESCE(excluded.prev_rank, daily_study_snapshots.prev_rank),
+                       updated_at = excluded.updated_at`
+                  )
+                  .bind(
+                    dayKey,
+                    userId,
+                    studySec,
+                    sanitized.data.displayName,
+                    sanitized.data.avatar,
+                    dayKey === todayDateKey && sanitized.data.studyingNow ? 1 : 0,
+                    dayKey === todayDateKey && sanitized.data.studyingNow ? (sanitized.data.studyingTitle || '') : '',
+                    prevRankVal,
+                    syncTs
+                  )
+                  .run();
+              }
+            }
           }
           logGitHubOp('info', {
             op: 'github_put_contents',

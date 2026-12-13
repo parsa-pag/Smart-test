@@ -785,22 +785,38 @@ public final class GitHubCommunitySync {
         return out.toString();
     }
 
+    private static long resolveTodayStudySec(JSONObject u, String todayKey) {
+        if (u == null || u.optBoolean("isPrivate", false)) return -1L;
+        if (u.has("dailyStudySec") && !u.isNull("dailyStudySec") && todayKey.equals(u.optString("dailyDateKey", ""))) {
+            return Math.max(0L, Math.min(86400L, Math.round(u.optDouble("dailyStudySec", 0))));
+        }
+        JSONObject st = u.optJSONObject("studyStyle");
+        if (st != null) {
+            JSONArray daily7 = st.optJSONArray("daily7");
+            if (daily7 != null) {
+                for (int i = 0; i < daily7.length(); i++) {
+                    JSONObject entry = daily7.optJSONObject(i);
+                    if (entry != null && todayKey.equals(entry.optString("d", ""))) {
+                        return Math.max(0L, Math.min(86400L, Math.round(entry.optDouble("sec", 0))));
+                    }
+                }
+            }
+        }
+        JSONObject sch = u.optJSONObject("schedule");
+        JSONObject stats = u.optJSONObject("stats");
+        if (sch != null && stats != null && todayKey.equals(sch.optString("todayDate", ""))) {
+            return Math.max(0L, Math.min(86400L, Math.round(stats.optDouble("todayStudySec", 0))));
+        }
+        return 0L;
+    }
+
     static final Comparator<JSONObject> DETERMINISTIC_USER_COMPARATOR = (a, b) -> {
         int privCmp = Boolean.compare(a.optBoolean("isPrivate", false), b.optBoolean("isPrivate", false));
         if (privCmp != 0) return privCmp;
-        JSONObject sa = a.optJSONObject("stats");
-        JSONObject sb = b.optJSONObject("stats");
-        long ta = sa != null ? Math.round(sa.optDouble("totalStudySec", 0)) : 0L;
-        long tb = sb != null ? Math.round(sb.optDouble("totalStudySec", 0)) : 0L;
-        int cmp = Long.compare(tb, ta);
-        if (cmp != 0) return cmp;
-        long wa = sa != null ? Math.round(sa.optDouble("weekStudySec", 0)) : 0L;
-        long wb = sb != null ? Math.round(sb.optDouble("weekStudySec", 0)) : 0L;
-        cmp = Long.compare(wb, wa);
-        if (cmp != 0) return cmp;
-        long da = sa != null ? Math.round(sa.optDouble("todayStudySec", 0)) : 0L;
-        long db = sb != null ? Math.round(sb.optDouble("todayStudySec", 0)) : 0L;
-        cmp = Long.compare(db, da);
+        String todayKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        long da = resolveTodayStudySec(a, todayKey);
+        long db = resolveTodayStudySec(b, todayKey);
+        int cmp = Long.compare(db, da);
         if (cmp != 0) return cmp;
         cmp = Long.compare(b.optLong("updatedAt", 0L), a.optLong("updatedAt", 0L));
         if (cmp != 0) return cmp;

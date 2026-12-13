@@ -129,6 +129,19 @@ export async function ensureD1Schema(db) {
         source_revision INTEGER NOT NULL DEFAULT 0,
         updated_by_device TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE TABLE IF NOT EXISTS daily_study_snapshots (
+        day_key TEXT NOT NULL,
+        public_user_id TEXT NOT NULL,
+        study_sec INTEGER NOT NULL DEFAULT 0,
+        is_private INTEGER NOT NULL DEFAULT 0,
+        display_name TEXT NOT NULL DEFAULT '',
+        avatar TEXT NOT NULL DEFAULT '🎓',
+        studying_now INTEGER NOT NULL DEFAULT 0,
+        studying_title TEXT NOT NULL DEFAULT '',
+        prev_rank INTEGER,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day_key, public_user_id)
       )`
     ];
 
@@ -212,7 +225,8 @@ export async function ensureD1Schema(db) {
       `CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
       `CREATE INDEX IF NOT EXISTS idx_recovery_account ON recovery_tickets(account_id, used_at)`,
       `CREATE INDEX IF NOT EXISTS idx_sync_events_account ON sync_events(account_id, created_at)`,
-      `CREATE INDEX IF NOT EXISTS idx_pair_codes_hash ON device_pair_codes(pair_code_hash)`
+      `CREATE INDEX IF NOT EXISTS idx_pair_codes_hash ON device_pair_codes(pair_code_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_daily_snapshots_day ON daily_study_snapshots(day_key, is_private, study_sec DESC)`
     ];
     for (const sql of indexStatements) {
       await db.prepare(sql).run();
