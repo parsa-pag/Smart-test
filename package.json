@@ -6,7 +6,7 @@
   "main": "desktop/main.cjs",
   "scripts": {
     "test": "node --test desktop/*.test.cjs",
-    "build:win": "electron-builder --win nsis portable --x64"
+    "build:win": "electron-builder --win --x64"
   },
   "devDependencies": {
     "electron": "36.3.2",
@@ -31,11 +31,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "PAG-Smart-Sheet-${version}-${arch}.${ext}"
