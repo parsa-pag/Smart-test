@@ -31,6 +31,8 @@ jobs:
   release:
     name: Test, Sign & Publish Universal Release (APK + AAB)
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.tag.outputs.name }}
 
     steps:
       - name: Checkout repository
@@ -191,3 +193,60 @@ jobs:
             release-artifacts/*.sha256
             release-artifacts/*.aab
             release-artifacts/*.html
+
+  windows-desktop:
+    name: Build Windows installer & portable app
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout the exact Android release commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set desktop version to the shared release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          node -e "const fs=require('fs');const p=require('./package.json');p.version=process.env.DESKTOP_VERSION;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')" 
+        env:
+          DESKTOP_VERSION: ${{ needs.release.outputs.release_tag }}
+
+      - name: Install pinned desktop build dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Windows desktop wrapper
+        run: |
+          npm test
+          node --check desktop/main.cjs
+
+      - name: Build Windows installer and portable executable
+        run: npm run build:win
+
+      - name: Verify Windows release artifacts and create SHA-256 files
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path dist -Filter *.exe -File
+          if ($files.Count -lt 2) { throw "Expected both NSIS installer and portable EXE; found $($files.Count)." }
+          foreach ($file in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLower()
+            Set-Content -Path ($file.FullName + ".sha256") -Value "$hash  $($file.Name)" -NoNewline
+          }
+          Get-ChildItem dist
+
+      - name: Upload Windows files to the same GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.release.outputs.release_tag }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.exe
+            dist/*.sha256
