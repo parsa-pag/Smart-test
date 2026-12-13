@@ -5,12 +5,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const APP_ENTRY = path.join(__dirname, '..', 'pwa', 'index.html');
-const APP_ROOT = path.resolve(path.dirname(APP_ENTRY));
-
-function isInsideApp(filePath) {
-  const resolved = path.resolve(filePath);
-  return resolved === APP_ROOT || resolved.startsWith(APP_ROOT + path.sep);
-}
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -63,9 +57,9 @@ function createWindow() {
       void openExternalSafely(targetUrl);
       return;
     }
-    if (target.protocol !== 'file:' || !isInsideApp(decodeURIComponent(target.pathname))) {
-      event.preventDefault();
-    }
+    // The app is loaded once with loadFile(); block all renderer-initiated
+    // navigations to file:, javascript:, data:, and other schemes.
+    event.preventDefault();
   });
 
   win.webContents.on('will-attach-webview', event => event.preventDefault());
