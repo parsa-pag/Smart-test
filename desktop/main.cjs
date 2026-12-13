@@ -1,10 +1,9 @@
 'use strict';
 
 const { app, BrowserWindow, shell, dialog, session } = require('electron');
-const path = require('node:path');
-const fs = require('node:fs');
-
-const APP_ENTRY = path.join(__dirname, '..', 'pwa', 'index.html');
+const APP_URL = 'https://parsa-pag.github.io/Smart-test/';
+const APP_ORIGIN = new URL(APP_URL).origin;
+const APP_PATH_PREFIX = '/Smart-test/';
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -52,38 +51,30 @@ function createWindow() {
   win.webContents.on('will-navigate', (event, targetUrl) => {
     let target;
     try { target = new URL(targetUrl); } catch { event.preventDefault(); return; }
+    if (target.origin === APP_ORIGIN && target.pathname.startsWith(APP_PATH_PREFIX)) return;
     if (target.protocol === 'https:' || target.protocol === 'http:') {
       event.preventDefault();
       void openExternalSafely(targetUrl);
       return;
     }
-    // The app is loaded once with loadFile(); block all renderer-initiated
-    // navigations to file:, javascript:, data:, and other schemes.
     event.preventDefault();
   });
 
   win.webContents.on('will-attach-webview', event => event.preventDefault());
 
-  win.loadFile(APP_ENTRY).catch(async error => {
-    await dialog.showMessageBox(win, {
-      type: 'error',
-      title: 'PAG Smart Sheet',
-      message: 'برنامه نتوانست فایل‌های اصلی خود را بارگذاری کند.',
-      detail: String(error)
-    });
-    app.quit();
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || validatedURL === new URL(APP_URL).origin + '/desktop/offline.html') return;
+    win.loadFile(require('node:path').join(__dirname, 'offline.html')).catch(() => {});
+  });
+
+  win.loadURL(APP_URL).catch(() => {
+    win.loadFile(require('node:path').join(__dirname, 'offline.html')).catch(() => {});
   });
 
   return win;
 }
 
 app.whenReady().then(() => {
-  if (!fs.existsSync(APP_ENTRY)) {
-    dialog.showErrorBox('PAG Smart Sheet', 'فایل اصلی برنامه پیدا نشد.');
-    app.quit();
-    return;
-  }
-
   // Save downloads through a native Save As dialog instead of silently choosing a path.
   session.defaultSession.on('will-download', async (event, item, webContents) => {
     const suggested = path.basename(item.getFilename() || 'PAG-Smart-Sheet-download');
