@@ -1,0 +1,56 @@
+{
+  "name": "pag-smart-sheet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PAG Smart Sheet desktop application for Windows",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "test": "node --test desktop/*.test.cjs",
+    "build:win": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "36.3.2",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.smarttestsheet.desktop",
+    "productName": "PAG Smart Sheet",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/main.cjs",
+      "pwa/**/*",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "desktop/main.cjs"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "PAG-Smart-Sheet-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PAG Smart Sheet",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "PAG-Smart-Sheet-${version}-portable.${ext}"
+    }
+  }
+}
