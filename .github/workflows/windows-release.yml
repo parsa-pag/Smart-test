@@ -138,7 +138,7 @@ jobs:
               ...rows,
               '',
               `[مشاهده صفحه کامل Release ${tag}](${release.html_url})`
-            ].join('\\n');
+            ].join('\n');
 
             const readmeResponse = await github.rest.repos.getContent({ owner, repo, path: 'README.md', ref: 'main' });
             if (!('content' in readmeResponse.data) || !readmeResponse.data.content) {
@@ -153,7 +153,7 @@ jobs:
               throw new Error('README auto-update markers are missing or malformed.');
             }
             const updated = current.slice(0, startIndex + start.length) +
-              '\\n\\n' + section + '\\n\\n' +
+              '\n\n' + section + '\n\n' +
               current.slice(endIndex);
             await github.rest.repos.createOrUpdateFileContents({
               owner,
