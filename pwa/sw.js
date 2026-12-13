@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pag-smart-sheet-pwa-v5.3.0';
+const CACHE_NAME = 'pag-smart-sheet-pwa-v5.5.0';
 const APP_SHELL = [
   './',
   './index.html',

@@ -56,6 +56,9 @@ public class MainActivity extends Activity {
     private static final Pattern SAFE_KV_KEY = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
     private static final Pattern SAFE_CALLBACK_ID = Pattern.compile("^[A-Za-z0-9_]{1,40}$");
     private static final Pattern SAFE_HEX_COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
+    private static final String PREF_SYSTEM_BARS = "sts_system_bars_prefs";
+    private static final String KEY_BAR_HEX = "bar_hex";
+    private static final String KEY_BAR_LIGHT = "bar_light";
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -371,6 +374,7 @@ public class MainActivity extends Activity {
         public void setSystemBars(String hexColor, boolean isLight) {
             if (hexColor == null || !SAFE_HEX_COLOR.matcher(hexColor.trim()).matches()) return;
             final String safeHex = hexColor.trim();
+            savePreferredSystemBars(safeHex, isLight);
             runSafeUi(() -> applySystemBarTheme(safeHex, isLight));
         }
 
@@ -514,11 +518,15 @@ public class MainActivity extends Activity {
             getWindow().setDecorFitsSystemWindows(false);
         }
 
+        String initBarHex = loadPreferredBarHex();
+        boolean initBarLight = loadPreferredBarLight();
+        int initBgColor = Color.parseColor(initBarHex);
+
         rootContainer = new FrameLayout(this);
-        rootContainer.setBackgroundColor(Color.parseColor("#090f24"));
+        rootContainer.setBackgroundColor(initBgColor);
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#090f24"));
+        web.setBackgroundColor(initBgColor);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setVerticalScrollBarEnabled(false);
         web.setHorizontalScrollBarEnabled(false);
@@ -532,7 +540,7 @@ public class MainActivity extends Activity {
         setupWindowInsets(rootContainer);
         setContentView(rootContainer);
 
-        applySystemBarTheme("#090f24", false);
+        applySystemBarTheme(initBarHex, initBarLight);
 
         try {
             CookieManager cm = CookieManager.getInstance();
@@ -851,6 +859,38 @@ public class MainActivity extends Activity {
         String safeMsg = JSONObject.quote(message != null ? message : "");
         String safeType = JSONObject.quote(type != null ? type : "");
         web.evaluateJavascript("window.showToast && showToast(" + safeMsg + "," + safeType + ")", null);
+    }
+
+    private void savePreferredSystemBars(String hexColor, boolean isLight) {
+        try {
+            getSharedPreferences(PREF_SYSTEM_BARS, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_BAR_HEX, hexColor)
+                    .putBoolean(KEY_BAR_LIGHT, isLight)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String loadPreferredBarHex() {
+        try {
+            String raw = getSharedPreferences(PREF_SYSTEM_BARS, MODE_PRIVATE)
+                    .getString(KEY_BAR_HEX, "#090f24");
+            if (raw != null && SAFE_HEX_COLOR.matcher(raw.trim()).matches()) {
+                return raw.trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return "#090f24";
+    }
+
+    private boolean loadPreferredBarLight() {
+        try {
+            return getSharedPreferences(PREF_SYSTEM_BARS, MODE_PRIVATE)
+                    .getBoolean(KEY_BAR_LIGHT, false);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     @SuppressWarnings("deprecation")

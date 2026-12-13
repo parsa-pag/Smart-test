@@ -433,11 +433,54 @@
       legacyLog[k] = Math.max(Number(legacyLog[k] || 0), Number(a.legacyLog[k] || 0));
     });
 
+    var sA = a.settings || {};
+    var sB = b.settings || {};
     var locUpdated = Number((a.meta && a.meta.updatedAt) || 0);
     var remUpdated = Number((b.meta && b.meta.updatedAt) || 0);
     var newerSettings = locUpdated >= remUpdated
-      ? Object.assign({}, b.settings || {}, a.settings || {})
-      : Object.assign({}, a.settings || {}, b.settings || {});
+      ? Object.assign({}, sB, sA)
+      : Object.assign({}, sA, sB);
+
+    var appTsA = Number(sA.appearanceUpdatedAt || 0);
+    var appTsB = Number(sB.appearanceUpdatedAt || 0);
+    var appEffA = appTsA || (sA.theme && sA.theme !== 'midnight' ? locUpdated : 0);
+    var appEffB = appTsB || (sB.theme && sB.theme !== 'midnight' ? remUpdated : 0);
+    if (appTsA || appTsB || appEffA || appEffB) {
+      var appWinner = appEffA >= appEffB ? sA : sB;
+      if (appWinner.theme !== undefined) newerSettings.theme = appWinner.theme;
+      if (appWinner.custom !== undefined) newerSettings.custom = Object.assign({}, appWinner.custom);
+      if (appWinner.appearance !== undefined) newerSettings.appearance = Object.assign({}, appWinner.appearance);
+      newerSettings.appearanceUpdatedAt = Math.max(appTsA, appTsB);
+    }
+    var ctMap = {};
+    (Array.isArray(sB.customThemes) ? sB.customThemes : []).concat(Array.isArray(sA.customThemes) ? sA.customThemes : []).forEach(function (ct) {
+      if (!ct || typeof ct !== 'object' || !ct.id) return;
+      var prev = ctMap[ct.id];
+      var ctTs = Number(ct.updatedAt || ct.createdAt || 0);
+      var prevTs = prev ? Number(prev.updatedAt || prev.createdAt || 0) : -1;
+      if (!prev || ctTs >= prevTs) ctMap[ct.id] = Object.assign({}, ct);
+    });
+    var mergedCustomThemes = Object.keys(ctMap).map(function (k) { return ctMap[k]; })
+      .sort(function (x, y) { return Number(y.createdAt || 0) - Number(x.createdAt || 0); })
+      .slice(0, 20);
+    if (mergedCustomThemes.length || Array.isArray(sA.customThemes) || Array.isArray(sB.customThemes)) {
+      newerSettings.customThemes = mergedCustomThemes;
+    }
+    if (Array.isArray(sA.recentThemes) || Array.isArray(sB.recentThemes)) {
+      var recentWinner = appEffA >= appEffB ? sA : sB;
+      var recentOther = appEffA >= appEffB ? sB : sA;
+      var mergedRecent = [];
+      var recentSeen = {};
+      (Array.isArray(recentWinner.recentThemes) ? recentWinner.recentThemes : [])
+        .concat(Array.isArray(recentOther.recentThemes) ? recentOther.recentThemes : [])
+        .forEach(function (rid) {
+          var key = String(rid || '').trim();
+          if (!key || recentSeen[key]) return;
+          recentSeen[key] = true;
+          mergedRecent.push(key);
+        });
+      newerSettings.recentThemes = mergedRecent.slice(0, 6);
+    }
 
     var pA = a.profile || {};
     var pB = b.profile || {};
@@ -1754,7 +1797,7 @@
     var isAdmin = isPrimaryAdmin();
     return subHeader('☁️ حساب کاربری ابری') +
       (acc.mustChangePassword ? (
-        '<div class="card" style="border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12)">' +
+        '<div class="card" style="border-color:color-mix(in srgb,var(--warn) 48%,transparent);background:var(--warn-soft)">' +
           '<b>⚠ تغییر رمز عبور اجباری</b>' +
           '<p class="xs" style="margin-top:4px;line-height:1.7">حساب شما با کد راه‌اندازی ایجاد شده است. لطفاً همین الان رمز عبور دائمی جدیدی در پایین تنظیم کنید.</p>' +
         '</div>'
@@ -1768,7 +1811,7 @@
           '</div>' +
           statusBadgeHtml() +
         '</div>' +
-        (state.lastError ? '<div class="xs" style="color:#fca5a5;margin:6px 0">⚠ ' + esc(state.lastError) + '</div>' : '') +
+        (state.lastError ? '<div class="xs" style="color:var(--bad-text);margin:6px 0">⚠ ' + esc(state.lastError) + '</div>' : '') +
         '<div class="grid-2" style="margin-top:10px">' +
           '<button class="btn btn-primary" data-testid="account_sync_now_btn" onclick="ACCOUNT_UI.syncNow()" ' + (state.syncStatus === 'syncing' ? 'disabled' : '') + '>' + (state.syncStatus === 'syncing' ? '⏳ ...' : '☁️ همگام‌سازی الان') + '</button>' +
           '<button class="btn btn-soft" onclick="ACCOUNT_UI.logout()">🚪 خروج از این دستگاه</button>' +
@@ -1776,7 +1819,7 @@
         (isAdmin ? '<button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="open_admin_console_btn" onclick="ACCOUNT_UI.openAdminConsole()">🛡 ورود به پنل مدیریت کاربران (parsa_pag)</button>' : '') +
       '</div>' +
       (!state.dekKey ? (
-        '<div class="card" style="border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12)">' +
+        '<div class="card" style="border-color:color-mix(in srgb,var(--warn) 48%,transparent);background:var(--warn-soft)">' +
           '<div class="card-title"><h3>🔐 بازگشایی کلید همگام‌سازی E2EE</h3></div>' +
           '<p class="xs sec-text" style="margin-bottom:10px;line-height:1.8">نشست حساب شما فعال است اما کلید رمزنگاری روی این دستگاه قفل است. با رمز عبور حساب یا کد جفت‌سازی ۱۰ دقیقه‌ای کلید را بازگشایی کنید:</p>' +
           '<div class="field"><label>رمز عبور حساب</label><input id="accUnlockPass" type="password" class="input" dir="ltr" autocomplete="current-password" placeholder="رمز عبور حساب"></div>' +
@@ -1806,7 +1849,7 @@
               '<b class="small">' + esc(d.deviceName) + (d.isCurrent ? ' (این دستگاه)' : '') + '</b>' +
               '<div class="xs muted num">' + esc(d.platform) + ' • آخرین فعالیت: ' + fmtDateShort(d.lastSeenAt) + '</div>' +
             '</div>' +
-            (d.revoked ? '<span class="xs" style="color:#fca5a5">لغو شده</span>' : (!d.isCurrent ? '<button class="btn btn-xs btn-danger" data-device-id="' + esc(d.deviceId) + '" onclick="ACCOUNT_UI.revokeDevice(this.dataset.deviceId)">لغو دسترسی</button>' : '<span class="xs" style="color:#4ade80">فعال</span>')) +
+            (d.revoked ? '<span class="xs" style="color:var(--bad-text)">لغو شده</span>' : (!d.isCurrent ? '<button class="btn btn-xs btn-danger" data-device-id="' + esc(d.deviceId) + '" onclick="ACCOUNT_UI.revokeDevice(this.dataset.deviceId)">لغو دسترسی</button>' : '<span class="xs" style="color:var(--ok-text)">فعال</span>')) +
           '</div>';
         }).join('') : '<button class="btn btn-sm btn-soft btn-full" onclick="ACCOUNT_SYNC.refreshDevices()">نمایش لیست دستگاه‌های متصل</button>') +
       '</div>' +
@@ -1836,7 +1879,7 @@
   function renderAdminView(subHeader, esc, fa) {
     if (!isPrimaryAdmin()) {
       return subHeader('🛡 پنل مدیریت', '', 'APP.openMore(\'account\')') +
-        '<div class="card"><p class="small" style="color:#fca5a5">⛔ دسترسی به پنل مدیریت فقط برای حساب مدیر اصلی (<b>parsa_pag</b>) مجاز است.</p></div>';
+        '<div class="card"><p class="small" style="color:var(--bad-text)">⛔ دسترسی به پنل مدیریت فقط برای حساب مدیر اصلی (<b>parsa_pag</b>) مجاز است.</p></div>';
     }
     return subHeader('🛡 پنل مدیریت سیستم (parsa_pag)', '<button class="btn btn-xs btn-soft" onclick="ACCOUNT_SYNC.adminLoadAccounts(ACCOUNT_SYNC.state.adminQuery)">🔄 بروزرسانی</button>', 'APP.openMore(\'account\')') +
       '<div class="card" style="padding:12px">' +
@@ -1846,7 +1889,7 @@
         '<div class="xs muted num" style="margin-top:8px">تعداد کل حساب‌های نمایشی: ' + fa(state.adminAccounts.length) + '</div>' +
       '</div>' +
       (state.adminIssuedReset ? (
-        '<div class="card" style="border-color:rgba(34,197,94,0.5);background:rgba(34,197,94,0.12)">' +
+        '<div class="card" style="border-color:color-mix(in srgb,var(--ok) 48%,transparent);background:var(--ok-soft)">' +
           '<b>🔑 کد بازیابی یک‌بارمصرف صادر شد برای: ' + esc(state.adminIssuedReset.username) + '</b>' +
           '<div dir="ltr" style="font-size:20px;font-weight:900;letter-spacing:2px;margin:8px 0">' + esc(state.adminIssuedReset.recoveryCode) + '</div>' +
           '<div class="xs sec-text">انقضا: ' + fmtDateShort(state.adminIssuedReset.expiresAt) + ' (فقط یک‌بار قابل استفاده است)</div>' +
@@ -2079,7 +2122,7 @@
       try {
         if (global.localStorage && global.localStorage.getItem(LOCAL_IOS_HINT_DISMISSED) === '1') return '';
       } catch (e) {}
-      return '<div class="card" style="padding:11px 13px;border-color:rgba(56,189,248,0.45);background:var(--accent-soft);margin-bottom:12px">' +
+      return '<div class="card" style="padding:11px 13px;border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-soft);margin-bottom:12px">' +
         '<div class="row-between">' +
           '<b class="small">📲 نصب روی صفحه اصلی آیفون (iOS PWA)</b>' +
           '<button class="btn btn-xs btn-soft" onclick="ACCOUNT_UI.dismissIosHint()">✕</button>' +

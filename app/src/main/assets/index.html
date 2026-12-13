@@ -33,30 +33,61 @@
 
   --bg-page: linear-gradient(145deg, #111827 0%, #0f172a 55%, #020617 100%);
   --bg-solid: #0f172a;
+  --bg-pattern: none;
   --orb-1: rgba(56, 189, 248, 0.16);
   --orb-2: rgba(99, 102, 241, 0.14);
+  --orb-3: transparent;
   --surface: rgba(255, 255, 255, 0.07);
   --surface-2: rgba(255, 255, 255, 0.11);
+  --surface-elevated: rgba(255, 255, 255, 0.12);
   --surface-hover: rgba(255, 255, 255, 0.15);
   --surface-bar: rgba(15, 23, 42, 0.84);
   --surface-input: rgba(0, 0, 0, 0.28);
   --border: rgba(255, 255, 255, 0.14);
   --border-soft: rgba(255, 255, 255, 0.08);
+  --divider: rgba(255, 255, 255, 0.10);
+  --card-border-w: 1px;
   --text: #f8fafc;
   --text-2: rgba(248, 250, 252, 0.78);
-  --text-3: rgba(248, 250, 252, 0.54);
+  --text-3: rgba(248, 250, 252, 0.56);
+  --primary: #38bdf8;
+  --secondary: #6366f1;
   --accent: #38bdf8;
+  --accent-2: #6366f1;
   --accent-bg: linear-gradient(135deg, #0284c7, #38bdf8);
   --accent-text: #020617;
   --accent-soft: rgba(56, 189, 248, 0.16);
   --accent-glow: 0 6px 22px rgba(56, 189, 248, 0.32);
   --ring-track: rgba(255, 255, 255, 0.14);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.26);
+  --shadow-lg: 0 18px 46px rgba(0, 0, 0, 0.36);
   --blur: blur(20px);
+  --blur-eff: blur(20px);
   --ok: #22c55e;
   --warn: #f59e0b;
   --bad: #ef4444;
   --info: #3b82f6;
+  --ok-text: #4ade80;
+  --warn-text: #fbbf24;
+  --bad-text: #fca5a5;
+  --info-text: #60a5fa;
+  --ok-soft: rgba(34, 197, 94, 0.16);
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --bad-soft: rgba(239, 68, 68, 0.16);
+  --info-soft: rgba(59, 130, 246, 0.16);
+  --chart-1: #38bdf8;
+  --chart-2: #6366f1;
+  --chart-3: #22c55e;
+  --chart-4: #f59e0b;
+  --select-bg: #1e293b;
+  --silver-text: #cbd5e1;
+  --bronze-text: #fb923c;
+  --card-hl: transparent;
+  --anim-dur: 14s;
+  --radius-sm-eff: var(--radius-sm);
+  --radius-md-eff: var(--radius-md);
+  --radius-lg-eff: var(--radius-lg);
+  --radius-xl-eff: var(--radius-xl);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -71,6 +102,24 @@ html, body {
   line-height: 1.55;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.28s var(--ease), color 0.22s ease;
+}
+
+.bg-pattern-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--bg-pattern);
+  opacity: 0.72;
+  transition: opacity 0.3s ease;
+}
+body.no-theme-effects .bg-pattern-layer,
+body.no-theme-effects .orb {
+  opacity: 0 !important;
+}
+body.no-theme-effects {
+  --blur-eff: none;
 }
 
 button, input, textarea, select {
@@ -91,10 +140,178 @@ button:active { transform: scale(0.96); }
   pointer-events: none;
   z-index: 0;
   filter: blur(72px);
-  opacity: 0.9;
+  opacity: 0.88;
+  will-change: transform, opacity;
+  transition: background 0.45s ease, opacity 0.35s ease;
 }
 .orb-1 { width: 320px; height: 320px; top: -90px; right: -70px; background: var(--orb-1); }
 .orb-2 { width: 360px; height: 360px; bottom: -100px; left: -80px; background: var(--orb-2); }
+.orb-3 { width: 280px; height: 280px; top: 38%; left: -90px; background: var(--orb-3); opacity: 0.72; }
+
+/* Lightweight GPU-only theme animations (transform & opacity only) */
+@keyframes themeSunsetDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(12px, -14px, 0) scale(1.06); }
+}
+@keyframes themeNeonPulse {
+  0%, 100% { opacity: 0.76; transform: translate3d(0, 0, 0) scale(1); }
+  50% { opacity: 1; transform: translate3d(-8px, 10px, 0) scale(1.05); }
+}
+@keyframes themeAuroraFlow {
+  0%, 100% { transform: translate3d(-14px, 0, 0) scale(1); }
+  50% { transform: translate3d(18px, -12px, 0) scale(1.08); }
+}
+@keyframes themeOceanSway {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(16px, 8px, 0); }
+}
+@keyframes themeCosmosBreath {
+  0%, 100% { opacity: 0.72; transform: translate3d(0, 0, 0) scale(0.98); }
+  50% { opacity: 0.96; transform: translate3d(10px, -10px, 0) scale(1.06); }
+}
+@keyframes themeBreeze {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(-10px, -8px, 0); }
+}
+@keyframes themeShimmer {
+  0%, 100% { opacity: 0.56; }
+  50% { opacity: 0.84; }
+}
+@keyframes themeMatrixBreath {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 0.90; }
+}
+
+@keyframes themeMidnightBreath {
+  0%, 100% { opacity: 0.72; transform: translate3d(0, 0, 0) scale(1); }
+  50% { opacity: 0.96; transform: translate3d(-10px, 8px, 0) scale(1.04); }
+}
+
+body.anim-sunset .orb-1, body.anim-sunset .orb-2 { animation: themeSunsetDrift var(--anim-dur) ease-in-out infinite; }
+body.anim-neon .orb-1, body.anim-neon .orb-2 { animation: themeNeonPulse calc(var(--anim-dur) * 0.72) ease-in-out infinite; }
+body.anim-aurora .orb-1, body.anim-aurora .orb-2, body.anim-aurora .orb-3 { animation: themeAuroraFlow calc(var(--anim-dur) * 1.25) ease-in-out infinite; }
+body.anim-ocean .orb-1, body.anim-ocean .orb-2 { animation: themeOceanSway calc(var(--anim-dur) * 1.2) ease-in-out infinite; }
+body.anim-cosmos .orb-1, body.anim-cosmos .orb-3 { animation: themeCosmosBreath calc(var(--anim-dur) * 1.1) ease-in-out infinite; }
+body.anim-breeze .orb-1, body.anim-breeze .orb-2 { animation: themeBreeze calc(var(--anim-dur) * 1.3) ease-in-out infinite; }
+body.anim-shimmer .orb-1 { animation: themeShimmer calc(var(--anim-dur) * 1.0) ease-in-out infinite; }
+body.anim-matrix .orb-1 { animation: themeMatrixBreath calc(var(--anim-dur) * 0.65) ease-in-out infinite; }
+body.anim-pulse .orb-1, body.anim-pulse .orb-2 { animation: themeNeonPulse calc(var(--anim-dur) * 0.85) ease-in-out infinite; }
+body.anim-speed .orb-1 { animation: themeAuroraFlow calc(var(--anim-dur) * 0.6) ease-in-out infinite; }
+body.anim-warm .orb-1, body.anim-warm .orb-2 { animation: themeSunsetDrift calc(var(--anim-dur) * 1.35) ease-in-out infinite; }
+body.anim-midnight .orb-1, body.anim-midnight .orb-2 { animation: themeMidnightBreath calc(var(--anim-dur) * 1.3) ease-in-out infinite; }
+
+/* Flagship Priority Theme: Midnight Blue layered executive navy styling */
+body.theme-midnight .topbar {
+  background: linear-gradient(180deg, rgba(4, 11, 29, 0.94) 0%, rgba(8, 22, 51, 0.86) 100%);
+  border-bottom-color: rgba(125, 211, 252, 0.16);
+}
+body.theme-midnight .bottom-nav {
+  background: linear-gradient(180deg, rgba(8, 22, 51, 0.92) 0%, rgba(4, 10, 26, 0.96) 100%);
+  border-top-color: rgba(125, 211, 252, 0.16);
+}
+body.theme-midnight .card {
+  background: linear-gradient(160deg, rgba(13, 31, 69, 0.88) 0%, rgba(9, 22, 50, 0.86) 100%);
+  border-color: rgba(125, 211, 252, 0.18);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.44), inset 0 1px 0 rgba(125, 211, 252, 0.10);
+}
+body.theme-midnight .card-hero {
+  background: radial-gradient(circle at 86% 12%, rgba(56, 189, 248, 0.18), transparent 48%), linear-gradient(145deg, rgba(19, 46, 102, 0.92) 0%, rgba(11, 28, 64, 0.90) 60%, rgba(6, 17, 42, 0.94) 100%);
+  border-color: rgba(96, 165, 250, 0.36);
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.50), 0 0 0 1px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(186, 230, 253, 0.18);
+}
+body.theme-midnight .stat-box {
+  background: linear-gradient(165deg, rgba(17, 40, 88, 0.72) 0%, rgba(10, 24, 56, 0.78) 100%);
+  border-color: rgba(125, 211, 252, 0.18);
+  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(186, 230, 253, 0.08);
+}
+body.theme-midnight .modal,
+body.theme-midnight .drawer {
+  background: linear-gradient(165deg, #0b1c40 0%, #06122b 100%);
+  border-color: rgba(125, 211, 252, 0.22);
+}
+
+/* Signature hero flourishes per distinctive featured theme */
+body.theme-gta_vice .card-hero,
+body.theme-cyberpunk_2077 .card-hero,
+body.theme-northern_lights .card-hero,
+body.theme-obsidian_luxury .card-hero,
+body.theme-sakura .card-hero,
+body.theme-midnight_sapphire .card-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent-2) 11%, transparent) 52%, var(--surface) 100%);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--accent) 14%, transparent), var(--shadow);
+}
+body.card-style-sharp .card,
+body.card-style-sharp .card-hero,
+body.card-style-sharp .stat-box,
+body.card-style-sharp .btn,
+body.card-style-sharp .input,
+body.card-style-sharp .theme-card-v2 {
+  clip-path: none;
+}
+body.card-style-sharp .card,
+body.card-style-sharp .card-hero {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow);
+}
+body.card-style-bordered .card,
+body.card-style-bordered .card-hero,
+body.card-style-bordered .stat-box {
+  border-width: 1.5px;
+  border-color: var(--border);
+  box-shadow: none;
+}
+body.card-style-elevated .card,
+body.card-style-elevated .card-hero {
+  box-shadow: var(--shadow-lg);
+  border-color: var(--border-soft);
+}
+body.card-style-matte .card,
+body.card-style-matte .card-hero {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--surface);
+  border-color: var(--border);
+}
+body.card-style-solid .card,
+body.card-style-solid .card-hero {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--surface);
+}
+body.card-style-blocky .card,
+body.card-style-blocky .card-hero,
+body.card-style-blocky .stat-box,
+body.card-style-blocky .btn,
+body.card-style-blocky .input {
+  border-width: 2px;
+  border-color: var(--border);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.34);
+}
+body.theme-swiss_minimal .card,
+body.theme-swiss_minimal .card-hero {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+body.theme-swiss_minimal .topbar,
+body.theme-swiss_minimal .bottom-nav {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--divider);
+}
+
+body.no-theme-anim .orb,
+body.no-theme-anim .eq-bars i,
+body.no-theme-anim .live-dot,
+body.no-theme-anim .bg-pattern-layer {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb, .eq-bars i, .live-dot, .bg-pattern-layer { animation: none !important; }
+  html, body, .card, .btn { transition: none !important; }
+}
 
 /* Top App Bar */
 .topbar {
@@ -106,9 +323,9 @@ button:active { transform: scale(0.96); }
   padding-right: max(12px, env(safe-area-inset-right, 0px));
   z-index: 50;
   background: var(--surface-bar);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  border-bottom: 1px solid var(--border-soft);
+  backdrop-filter: var(--blur-eff);
+  -webkit-backdrop-filter: var(--blur-eff);
+  border-bottom: 1px solid var(--divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -183,9 +400,9 @@ button:active { transform: scale(0.96); }
   padding-bottom: env(safe-area-inset-bottom, 0px);
   z-index: 50;
   background: var(--surface-bar);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  border-top: 1px solid var(--border-soft);
+  backdrop-filter: var(--blur-eff);
+  -webkit-backdrop-filter: var(--blur-eff);
+  border-top: 1px solid var(--divider);
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   align-items: center;
@@ -229,19 +446,21 @@ button:active { transform: scale(0.96); }
 /* Cards & Surfaces */
 .card {
   background: var(--surface);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  backdrop-filter: var(--blur-eff);
+  -webkit-backdrop-filter: var(--blur-eff);
+  border: var(--card-border-w) solid var(--border);
+  border-radius: var(--radius-lg-eff);
   padding: 15px;
   margin-bottom: 12px;
   box-shadow: var(--shadow);
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
 }
 .card-hero {
   background: linear-gradient(135deg, var(--accent-soft) 0%, var(--surface) 65%);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  backdrop-filter: var(--blur-eff);
+  -webkit-backdrop-filter: var(--blur-eff);
+  border: var(--card-border-w) solid var(--border);
+  border-radius: var(--radius-xl-eff);
   padding: 18px 16px;
   margin-bottom: 14px;
   box-shadow: var(--shadow);
@@ -278,12 +497,12 @@ button:active { transform: scale(0.96); }
 }
 .btn-soft:hover { background: var(--surface-hover); }
 .btn-danger {
-  background: rgba(239, 68, 68, 0.16);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
+  background: var(--bad-soft);
+  border: 1px solid color-mix(in srgb, var(--bad) 44%, transparent);
+  color: var(--bad-text);
 }
-.btn-danger-solid { background: #ef4444; color: #fff; }
-.btn-ok { background: #22c55e; color: #fff; }
+.btn-danger-solid { background: var(--bad); color: #fff; }
+.btn-ok { background: var(--ok); color: #fff; }
 .btn-sm { padding: 6px 11px; border-radius: 11px; font-size: 12px; }
 .btn-xs { padding: 4px 9px; border-radius: 9px; font-size: 11px; }
 .btn-full { width: 100%; }
@@ -295,7 +514,7 @@ button:active { transform: scale(0.96); }
   width: 100%;
   background: var(--surface-input);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-sm-eff);
   padding: 10px 13px;
   font-size: 13.5px;
   color: var(--text);
@@ -306,7 +525,7 @@ button:active { transform: scale(0.96); }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .textarea { resize: vertical; min-height: 68px; line-height: 1.65; }
-.select option { background: #1e293b; color: #fff; }
+.select option { background: var(--select-bg); color: var(--text); }
 
 /* Chips & Pills */
 .chips { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -420,8 +639,8 @@ button:active { transform: scale(0.96); }
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   color: var(--text);
   font-size: 11.5px;
   font-weight: 700;
@@ -456,9 +675,9 @@ button:active { transform: scale(0.96); }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .stat-box {
-  background: var(--surface);
-  border: 1px solid var(--border-soft);
-  border-radius: 16px;
+  background: var(--surface-elevated);
+  border: var(--card-border-w) solid var(--border-soft);
+  border-radius: var(--radius-md-eff);
   padding: 12px 6px;
   text-align: center;
   min-width: 0;
@@ -717,18 +936,18 @@ button:active { transform: scale(0.96); }
   border-radius: 18px; padding: 12px; border: 1px solid var(--border-soft);
   background: var(--surface); display: flex; flex-direction: column; gap: 8px;
 }
-.rev-card.st-correct { border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.08); }
-.rev-card.st-wrong { border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.08); }
-.rev-card.st-deleted { border-color: rgba(245,158,11,0.38); background: rgba(245,158,11,0.08); }
+.rev-card.st-correct { border-color: color-mix(in srgb, var(--ok) 44%, transparent); background: var(--ok-soft); }
+.rev-card.st-wrong { border-color: color-mix(in srgb, var(--bad) 44%, transparent); background: var(--bad-soft); }
+.rev-card.st-deleted { border-color: color-mix(in srgb, var(--warn) 42%, transparent); background: var(--warn-soft); }
 .mini-b {
   width: 26px; height: 26px; border-radius: 50%;
   font-size: 11.5px; font-weight: 800;
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--border); opacity: 0.55;
 }
-.mini-b.ok { background: #22c55e; color: #fff; border-color: transparent; opacity: 1; }
-.mini-b.key { background: rgba(34,197,94,0.22); color: #4ade80; border-color: #22c55e; opacity: 1; }
-.mini-b.bad { background: #ef4444; color: #fff; border-color: transparent; opacity: 1; }
+.mini-b.ok { background: var(--ok); color: #fff; border-color: transparent; opacity: 1; }
+.mini-b.key { background: var(--ok-soft); color: var(--ok-text); border-color: var(--ok); opacity: 1; }
+.mini-b.bad { background: var(--bad); color: #fff; border-color: transparent; opacity: 1; }
 
 /* Charts & Bars */
 .hbar { display: flex; align-items: center; gap: 9px; margin: 7px 0; font-size: 12px; min-width: 0; }
@@ -834,22 +1053,379 @@ button:active { transform: scale(0.96); }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideUp { from { transform: translateY(36px); opacity: 0; } to { transform: none; opacity: 1; } }
 
-/* Color Dots & Theme Cards */
+/* Color Dots & Ultra-Premium Theme Gallery Cards */
 .swatch-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 @media (min-width: 440px) { .swatch-grid { grid-template-columns: repeat(3, 1fr); } }
-.theme-card-btn {
-  display: flex; align-items: center; gap: 7px;
-  padding: 9px 10px; border-radius: 13px;
-  border: 2px solid transparent;
-  font-size: 11.5px; font-weight: 800; color: #fff;
-  text-shadow: 0 1px 3px rgba(0,0,0,0.55);
-  text-align: right;
+.theme-gallery-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent-2) 14%, transparent) 55%, var(--surface) 100%);
+  border: var(--card-border-w) solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-radius: var(--radius-xl-eff);
+  padding: 16px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow);
 }
-.theme-card-btn.lt { color: #0f172a; text-shadow: none; }
-.theme-card-btn.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.theme-card-btn i { width: 15px; height: 15px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255,255,255,0.65); }
+.theme-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.theme-cat-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+  scrollbar-width: none;
+}
+.theme-cat-tabs::-webkit-scrollbar { display: none; }
+.theme-cat-tabs .chip { flex-shrink: 0; white-space: nowrap; }
+.theme-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 11px;
+}
+@media (min-width: 470px) {
+  .theme-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 720px) {
+  .theme-cards-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.theme-card-v2 {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md-eff);
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  text-align: right;
+  transition: transform 0.18s var(--ease), border-color 0.2s, box-shadow 0.2s;
+  overflow: hidden;
+}
+.theme-card-v2:hover {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  transform: translateY(-2px);
+}
+.theme-card-v2.on {
+  border-color: var(--accent);
+  background: linear-gradient(155deg, var(--accent-soft), var(--surface-2));
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow);
+}
+.theme-card-v2.previewing {
+  border-style: dashed;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.theme-card-v2.featured {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+}
+.theme-card-v2.featured-wide {
+  grid-column: 1 / -1;
+}
+/* Real Mini App UI Preview Canvas */
+.theme-mini-canvas {
+  position: relative;
+  height: 112px;
+  border-radius: 13px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  cursor: pointer;
+}
+.theme-card-v2.featured-wide .theme-mini-canvas { height: 126px; }
+.theme-mini-pattern {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.5;
+}
+.theme-mini-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 8.5px;
+  font-weight: 800;
+}
+.theme-mini-brand { display: inline-flex; align-items: center; gap: 4px; }
+.theme-mini-brand i { width: 8px; height: 8px; border-radius: 3px; display: block; }
+.theme-mini-badge {
+  font-size: 9px;
+  font-weight: 900;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+}
+.theme-mini-stats {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.theme-mini-stat {
+  border-radius: 7px;
+  padding: 4px 3px;
+  text-align: center;
+  line-height: 1.15;
+}
+.theme-mini-stat b { display: block; font-size: 9px; font-weight: 900; }
+.theme-mini-stat small { display: block; font-size: 6.5px; opacity: 0.65; }
+.theme-mini-maincard {
+  position: relative;
+  z-index: 1;
+  margin-top: auto;
+  border-radius: 9px;
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.theme-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.theme-mini-lines { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.theme-mini-lines span { display: block; height: 3.5px; border-radius: 999px; opacity: 0.86; }
+.theme-mini-prog {
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+}
+.theme-mini-prog i { display: block; height: 100%; border-radius: 999px; }
+.theme-mini-pill {
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.theme-mini-palette {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.theme-mini-palette i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  display: block;
+}
+.theme-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.theme-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.8px;
+  font-weight: 900;
+  color: var(--text);
+}
+.theme-card-cat {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-2);
+  opacity: 0.82;
+}
+.theme-card-desc {
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.48;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.theme-card-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+.theme-card-actions .btn { min-height: 40px; padding: 6px 8px; font-size: 11.5px; }
+.theme-active-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+.theme-preview-bar {
+  position: fixed;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 24px);
+  max-width: 580px;
+  z-index: 80;
+  background: var(--surface-bar);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1.5px solid var(--accent);
+  border-radius: 18px;
+  padding: 10px 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38), var(--accent-glow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  animation: slideUp 0.22s var(--ease);
+}
+.adv-theme-panel {
+  margin-top: 12px;
+  border-top: 1px solid var(--divider);
+  padding-top: 12px;
+}
+.personal-theme-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm-eff);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.section-eyebrow {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: var(--accent);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+  display: block;
+}
+.theme-recent-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+  scrollbar-width: none;
+}
+.theme-recent-row::-webkit-scrollbar { display: none; }
+.theme-recent-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.theme-recent-pill i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.theme-fs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--bg-page);
+  background-color: var(--bg-solid);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: fadeIn 0.2s var(--ease);
+}
+.theme-fs-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 12px;
+  background: var(--surface-bar);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--divider);
+  flex-shrink: 0;
+}
+.theme-fs-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 14px calc(env(safe-area-inset-bottom, 0px) + 92px);
+  max-width: 640px;
+  width: 100%;
+  margin: 0 auto;
+}
+.theme-fs-footer {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 10px 14px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  background: var(--surface-bar);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border-top: 1px solid var(--divider);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  z-index: 125;
+}
+.theme-fs-footer-in {
+  max-width: 600px;
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.theme-fs-nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-lg-eff);
+  background: var(--surface-bar);
+  border: 1px solid var(--border);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+.theme-fs-nav .on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: var(--radius-sm-eff);
+  padding: 4px 0;
+}
 
-.cdot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); }
+.cdot { width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--border); flex-shrink: 0; }
 .cdot.sel { outline: 3px solid var(--text); outline-offset: 2px; }
 
 /* Toast */
@@ -866,9 +1442,9 @@ button:active { transform: scale(0.96); }
   box-shadow: 0 12px 30px rgba(0,0,0,0.35);
   animation: fadeIn 0.2s ease;
 }
-.toast.ok { border-color: #22c55e; }
-.toast.warn { border-color: #f59e0b; }
-.toast.err { border-color: #ef4444; }
+.toast.ok { border-color: var(--ok); }
+.toast.warn { border-color: var(--warn); }
+.toast.err { border-color: var(--bad); }
 
 /* Weekly Report Sheet (White Paper) */
 .paper {
@@ -906,7 +1482,7 @@ button:active { transform: scale(0.96); }
   width: 20px; height: 20px; border-radius: 50%; background: #fff;
   transition: transform 0.2s;
 }
-.sw-wrap input:checked + .sw-track { background: #22c55e; border-color: #22c55e; }
+.sw-wrap input:checked + .sw-track { background: var(--ok); border-color: var(--ok); }
 .sw-wrap input:checked + .sw-track::after { transform: translateX(-20px); }
 
 /* Users & Community Leaderboard */
@@ -930,8 +1506,8 @@ button:active { transform: scale(0.96); }
 .podium-card:hover { background: var(--surface-hover); }
 .podium-card:active { transform: scale(0.97); }
 .podium-card.r1 {
-  background: linear-gradient(160deg, rgba(245, 158, 11, 0.22), var(--surface-2));
-  border-color: rgba(245, 158, 11, 0.55);
+  background: linear-gradient(160deg, var(--warn-soft), var(--surface-2));
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   padding-top: 16px;
 }
 .podium-card.r2 {
@@ -939,8 +1515,8 @@ button:active { transform: scale(0.96); }
   border-color: rgba(148, 163, 184, 0.45);
 }
 .podium-card.r3 {
-  background: linear-gradient(160deg, rgba(217, 119, 6, 0.20), var(--surface-2));
-  border-color: rgba(217, 119, 6, 0.45);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--bronze-text) 20%, transparent), var(--surface-2));
+  border-color: color-mix(in srgb, var(--bronze-text) 45%, transparent);
 }
 .podium-crown { font-size: 18px; line-height: 1; margin-bottom: 4px; }
 .podium-av {
@@ -952,7 +1528,7 @@ button:active { transform: scale(0.96); }
   display: flex; align-items: center; justify-content: center;
   font-size: 22px;
 }
-.podium-card.r1 .podium-av { width: 52px; height: 52px; font-size: 26px; border-color: #f59e0b; }
+.podium-card.r1 .podium-av { width: 52px; height: 52px; font-size: 26px; border-color: var(--warn); }
 .podium-name { font-size: 12px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .podium-hrs { font-size: 13px; font-weight: 900; color: var(--accent); margin-top: 2px; }
 .podium-sub { font-size: 10px; color: var(--text-3); margin-top: 1px; }
@@ -985,9 +1561,9 @@ button:active { transform: scale(0.96); }
   font-size: 12px; font-weight: 900;
   flex-shrink: 0;
 }
-.user-rank-badge.r1 { background: rgba(245, 158, 11, 0.22); border-color: rgba(245, 158, 11, 0.55); color: #fbbf24; }
-.user-rank-badge.r2 { background: rgba(148, 163, 184, 0.22); border-color: rgba(148, 163, 184, 0.5); color: #cbd5e1; }
-.user-rank-badge.r3 { background: rgba(217, 119, 6, 0.22); border-color: rgba(217, 119, 6, 0.5); color: #fb923c; }
+.user-rank-badge.r1 { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn-text); }
+.user-rank-badge.r2 { background: rgba(148, 163, 184, 0.20); border-color: rgba(148, 163, 184, 0.5); color: var(--silver-text); }
+.user-rank-badge.r3 { background: rgba(217, 119, 6, 0.18); border-color: rgba(217, 119, 6, 0.5); color: var(--bronze-text); }
 .user-avatar {
   width: 44px; height: 44px;
   border-radius: 15px;
@@ -1003,7 +1579,7 @@ button:active { transform: scale(0.96); }
   bottom: -2px; left: -2px;
   width: 11px; height: 11px;
   border-radius: 50%;
-  background: #22c55e;
+  background: var(--ok);
   border: 2px solid var(--bg-solid);
 }
 .user-me-tag {
@@ -1035,8 +1611,8 @@ button:active { transform: scale(0.96); }
   padding: 3px 9px; border-radius: 999px;
   background: var(--surface-2); border: 1px solid var(--border);
 }
-.sync-pill.live { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: #4ade80; }
-.sync-pill.local { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #fbbf24; }
+.sync-pill.live { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok-text); }
+.sync-pill.local { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn-text); }
 .u-day-bars {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -1056,15 +1632,15 @@ button:active { transform: scale(0.96); }
   margin-bottom: 10px;
 }
 .privacy-toggle-box.is-private {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.10);
+  border-color: color-mix(in srgb, var(--warn) 46%, transparent);
+  background: var(--warn-soft);
 }
 .privacy-lock-card {
   text-align: center;
   padding: 28px 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-lg-eff);
   background: var(--surface);
-  border: 1.5px solid rgba(245, 158, 11, 0.40);
+  border: 1.5px solid color-mix(in srgb, var(--warn) 42%, transparent);
   box-shadow: var(--shadow);
   margin-top: 10px;
 }
@@ -1072,8 +1648,8 @@ button:active { transform: scale(0.96); }
   width: 64px; height: 64px;
   margin: 0 auto 12px;
   border-radius: 20px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, transparent);
   display: flex; align-items: center; justify-content: center;
   font-size: 30px;
 }
@@ -1081,9 +1657,9 @@ button:active { transform: scale(0.96); }
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 999px;
   font-size: 10px; font-weight: 800;
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.40);
-  color: #fbbf24;
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  color: var(--warn-text);
 }
 .task-stat-opts {
   padding: 11px 12px;
@@ -1130,8 +1706,10 @@ button:active { transform: scale(0.96); }
   </style>
 </head>
 <body class="theme-midnight">
+  <div class="bg-pattern-layer"></div>
   <div class="orb orb-1"></div>
   <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
 
   <!-- Top App Bar -->
   <header class="topbar">
@@ -1219,13 +1797,20 @@ button:active { transform: scale(0.96); }
     <button class="drawer-item" onclick="APP.openMore('cards')">🃏 فلش‌کارت لایتنر</button>
     <button class="drawer-item" onclick="APP.openWeeklyReport(0)">📄 گزارش هفتگی PDF</button>
     <button class="drawer-item" onclick="APP.openMore('account')">☁️ حساب ابری و همگام‌سازی</button>
-    <button class="drawer-item" onclick="APP.openMore('settings')">⚙️ تنظیمات و تم‌ها</button>
+    <button class="drawer-item" data-testid="drawer_themes_btn" onclick="APP.openMore('themes')">🎨 گالری تم‌ها (۴۰ تم)</button>
+    <button class="drawer-item" onclick="APP.openMore('settings')">⚙️ تنظیمات برنامه</button>
     <button class="drawer-item" onclick="APP.downloadSelfHtml()">🌐 دانلود فایل HTML مستقل</button>
     <button class="drawer-item" onclick="APP.openMore('guide')">❓ راهنما</button>
   </aside>
 
   <!-- Modal Sheet -->
   <div id="modalBg" class="modal-bg" onclick="APP.closeModal()"></div>
+
+  <!-- Full-Screen Theme Preview Overlay -->
+  <div id="themeFullscreenHost"></div>
+
+  <!-- Live Theme Preview Bar Host -->
+  <div id="themePreviewHost"></div>
 
   <!-- Toast Host -->
   <div id="toastHost"></div>
@@ -1313,24 +1898,619 @@ const REMINDERS = [
 const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
 const LEITNER_INTERVALS = [1, 2, 4, 7, 14];
 
-const THEMES = {
-  midnight:  { name:'آبی کهکشانی',    bg:'radial-gradient(circle at 80% 10%, rgba(56,189,248,.2), transparent 45%), linear-gradient(155deg,#090f24,#0f172a 60%,#020617)', solid:'#090f24', accent:'#38bdf8', at:'#020617', light:false },
-  darsita:   { name:'درسیتا (روشن)',   bg:'radial-gradient(circle at 12% 8%, rgba(59,130,246,.14), transparent 42%), #f4f7fb', solid:'#f4f7fb', accent:'#2563eb', at:'#ffffff', light:true },
-  spotify:   { name:'اسپاتیفای',       bg:'linear-gradient(160deg,#1e1e1e,#121212 58%,#090909)', solid:'#121212', accent:'#1db954', at:'#04140a', light:false },
-  blackblue: { name:'مشکی آبی',        bg:'linear-gradient(140deg,#000000 0%,#06102b 58%,#0d2461 100%)', solid:'#000000', accent:'#3b82f6', at:'#ffffff', light:false },
-  spatial:   { name:'شیشه‌ای فضایی',   bg:'linear-gradient(140deg,#5b5957 0%,#3d3b39 55%,#272625 100%)', solid:'#3d3b39', accent:'#ffffff', at:'#18181b', light:false },
-  lavender:  { name:'یاسی روشن',       bg:'radial-gradient(circle at 85% 12%, #e0e3fb, transparent 45%), #f2f3fa', solid:'#f2f3fa', accent:'#5b4cdb', at:'#ffffff', light:true },
-  twilight:  { name:'گرگ‌ومیش و هلو',  bg:'linear-gradient(150deg,#2d3250,#242943 70%,#1b1f36)', solid:'#2d3250', accent:'#f9b17a', at:'#232742', light:false },
-  amoled:    { name:'آمولد خالص',      bg:'#000000', solid:'#000000', accent:'#f1f5f9', at:'#000000', light:false },
-  ocean:     { name:'اقیانوس عمیق',    bg:'linear-gradient(145deg,#042f4b,#074d68 60%,#021f33)', solid:'#042f4b', accent:'#2dd4bf', at:'#042f2e', light:false },
-  forest:    { name:'جنگل شب',         bg:'linear-gradient(145deg,#081c15,#133a27 60%,#05140e)', solid:'#081c15', accent:'#4ade80', at:'#052e16', light:false },
-  sunset:    { name:'غروب بنفش',       bg:'linear-gradient(145deg,#2a104f,#66255c 62%,#b84a5a)', solid:'#2a104f', accent:'#ffd166', at:'#2a104f', light:false },
-  royal:     { name:'شب بنفش',         bg:'linear-gradient(150deg,#160f29,#241744 60%,#0e091c)', solid:'#160f29', accent:'#a78bfa', at:'#160f29', light:false },
-  cyber:     { name:'سایبرپانک',       bg:'linear-gradient(145deg,#0d0221,#1f1040 60%,#090118)', solid:'#0d0221', accent:'#ff2e7a', at:'#ffffff', light:false },
-  rose:      { name:'گل‌سرخ (روشن)',   bg:'linear-gradient(150deg,#fff1f2,#ffe4e8)', solid:'#fff1f2', accent:'#e11d48', at:'#ffffff', light:true },
-  sand:      { name:'شنی گرم (روشن)',  bg:'linear-gradient(150deg,#fdf8ec,#f6ebd4)', solid:'#fdf8ec', accent:'#b45309', at:'#ffffff', light:true },
-  mint:      { name:'نعنایی (روشن)',   bg:'linear-gradient(150deg,#ecfdf5,#d9f9eb)', solid:'#ecfdf5', accent:'#059669', at:'#ffffff', light:true }
+const DEFAULT_THEME_ID = 'midnight';
+const DEFAULT_APPEARANCE = {
+  mode: 'auto',         // auto | dark | light
+  accentOverride: '',   // '' or '#rrggbb'
+  primaryOverride: '',  // '' or '#rrggbb'
+  bgOverride: '',       // '' or '#rrggbb'
+  surfaceOverride: '',  // '' or '#rrggbb'
+  gradientLevel: 'balanced', // none | soft | balanced | vivid
+  intensity: 'balanced',// soft | balanced | vivid
+  radius: 'default',    // compact | default | pill
+  cardStyle: 'auto',    // auto | glass | solid | bordered | elevated | matte | sharp | blocky
+  shadowLevel: 'auto',  // auto | none | soft | normal | deep
+  animations: true,
+  animSpeed: 'normal',  // slow | normal | fast
+  effects: true
 };
+
+const THEME_CATEGORIES = [
+  { id: 'all',      label: 'همه',               icon: '🎨' },
+  { id: 'featured', label: 'ویژه',              icon: '✨' },
+  { id: 'gaming',   label: 'سینمایی و گیمینگ', icon: '🎮' },
+  { id: 'luxury',   label: 'لوکس و خاص',        icon: '💎' },
+  { id: 'tech',     label: 'تکنولوژی و آینده',  icon: '⚡' },
+  { id: 'nature',   label: 'طبیعت و آرامش',     icon: '🌿' },
+  { id: 'minimal',  label: 'مینیمال و مدرن',    icon: '📐' },
+  { id: 'personal', label: 'تم‌های شخصی من',    icon: '⭐' }
+];
+
+// Transparent migration aliases so existing user saves & upgrades never break
+const THEME_ALIASES = {
+  cyber: 'cyberpunk_2077',
+  luxury_gold: 'royal_gold',
+  crimson: 'burgundy',
+  arctic: 'arctic_white',
+  ocean: 'ocean_deep',
+  royal: 'neon_galaxy',
+  rose: 'sakura',
+  darsita: 'arctic_white',
+  spotify: 'matrix',
+  blackblue: 'midnight_sapphire',
+  spatial: 'graphite',
+  twilight: 'sunset'
+};
+
+const FEATURED_THEME_IDS = ['midnight', 'gta_vice', 'cyberpunk_2077', 'northern_lights', 'obsidian_luxury', 'sakura', 'midnight_sapphire'];
+
+const THEME_PATTERNS = {
+  none: 'none',
+  grid: 'linear-gradient(rgba(148,163,184,0.14) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.14) 1px, transparent 1px)',
+  dots: 'radial-gradient(rgba(148,163,184,0.28) 1px, transparent 1px)',
+  diagonal: 'repeating-linear-gradient(-45deg, rgba(148,163,184,0.08) 0px, rgba(148,163,184,0.08) 1px, transparent 1px, transparent 14px)',
+  grain: 'radial-gradient(rgba(255,255,255,0.06) 0.7px, transparent 0.7px)',
+  stars: 'radial-gradient(circle at 18% 24%, rgba(255,255,255,0.55) 1px, transparent 1.6px), radial-gradient(circle at 72% 16%, rgba(255,255,255,0.4) 1px, transparent 1.5px), radial-gradient(circle at 52% 68%, rgba(255,255,255,0.35) 1px, transparent 1.4px)',
+  scanline: 'repeating-linear-gradient(0deg, rgba(34,197,94,0.09) 0px, rgba(34,197,94,0.09) 1px, transparent 1px, transparent 4px)',
+  pixel: 'linear-gradient(rgba(255,255,255,0.06) 2px, transparent 2px), linear-gradient(90deg, rgba(255,255,255,0.06) 2px, transparent 2px)',
+  wave: 'radial-gradient(circle at 50% 120%, rgba(56,189,248,0.14) 0%, transparent 58%)',
+  sunset: 'linear-gradient(180deg, rgba(255,62,165,0.10) 0%, transparent 55%, rgba(255,138,61,0.10) 100%)'
+};
+
+const THEME_REGISTRY = {
+  /* ==================== GAMING & CINEMATIC (8) ==================== */
+  gta_vice: {
+    name: 'GTA VI / Vice City',
+    desc: 'غروب نئونی وایس‌سیتی با صورتی، نارنجی ساحلی و فیروزه‌ای سینمایی',
+    category: 'gaming', featured: true, badge: 'ویژه ✨',
+    cardStyle: 'glass', anim: 'sunset', pattern: 'sunset',
+    bg: 'radial-gradient(circle at 86% 10%, rgba(255,62,165,0.30), transparent 46%), radial-gradient(circle at 12% 86%, rgba(34,211,238,0.24), transparent 48%), linear-gradient(155deg,#0b061d 0%,#1d0b3b 48%,#351147 82%,#0e0722 100%)',
+    solid: '#0b061d', primary: '#ff3ea5', secondary: '#22d3ee', accent: '#ff3ea5', accent2: '#22d3ee',
+    accentBg: 'linear-gradient(135deg,#ff3ea5 0%,#ff8a3d 100%)', at: '#0b061d',
+    chartPalette: ['#ff3ea5', '#22d3ee', '#ff8a3d', '#c084fc'],
+    orb2: 'rgba(34,211,238,0.24)', orb3: 'rgba(255,138,61,0.18)',
+    surface: 'rgba(24,11,46,0.72)', surface2: 'rgba(42,16,74,0.68)', surfaceElevated: 'rgba(54,20,88,0.82)',
+    surfaceBar: 'rgba(13,7,32,0.90)', surfaceInput: 'rgba(6,3,18,0.45)', selectBg: '#1b0a34',
+    textHighlight: '#fff5fb', light: false
+  },
+  cyberpunk_2077: {
+    name: 'سایبرپانک ۲۰۷۷',
+    desc: 'آینده‌نگر تند و شارپ با زرد الکتریک، فیروزه‌ای نئون و گرید شهری',
+    category: 'gaming', featured: true, badge: 'نئون',
+    cardStyle: 'sharp', anim: 'neon', pattern: 'grid',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(0,245,212,0.22), transparent 44%), radial-gradient(circle at 12% 85%, rgba(250,204,21,0.18), transparent 46%), linear-gradient(150deg,#05040d 0%,#120a24 58%,#040309 100%)',
+    solid: '#05040d', primary: '#facc15', secondary: '#00f5d4', accent: '#00f5d4', accent2: '#facc15',
+    accentBg: 'linear-gradient(135deg,#00f5d4 0%,#facc15 100%)', at: '#041210',
+    chartPalette: ['#00f5d4', '#facc15', '#ff2e93', '#38bdf8'],
+    orb2: 'rgba(250,204,21,0.16)', orb3: 'rgba(255,46,147,0.14)',
+    surface: 'rgba(14,11,28,0.84)', surface2: 'rgba(24,18,46,0.82)', surfaceElevated: 'rgba(32,24,60,0.90)',
+    surfaceBar: 'rgba(7,5,18,0.92)', surfaceInput: 'rgba(0,0,0,0.48)', selectBg: '#110d22',
+    textHighlight: '#f0fdfa', light: false
+  },
+  red_dead: {
+    name: 'غرب وحشی (Red Dead)',
+    desc: 'خاکی، کهربایی و قرمز سینمایی با بافت گرم چرم و فیلم کلاسیک',
+    category: 'gaming', badge: 'سینمایی',
+    cardStyle: 'matte', anim: 'warm', pattern: 'grain',
+    bg: 'radial-gradient(circle at 82% 14%, rgba(220,38,38,0.24), transparent 46%), radial-gradient(circle at 14% 84%, rgba(217,119,6,0.18), transparent 48%), linear-gradient(155deg,#180a08 0%,#2b120e 56%,#120706 100%)',
+    solid: '#180a08', primary: '#e04f3e', secondary: '#f59e0b', accent: '#f0624d', accent2: '#f59e0b',
+    accentBg: 'linear-gradient(135deg,#b91c1c 0%,#d97706 100%)', at: '#0b0403',
+    chartPalette: ['#f0624d', '#f59e0b', '#fca5a5', '#fde68a'],
+    orb2: 'rgba(217,119,6,0.18)', orb3: 'rgba(185,28,28,0.14)',
+    surface: 'rgba(38,18,14,0.88)', surface2: 'rgba(56,28,20,0.84)', surfaceElevated: 'rgba(72,34,24,0.92)',
+    surfaceBar: 'rgba(22,9,7,0.94)', surfaceInput: 'rgba(0,0,0,0.38)', selectBg: '#2b120e',
+    textHighlight: '#fff7ed', light: false
+  },
+  forza_horizon: {
+    name: 'فورتزا هورایزن',
+    desc: 'مسابقه‌ای پرسرعت با نارنجی مسابقه‌ای، آبی آسفالت و خطوط مورب',
+    category: 'gaming', badge: 'مسابقه‌ای',
+    cardStyle: 'elevated', anim: 'speed', pattern: 'diagonal',
+    bg: 'radial-gradient(circle at 88% 12%, rgba(251,146,60,0.28), transparent 46%), radial-gradient(circle at 12% 84%, rgba(56,189,248,0.22), transparent 46%), linear-gradient(148deg,#0c1021 0%,#182140 55%,#0a0e1d 100%)',
+    solid: '#0c1021', primary: '#fb923c', secondary: '#38bdf8', accent: '#fb923c', accent2: '#38bdf8',
+    accentBg: 'linear-gradient(135deg,#fb923c 0%,#f43f5e 100%)', at: '#160903',
+    chartPalette: ['#fb923c', '#38bdf8', '#f43f5e', '#a3e635'],
+    orb2: 'rgba(56,189,248,0.20)', orb3: 'rgba(244,63,94,0.14)',
+    surface: 'rgba(20,28,54,0.84)', surface2: 'rgba(30,42,78,0.82)', surfaceElevated: 'rgba(40,55,98,0.92)',
+    surfaceBar: 'rgba(10,14,30,0.92)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#141c36',
+    textHighlight: '#f8fafc', light: false
+  },
+  assassins_creed: {
+    name: "عقاب سفید (Assassin's)",
+    desc: 'مرمر سفید روشن با قرمز یاقوتی، طلایی کهن و خطوط دقیق شمشیر',
+    category: 'gaming', badge: 'روشن',
+    cardStyle: 'sharp', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(190,18,60,0.12), transparent 45%), linear-gradient(155deg,#f8f6f2 0%,#ede8e0 62%,#faf9f7 100%)',
+    solid: '#f8f6f2', primary: '#be123c', secondary: '#b45309', accent: '#be123c', accent2: '#b45309',
+    accentBg: 'linear-gradient(135deg,#be123c 0%,#9f1239 100%)', at: '#ffffff',
+    chartPalette: ['#be123c', '#b45309', '#334155', '#0f766e'],
+    surface: 'rgba(255,254,251,0.94)', surface2: 'rgba(235,229,218,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(250,248,244,0.96)', surfaceInput: 'rgba(28,25,23,0.06)', selectBg: '#f5f2ec',
+    light: true
+  },
+  minecraft: {
+    name: 'دنیای بلوکی (Minecraft)',
+    desc: 'استایل پیکسل و بلوکی با سبز چمن، قهوه‌ای خاک و کنتراست واضح',
+    category: 'gaming', badge: 'بلوکی',
+    cardStyle: 'blocky', anim: 'none', pattern: 'pixel',
+    bg: 'radial-gradient(circle at 80% 10%, rgba(132,204,22,0.20), transparent 48%), linear-gradient(160deg,#111d13 0%,#1a2e1d 55%,#141a12 100%)',
+    solid: '#111d13', primary: '#84cc16', secondary: '#38bdf8', accent: '#84cc16', accent2: '#38bdf8',
+    accentBg: 'linear-gradient(135deg,#84cc16 0%,#22c55e 100%)', at: '#0c1905',
+    chartPalette: ['#84cc16', '#38bdf8', '#eab308', '#f97316'],
+    orb2: 'rgba(56,189,248,0.12)',
+    surface: 'rgba(26,42,28,0.92)', surface2: 'rgba(38,58,40,0.92)', surfaceElevated: 'rgba(48,72,50,0.95)',
+    surfaceBar: 'rgba(14,24,16,0.95)', surfaceInput: 'rgba(0,0,0,0.38)', selectBg: '#1c2b1e',
+    textHighlight: '#f7fee7', light: false
+  },
+  need_for_speed: {
+    name: 'نید فور اسپید (NFS)',
+    desc: 'آسفالت شبانه با آبی الکتریک، نئون خیابانی و انرژی بالا',
+    category: 'gaming', badge: 'آدرنالین',
+    cardStyle: 'sharp', anim: 'speed', pattern: 'diagonal',
+    bg: 'radial-gradient(circle at 82% 10%, rgba(59,130,246,0.28), transparent 45%), radial-gradient(circle at 14% 86%, rgba(168,85,247,0.20), transparent 46%), linear-gradient(148deg,#050814 0%,#0b1530 58%,#070912 100%)',
+    solid: '#050814', primary: '#38bdf8', secondary: '#a855f7', accent: '#60a5fa', accent2: '#c084fc',
+    accentBg: 'linear-gradient(135deg,#38bdf8 0%,#6366f1 100%)', at: '#040b18',
+    chartPalette: ['#60a5fa', '#c084fc', '#22d3ee', '#f43f5e'],
+    orb2: 'rgba(168,85,247,0.18)', orb3: 'rgba(34,211,238,0.14)',
+    surface: 'rgba(11,18,40,0.86)', surface2: 'rgba(18,30,62,0.84)', surfaceElevated: 'rgba(26,42,84,0.92)',
+    surfaceBar: 'rgba(6,10,22,0.94)', surfaceInput: 'rgba(0,0,0,0.44)', selectBg: '#0c142c',
+    textHighlight: '#f0f9ff', light: false
+  },
+  ghost_of_tsushima: {
+    name: 'شبح تسوشیما',
+    desc: 'قرمز برگ افرا روی خاکستر ذغالی و حس آرامش و اراده سامورایی',
+    category: 'gaming', badge: 'هنری',
+    cardStyle: 'matte', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(239,68,68,0.22), transparent 46%), radial-gradient(circle at 14% 86%, rgba(251,191,36,0.14), transparent 48%), linear-gradient(155deg,#121010 0%,#231b1b 56%,#0d0b0b 100%)',
+    solid: '#121010', primary: '#f87171', secondary: '#fbbf24', accent: '#f87171', accent2: '#fbbf24',
+    accentBg: 'linear-gradient(135deg,#f87171 0%,#fb923c 100%)', at: '#1c0505',
+    chartPalette: ['#f87171', '#fbbf24', '#a8a29e', '#e7e5e4'],
+    orb2: 'rgba(251,191,36,0.14)',
+    surface: 'rgba(32,26,26,0.88)', surface2: 'rgba(48,38,38,0.84)', surfaceElevated: 'rgba(62,48,48,0.92)',
+    surfaceBar: 'rgba(18,14,14,0.94)', surfaceInput: 'rgba(0,0,0,0.36)', selectBg: '#231b1b',
+    textHighlight: '#fafaf9', light: false
+  },
+
+  /* ==================== LUXURY & PRESTIGE (6) ==================== */
+  obsidian_luxury: {
+    name: 'ابسیدین لوکس',
+    desc: 'مشکی مخملی با طلای شامپاینی ظریف و درخشش اشرافی مینیمال',
+    category: 'luxury', featured: true, badge: 'ویژه 💎',
+    cardStyle: 'bordered', anim: 'shimmer', pattern: 'grain',
+    bg: 'radial-gradient(circle at 84% 10%, rgba(229,193,93,0.18), transparent 44%), linear-gradient(155deg,#070709 0%,#121216 58%,#050507 100%)',
+    solid: '#070709', primary: '#e5c15d', secondary: '#cbd5e1', accent: '#e5c15d', accent2: '#f3dc97',
+    accentBg: 'linear-gradient(135deg,#d4af37 0%,#f3dc97 100%)', at: '#140f02',
+    chartPalette: ['#e5c15d', '#cbd5e1', '#94a3b8', '#b45309'],
+    orb2: 'rgba(255,255,255,0.06)',
+    surface: 'rgba(18,18,22,0.90)', surface2: 'rgba(28,28,34,0.88)', surfaceElevated: 'rgba(36,36,44,0.94)',
+    surfaceBar: 'rgba(9,9,12,0.94)', surfaceInput: 'rgba(255,255,255,0.05)', selectBg: '#141418',
+    textHighlight: '#faf8f2', light: false
+  },
+  royal_gold: {
+    name: 'طلای سلطنتی',
+    desc: 'ترکیب عمیق مشکی ذغالی و شمش طلایی برای حس شکوه و نظم',
+    category: 'luxury', badge: 'لوکس',
+    cardStyle: 'elevated', anim: 'shimmer', pattern: 'grain',
+    bg: 'radial-gradient(circle at 82% 12%, rgba(212,175,55,0.24), transparent 46%), linear-gradient(155deg,#0d0a04 0%,#1c160a 60%,#080602 100%)',
+    solid: '#0d0a04', primary: '#d4af37', secondary: '#fde68a', accent: '#e5be49', accent2: '#fbbf24',
+    accentBg: 'linear-gradient(135deg,#d4af37 0%,#f5d061 100%)', at: '#140e02',
+    chartPalette: ['#e5be49', '#fbbf24', '#d97706', '#fde68a'],
+    orb2: 'rgba(251,191,36,0.14)',
+    surface: 'rgba(28,22,12,0.88)', surface2: 'rgba(42,32,16,0.86)', surfaceElevated: 'rgba(54,42,20,0.94)',
+    surfaceBar: 'rgba(12,10,5,0.94)', surfaceInput: 'rgba(0,0,0,0.40)', selectBg: '#1c160a',
+    textHighlight: '#fefce8', light: false
+  },
+  emerald_royal: {
+    name: 'زمرد سلطنتی',
+    desc: 'سبز زمردی تاریک و لوکس با حاشیه‌های طلایی نرم و چشم‌نواز',
+    category: 'luxury', badge: 'سلطنتی',
+    cardStyle: 'bordered', anim: 'shimmer', pattern: 'none',
+    bg: 'radial-gradient(circle at 82% 12%, rgba(16,185,129,0.22), transparent 46%), radial-gradient(circle at 12% 88%, rgba(212,175,55,0.12), transparent 48%), linear-gradient(155deg,#031612 0%,#082d24 58%,#02100d 100%)',
+    solid: '#031612', primary: '#34d399', secondary: '#e5c15d', accent: '#34d399', accent2: '#e5c15d',
+    accentBg: 'linear-gradient(135deg,#10b981 0%,#34d399 100%)', at: '#021a12',
+    chartPalette: ['#34d399', '#e5c15d', '#2dd4bf', '#a7f3d0'],
+    orb2: 'rgba(229,193,93,0.14)',
+    surface: 'rgba(8,36,29,0.86)', surface2: 'rgba(14,52,42,0.84)', surfaceElevated: 'rgba(18,66,52,0.92)',
+    surfaceBar: 'rgba(4,20,16,0.94)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#06261e',
+    textHighlight: '#ecfdf5', light: false
+  },
+  midnight_sapphire: {
+    name: 'یاقوت کبود نیمه‌شب',
+    desc: 'آبی سافایر عمیق و پرستیژ بالا با نقره‌ای سرد و درخشش ستارگان',
+    category: 'luxury', featured: true, badge: 'ویژه 💎',
+    cardStyle: 'glass', anim: 'aurora', pattern: 'stars',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(96,165,250,0.26), transparent 46%), radial-gradient(circle at 12% 84%, rgba(129,140,248,0.20), transparent 48%), linear-gradient(155deg,#020617 0%,#071436 55%,#0b1e4c 88%,#020614 100%)',
+    solid: '#020617', primary: '#60a5fa', secondary: '#cbd5e1', accent: '#60a5fa', accent2: '#a5b4fc',
+    accentBg: 'linear-gradient(135deg,#60a5fa 0%,#818cf8 100%)', at: '#020617',
+    chartPalette: ['#60a5fa', '#a5b4fc', '#38bdf8', '#cbd5e1'],
+    orb2: 'rgba(129,140,248,0.20)', orb3: 'rgba(203,213,225,0.10)',
+    surface: 'rgba(10,22,58,0.74)', surface2: 'rgba(18,36,86,0.68)', surfaceElevated: 'rgba(24,48,108,0.82)',
+    surfaceBar: 'rgba(3,9,28,0.92)', surfaceInput: 'rgba(0,0,0,0.36)', selectBg: '#09183e',
+    textHighlight: '#f8fafc', light: false
+  },
+  burgundy: {
+    name: 'زرشکی مخملی',
+    desc: 'شرابی عمیق و لوکس با صورتی رزگلد و حس گرما و تمرکز جدی',
+    category: 'luxury', badge: 'مخملی',
+    cardStyle: 'matte', anim: 'warm', pattern: 'grain',
+    bg: 'radial-gradient(circle at 82% 14%, rgba(244,63,94,0.22), transparent 46%), linear-gradient(155deg,#1d050b 0%,#350b16 58%,#130307 100%)',
+    solid: '#1d050b', primary: '#fb7185', secondary: '#f3d0b5', accent: '#fb7185', accent2: '#f3d0b5',
+    accentBg: 'linear-gradient(135deg,#fb7185 0%,#fda4af 100%)', at: '#24050c',
+    chartPalette: ['#fb7185', '#f3d0b5', '#f43f5e', '#fde68a'],
+    orb2: 'rgba(243,208,181,0.12)',
+    surface: 'rgba(42,10,18,0.88)', surface2: 'rgba(62,16,28,0.84)', surfaceElevated: 'rgba(78,22,36,0.92)',
+    surfaceBar: 'rgba(24,6,11,0.94)', surfaceInput: 'rgba(0,0,0,0.36)', selectBg: '#2b0912',
+    textHighlight: '#fff1f2', light: false
+  },
+  champagne: {
+    name: 'شامپاین روشن',
+    desc: 'کرم صدفی اشرافی با طلای برنزی گرم و خوانایی بی‌نقص روزانه',
+    category: 'luxury', badge: 'روشن',
+    cardStyle: 'bordered', anim: 'shimmer', pattern: 'grain',
+    bg: 'radial-gradient(circle at 86% 10%, rgba(180,83,9,0.12), transparent 48%), linear-gradient(155deg,#fbf8f1 0%,#f2ebdc 65%,#fdfbf7 100%)',
+    solid: '#fbf8f1', primary: '#92400e', secondary: '#78716c', accent: '#9a4f0a', accent2: '#b45309',
+    accentBg: 'linear-gradient(135deg,#92400e 0%,#b45309 100%)', at: '#ffffff',
+    chartPalette: ['#9a4f0a', '#78716c', '#0f766e', '#be123c'],
+    surface: 'rgba(255,254,250,0.94)', surface2: 'rgba(235,226,208,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(251,248,241,0.96)', surfaceInput: 'rgba(68,64,60,0.06)', selectBg: '#f6f1e6',
+    light: true
+  },
+  platinum: {
+    name: 'پلاتینیوم (Platinum)',
+    desc: 'سفید نقره‌ای، خاکستری و پلاتینی ظریف با حس پرستیژ و شفافیت بالا',
+    category: 'luxury', badge: 'پلاتین',
+    cardStyle: 'bordered', anim: 'shimmer', pattern: 'grain',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(148,163,184,0.20), transparent 46%), linear-gradient(155deg,#f8fafc 0%,#e9edf2 62%,#ffffff 100%)',
+    solid: '#f1f4f8', primary: '#334155', secondary: '#64748b', accent: '#334155', accent2: '#475569',
+    accentBg: 'linear-gradient(135deg,#334155 0%,#64748b 100%)', at: '#ffffff',
+    chartPalette: ['#334155', '#64748b', '#0284c7', '#0f766e'],
+    surface: 'rgba(255,255,255,0.94)', surface2: 'rgba(226,232,240,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(248,250,252,0.96)', surfaceInput: 'rgba(51,65,85,0.06)', selectBg: '#f1f5f9',
+    light: true
+  },
+
+  /* ==================== TECH & FUTURE (6) ==================== */
+  neon_galaxy: {
+    name: 'کهکشان نئونی',
+    desc: 'سحابی بنفش و آبی فضایی با درخشش ستارگان و افکت هاله‌ای زنده',
+    category: 'tech', badge: 'فضایی',
+    cardStyle: 'glass', anim: 'cosmos', pattern: 'stars',
+    bg: 'radial-gradient(circle at 80% 14%, rgba(167,139,250,0.28), transparent 46%), radial-gradient(circle at 16% 84%, rgba(236,72,153,0.22), transparent 48%), linear-gradient(150deg,#110826 0%,#23104c 56%,#0b051b 100%)',
+    solid: '#110826', primary: '#c084fc', secondary: '#f472b6', accent: '#c084fc', accent2: '#38bdf8',
+    accentBg: 'linear-gradient(135deg,#c084fc 0%,#f472b6 100%)', at: '#170624',
+    chartPalette: ['#c084fc', '#f472b6', '#38bdf8', '#fde047'],
+    orb2: 'rgba(236,72,153,0.20)', orb3: 'rgba(56,189,248,0.14)',
+    surface: 'rgba(28,14,58,0.72)', surface2: 'rgba(46,24,90,0.68)', surfaceElevated: 'rgba(60,32,112,0.82)',
+    surfaceBar: 'rgba(14,7,32,0.90)', surfaceInput: 'rgba(0,0,0,0.36)', selectBg: '#1b0c3b',
+    textHighlight: '#faf5ff', light: false
+  },
+  quantum: {
+    name: 'کوانتوم',
+    desc: 'آزمایشگاه آینده‌نگر با فیروزه‌ای کوانتومی، گرید ظریف و حس علمی',
+    category: 'tech', badge: 'علمی',
+    cardStyle: 'bordered', anim: 'pulse', pattern: 'grid',
+    bg: 'radial-gradient(circle at 82% 12%, rgba(34,211,238,0.22), transparent 45%), radial-gradient(circle at 14% 85%, rgba(99,102,241,0.18), transparent 46%), linear-gradient(155deg,#04101a 0%,#0a2236 58%,#030b12 100%)',
+    solid: '#04101a', primary: '#22d3ee', secondary: '#818cf8', accent: '#22d3ee', accent2: '#818cf8',
+    accentBg: 'linear-gradient(135deg,#22d3ee 0%,#38bdf8 100%)', at: '#03151d',
+    chartPalette: ['#22d3ee', '#818cf8', '#34d399', '#f472b6'],
+    orb2: 'rgba(99,102,241,0.18)',
+    surface: 'rgba(9,26,44,0.84)', surface2: 'rgba(14,42,68,0.82)', surfaceElevated: 'rgba(20,56,88,0.90)',
+    surfaceBar: 'rgba(4,14,24,0.94)', surfaceInput: 'rgba(0,0,0,0.40)', selectBg: '#091f33',
+    textHighlight: '#ecfeff', light: false
+  },
+  matrix: {
+    name: 'ماتریکس',
+    desc: 'ترمینال کلاسیک مشکی با سبز فسفری تند و خطوط اسکن ظریف',
+    category: 'tech', badge: 'ترمینال',
+    cardStyle: 'sharp', anim: 'matrix', pattern: 'scanline',
+    bg: 'radial-gradient(circle at 82% 10%, rgba(34,197,94,0.18), transparent 48%), linear-gradient(160deg,#020804 0%,#051409 60%,#010402 100%)',
+    solid: '#020804', primary: '#4ade80', secondary: '#22c55e', accent: '#4ade80', accent2: '#22d3ee',
+    accentBg: 'linear-gradient(135deg,#4ade80 0%,#16a34a 100%)', at: '#021508',
+    chartPalette: ['#4ade80', '#22d3ee', '#a3e635', '#facc15'],
+    orb2: 'rgba(34,197,94,0.12)',
+    surface: 'rgba(6,22,10,0.90)', surface2: 'rgba(10,34,16,0.88)', surfaceElevated: 'rgba(16,46,22,0.94)',
+    surfaceBar: 'rgba(3,10,5,0.96)', surfaceInput: 'rgba(0,0,0,0.50)', selectBg: '#051609',
+    textHighlight: '#f0fdf4', light: false
+  },
+  holographic: {
+    name: 'هولوگرافیک',
+    desc: 'درخشش رنگین‌کمانی شیشه‌ای روی آبی دودی بسیار مدرن',
+    category: 'tech', badge: 'مدرن',
+    cardStyle: 'glass', anim: 'aurora', pattern: 'diagonal',
+    bg: 'radial-gradient(circle at 86% 12%, rgba(244,114,182,0.22), transparent 44%), radial-gradient(circle at 12% 86%, rgba(45,212,191,0.22), transparent 44%), radial-gradient(circle at 50% 45%, rgba(129,140,248,0.16), transparent 55%), linear-gradient(150deg,#0d1124 0%,#18203f 56%,#10152b 100%)',
+    solid: '#0d1124', primary: '#67e8f9', secondary: '#f9a8d4', accent: '#67e8f9', accent2: '#f9a8d4',
+    accentBg: 'linear-gradient(135deg,#67e8f9 0%,#c084fc 55%,#f9a8d4 100%)', at: '#0a0f1d',
+    chartPalette: ['#67e8f9', '#f9a8d4', '#c084fc', '#fde68a'],
+    orb2: 'rgba(244,114,182,0.18)', orb3: 'rgba(45,212,191,0.16)',
+    surface: 'rgba(22,30,62,0.72)', surface2: 'rgba(36,46,88,0.68)', surfaceElevated: 'rgba(48,60,112,0.82)',
+    surfaceBar: 'rgba(12,16,36,0.88)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#161e3c',
+    textHighlight: '#f8fafc', light: false
+  },
+  dark_matter: {
+    name: 'ماده تاریک (OLED)',
+    desc: 'سیاه عمیق با کمترین مصرف باتری و نقاط ریز کهکشانی',
+    category: 'tech', badge: 'OLED',
+    cardStyle: 'solid', anim: 'none', pattern: 'dots',
+    bg: 'radial-gradient(circle at 50% 0%, rgba(148,163,184,0.10), transparent 55%), #020305',
+    solid: '#020305', primary: '#38bdf8', secondary: '#a78bfa', accent: '#38bdf8', accent2: '#a78bfa',
+    accentBg: 'linear-gradient(135deg,#38bdf8 0%,#818cf8 100%)', at: '#020617',
+    chartPalette: ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24'],
+    surface: 'rgba(14,17,24,0.95)', surface2: 'rgba(24,29,40,0.95)', surfaceElevated: 'rgba(34,40,54,0.98)',
+    surfaceBar: 'rgba(4,5,8,0.96)', surfaceInput: 'rgba(255,255,255,0.06)', selectBg: '#0f1219',
+    textHighlight: '#f8fafc', light: false
+  },
+  electric_storm: {
+    name: 'طوفان الکتریک',
+    desc: 'آبی طوفانی پرقدرت با زرد صاعقه‌ای و گرید پرانرژی',
+    category: 'tech', badge: 'انرژی',
+    cardStyle: 'elevated', anim: 'pulse', pattern: 'grid',
+    bg: 'radial-gradient(circle at 86% 12%, rgba(250,204,21,0.20), transparent 44%), radial-gradient(circle at 14% 82%, rgba(59,130,246,0.28), transparent 46%), linear-gradient(152deg,#060b1c 0%,#0f1d45 58%,#050916 100%)',
+    solid: '#060b1c', primary: '#facc15', secondary: '#60a5fa', accent: '#facc15', accent2: '#60a5fa',
+    accentBg: 'linear-gradient(135deg,#facc15 0%,#38bdf8 100%)', at: '#0a0f1d',
+    chartPalette: ['#facc15', '#60a5fa', '#22d3ee', '#f472b6'],
+    orb2: 'rgba(59,130,246,0.22)',
+    surface: 'rgba(14,26,60,0.84)', surface2: 'rgba(22,38,86,0.82)', surfaceElevated: 'rgba(30,52,112,0.90)',
+    surfaceBar: 'rgba(7,12,30,0.94)', surfaceInput: 'rgba(0,0,0,0.38)', selectBg: '#0f1c40',
+    textHighlight: '#fefce8', light: false
+  },
+  digital_pulse: {
+    name: 'پالس دیجیتال (Digital Pulse)',
+    desc: 'مشکی فنی با آبی روشن، سبز الکتریکی و خطوط ریتم داده',
+    category: 'tech', badge: 'الکتریک',
+    cardStyle: 'sharp', anim: 'pulse', pattern: 'scanline',
+    bg: 'radial-gradient(circle at 82% 10%, rgba(16,185,129,0.22), transparent 46%), radial-gradient(circle at 14% 86%, rgba(14,165,233,0.24), transparent 46%), linear-gradient(155deg,#030711 0%,#061326 60%,#02060d 100%)',
+    solid: '#030711', primary: '#38bdf8', secondary: '#10b981', accent: '#10b981', accent2: '#38bdf8',
+    accentBg: 'linear-gradient(135deg,#10b981 0%,#0ea5e9 100%)', at: '#021410',
+    chartPalette: ['#10b981', '#38bdf8', '#a3e635', '#f472b6'],
+    orb2: 'rgba(14,165,233,0.20)',
+    surface: 'rgba(8,20,38,0.88)', surface2: 'rgba(12,32,56,0.86)', surfaceElevated: 'rgba(16,44,76,0.92)',
+    surfaceBar: 'rgba(4,10,20,0.95)', surfaceInput: 'rgba(0,0,0,0.44)', selectBg: '#08182e',
+    textHighlight: '#f0f9ff', light: false
+  },
+
+  /* ==================== NATURE & CALM (8) ==================== */
+  northern_lights: {
+    name: 'شفق قطبی',
+    desc: 'رقص سبز و فیروزه‌ای و بنفش آسمان شمال با آرامش بی‌نظیر',
+    category: 'nature', featured: true, badge: 'ویژه 🌌',
+    cardStyle: 'glass', anim: 'aurora', pattern: 'stars',
+    bg: 'radial-gradient(circle at 82% 10%, rgba(52,211,153,0.28), transparent 46%), radial-gradient(circle at 18% 82%, rgba(167,139,250,0.24), transparent 48%), radial-gradient(circle at 50% 45%, rgba(34,211,238,0.16), transparent 56%), linear-gradient(155deg,#04101d 0%,#082334 52%,#141638 86%,#030b14 100%)',
+    solid: '#04101d', primary: '#34d399', secondary: '#a78bfa', accent: '#34d399', accent2: '#22d3ee',
+    accentBg: 'linear-gradient(135deg,#34d399 0%,#22d3ee 55%,#a78bfa 100%)', at: '#031514',
+    chartPalette: ['#34d399', '#22d3ee', '#a78bfa', '#f9a8d4'],
+    orb2: 'rgba(167,139,250,0.22)', orb3: 'rgba(34,211,238,0.16)',
+    surface: 'rgba(10,32,48,0.72)', surface2: 'rgba(16,48,70,0.68)', surfaceElevated: 'rgba(22,64,90,0.82)',
+    surfaceBar: 'rgba(4,16,28,0.90)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#082233',
+    textHighlight: '#ecfdf5', light: false
+  },
+  ocean_deep: {
+    name: 'اقیانوس عمیق',
+    desc: 'آبی ژرف دریایی با موج فیروزه‌ای ملایم و حس سکوت زیر آب',
+    category: 'nature', badge: 'آرامش',
+    cardStyle: 'glass', anim: 'ocean', pattern: 'wave',
+    bg: 'radial-gradient(circle at 82% 14%, rgba(45,212,191,0.22), transparent 46%), linear-gradient(150deg,#03233a 0%,#06425c 58%,#021829 100%)',
+    solid: '#03233a', primary: '#2dd4bf', secondary: '#38bdf8', accent: '#2dd4bf', accent2: '#38bdf8',
+    accentBg: 'linear-gradient(135deg,#2dd4bf 0%,#38bdf8 100%)', at: '#032220',
+    chartPalette: ['#2dd4bf', '#38bdf8', '#7dd3fc', '#a7f3d0'],
+    orb2: 'rgba(56,189,248,0.16)',
+    surface: 'rgba(8,48,72,0.74)', surface2: 'rgba(14,68,98,0.70)', surfaceElevated: 'rgba(20,86,120,0.82)',
+    surfaceBar: 'rgba(3,28,46,0.90)', surfaceInput: 'rgba(0,0,0,0.30)', selectBg: '#05344d',
+    textHighlight: '#f0fdfa', light: false
+  },
+  forest: {
+    name: 'جنگل زمردی',
+    desc: 'سبز برگ‌های عمیق و چوب جنگل برای تمرکز طولانی و آرام',
+    category: 'nature', badge: 'طبیعت',
+    cardStyle: 'matte', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 82% 14%, rgba(52,211,153,0.22), transparent 46%), linear-gradient(150deg,#051a13 0%,#0d3324 58%,#04120c 100%)',
+    solid: '#051a13', primary: '#34d399', secondary: '#fde68a', accent: '#34d399', accent2: '#fde68a',
+    accentBg: 'linear-gradient(135deg,#34d399 0%,#10b981 100%)', at: '#031e14',
+    chartPalette: ['#34d399', '#fde68a', '#2dd4bf', '#fb923c'],
+    surface: 'rgba(10,40,30,0.86)', surface2: 'rgba(16,58,44,0.82)', surfaceElevated: 'rgba(22,74,56,0.90)',
+    surfaceBar: 'rgba(5,22,16,0.92)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#0a2b20',
+    textHighlight: '#fefce8', light: false
+  },
+  sakura: {
+    name: 'شکوفه گیلاس (Sakura)',
+    desc: 'صورتی پاستلی بهاری و کرم شکوفه‌ای با لطافت و خوانایی بالا',
+    category: 'nature', featured: true, badge: 'ویژه 🌸',
+    cardStyle: 'elevated', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 86% 10%, rgba(244,114,182,0.22), transparent 46%), radial-gradient(circle at 12% 88%, rgba(251,113,133,0.16), transparent 46%), linear-gradient(155deg,#fff5f7 0%,#ffe8ef 62%,#fff9fa 100%)',
+    solid: '#fff5f7', primary: '#be185d', secondary: '#db2777', accent: '#be185d', accent2: '#ec4899',
+    accentBg: 'linear-gradient(135deg,#be185d 0%,#e11d48 100%)', at: '#ffffff',
+    chartPalette: ['#be185d', '#e11d48', '#7c3aed', '#0d9488'],
+    surface: 'rgba(255,255,255,0.92)', surface2: 'rgba(252,228,236,0.72)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(255,246,249,0.96)', surfaceInput: 'rgba(131,24,67,0.06)', selectBg: '#fff1f5',
+    light: true
+  },
+  desert: {
+    name: 'کویر طلایی',
+    desc: 'شن گرم و خورشید ملایم صحرا با کنتراست قهوه‌ای بسیار خوانا',
+    category: 'nature', badge: 'گرم',
+    cardStyle: 'matte', anim: 'warm', pattern: 'grain',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(234,88,12,0.14), transparent 46%), linear-gradient(155deg,#fbf2e3 0%,#f0dfc4 65%,#fdf6ea 100%)',
+    solid: '#fbf2e3', primary: '#9a3412', secondary: '#b45309', accent: '#9a3412', accent2: '#d97706',
+    accentBg: 'linear-gradient(135deg,#9a3412 0%,#c2410c 100%)', at: '#ffffff',
+    chartPalette: ['#9a3412', '#d97706', '#0f766e', '#7c2d12'],
+    surface: 'rgba(255,251,244,0.92)', surface2: 'rgba(236,219,190,0.76)', surfaceElevated: '#fffdf9',
+    surfaceBar: 'rgba(251,242,227,0.96)', surfaceInput: 'rgba(124,45,18,0.07)', selectBg: '#f6ead5',
+    light: true
+  },
+  lavender: {
+    name: 'اسطوخودوس (یاسی)',
+    desc: 'بنفش ملایم و هوای صبحگاهی با حس آرامش و تمرکز ذهنی',
+    category: 'nature', badge: 'لطیف',
+    cardStyle: 'elevated', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 85% 12%, rgba(124,58,237,0.16), transparent 46%), linear-gradient(155deg,#f4f3ff 0%,#e7e5fb 65%,#f9f8ff 100%)',
+    solid: '#f4f3ff', primary: '#5b4cdb', secondary: '#7c3aed', accent: '#5b4cdb', accent2: '#7c3aed',
+    accentBg: 'linear-gradient(135deg,#5b4cdb 0%,#7c3aed 100%)', at: '#ffffff',
+    chartPalette: ['#5b4cdb', '#a855f7', '#0284c7', '#db2777'],
+    surface: 'rgba(255,255,255,0.92)', surface2: 'rgba(229,226,252,0.75)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(245,243,255,0.96)', surfaceInput: 'rgba(91,76,219,0.07)', selectBg: '#efedff',
+    light: true
+  },
+  alpine: {
+    name: 'آلپاین کوهستانی (Alpine)',
+    desc: 'سبز کاج کوهستان، سفید برفی و آبی یخی برای طراوت و تمرکز عمیق',
+    category: 'nature', badge: 'کوهستان',
+    cardStyle: 'elevated', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 86% 10%, rgba(14,165,233,0.16), transparent 46%), radial-gradient(circle at 14% 88%, rgba(15,118,110,0.14), transparent 46%), linear-gradient(155deg,#f4fbfb 0%,#e6f4f4 64%,#f9fcfc 100%)',
+    solid: '#f2fafa', primary: '#115e59', secondary: '#0369a1', accent: '#115e59', accent2: '#0369a1',
+    accentBg: 'linear-gradient(135deg,#115e59 0%,#0369a1 100%)', at: '#ffffff',
+    chartPalette: ['#115e59', '#0369a1', '#0d9488', '#334155'],
+    surface: 'rgba(255,255,255,0.94)', surface2: 'rgba(218,238,238,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(244,251,251,0.96)', surfaceInput: 'rgba(17,94,89,0.06)', selectBg: '#e8f4f4',
+    light: true
+  },
+  sunset: {
+    name: 'غروب گرم',
+    desc: 'ترکیب شاعرانه نارنجی و سرخابی غروب روی بنفش عمیق شب',
+    category: 'nature', badge: 'غروب',
+    cardStyle: 'glass', anim: 'sunset', pattern: 'sunset',
+    bg: 'radial-gradient(circle at 85% 12%, rgba(251,146,60,0.28), transparent 46%), linear-gradient(148deg,#220a3a 0%,#581c5c 58%,#330f3d 100%)',
+    solid: '#220a3a', primary: '#fb923c', secondary: '#f43f5e', accent: '#fb923c', accent2: '#f472b6',
+    accentBg: 'linear-gradient(135deg,#fb923c 0%,#f43f5e 100%)', at: '#1c0615',
+    chartPalette: ['#fb923c', '#f472b6', '#facc15', '#38bdf8'],
+    orb2: 'rgba(244,63,94,0.18)',
+    surface: 'rgba(56,18,64,0.72)', surface2: 'rgba(84,28,90,0.68)', surfaceElevated: 'rgba(104,36,112,0.82)',
+    surfaceBar: 'rgba(30,9,46,0.90)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#341046',
+    textHighlight: '#fff7ed', light: false
+  },
+  mint: {
+    name: 'نعنایی تازه',
+    desc: 'سبز نعنایی روشن، خنک و بسیار خوانا برای درس خواندن طولانی',
+    category: 'nature', badge: 'شاداب',
+    cardStyle: 'bordered', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 84% 12%, rgba(5,150,105,0.14), transparent 46%), linear-gradient(155deg,#ecfdf5 0%,#d7f5e8 65%,#f4fef9 100%)',
+    solid: '#ecfdf5', primary: '#047857', secondary: '#0d9488', accent: '#047857', accent2: '#0d9488',
+    accentBg: 'linear-gradient(135deg,#047857 0%,#0d9488 100%)', at: '#ffffff',
+    chartPalette: ['#047857', '#0d9488', '#0284c7', '#b45309'],
+    surface: 'rgba(255,255,255,0.92)', surface2: 'rgba(209,244,228,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(236,253,245,0.96)', surfaceInput: 'rgba(4,120,87,0.07)', selectBg: '#e4faf0',
+    light: true
+  },
+
+  /* ==================== MINIMAL & MODERN (8) ==================== */
+  swiss_minimal: {
+    name: 'مینیمال سوئیسی',
+    desc: 'سفید خالص با تایپوگرافی دقیق، خطوط شارپ و قرمز کانونی سوئیسی',
+    category: 'minimal', badge: 'مدرن',
+    cardStyle: 'sharp', anim: 'none', pattern: 'none',
+    bg: '#f7f7f7',
+    solid: '#f7f7f7', primary: '#dc2626', secondary: '#111827', accent: '#c81e1e', accent2: '#111827',
+    accentBg: '#c81e1e', at: '#ffffff',
+    chartPalette: ['#c81e1e', '#111827', '#525252', '#2563eb'],
+    surface: '#ffffff', surface2: '#ececec', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(255,255,255,0.98)', surfaceInput: '#f1f1f1', selectBg: '#ffffff',
+    light: true
+  },
+  arctic_white: {
+    name: 'سفید قطبی',
+    desc: 'سفید یخی خنک با آبی آسمان، سایه نرم و ظاهری فوق‌العاده تمیز',
+    category: 'minimal', badge: 'روشن',
+    cardStyle: 'elevated', anim: 'none', pattern: 'none',
+    bg: 'radial-gradient(circle at 82% 10%, rgba(2,132,199,0.12), transparent 46%), linear-gradient(155deg,#f4f9ff 0%,#e9f3fe 65%,#f8fbff 100%)',
+    solid: '#f4f9ff', primary: '#0369a1', secondary: '#0284c7', accent: '#0369a1', accent2: '#2563eb',
+    accentBg: 'linear-gradient(135deg,#0369a1 0%,#0284c7 100%)', at: '#ffffff',
+    chartPalette: ['#0369a1', '#2563eb', '#0d9488', '#7c3aed'],
+    surface: 'rgba(255,255,255,0.94)', surface2: 'rgba(226,238,252,0.78)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(248,251,255,0.96)', surfaceInput: 'rgba(15,23,42,0.05)', selectBg: '#f0f7ff',
+    light: true
+  },
+  graphite: {
+    name: 'گرافیت حرفه‌ای',
+    desc: 'خاکستری ذغالی متعادل و جدی برای کار طولانی بدون حواس‌پرتی',
+    category: 'minimal', badge: 'حرفه‌ای',
+    cardStyle: 'matte', anim: 'none', pattern: 'none',
+    bg: 'linear-gradient(155deg,#1f2126 0%,#16181c 60%,#111216 100%)',
+    solid: '#16181c', primary: '#94a3b8', secondary: '#38bdf8', accent: '#e2e8f0', accent2: '#38bdf8',
+    accentBg: '#e2e8f0', at: '#0f172a',
+    chartPalette: ['#e2e8f0', '#38bdf8', '#34d399', '#fbbf24'],
+    surface: 'rgba(34,37,44,0.92)', surface2: 'rgba(46,50,58,0.92)', surfaceElevated: 'rgba(56,60,70,0.95)',
+    surfaceBar: 'rgba(20,22,26,0.95)', surfaceInput: 'rgba(0,0,0,0.32)', selectBg: '#22252c',
+    textHighlight: '#f4f4f5', light: false
+  },
+  soft_pastel: {
+    name: 'پاستل ملایم',
+    desc: 'رنگ‌های شاداب و نرم هلویی و فیروزه‌ای برای روحیه مثبت روزانه',
+    category: 'minimal', badge: 'پاستل',
+    cardStyle: 'elevated', anim: 'breeze', pattern: 'dots',
+    bg: 'radial-gradient(circle at 86% 10%, rgba(251,146,60,0.16), transparent 45%), radial-gradient(circle at 14% 88%, rgba(45,212,191,0.18), transparent 45%), linear-gradient(155deg,#fffaf5 0%,#f0fdfa 65%,#fdf8ff 100%)',
+    solid: '#fffaf5', primary: '#0f766e', secondary: '#c2410c', accent: '#0f766e', accent2: '#c2410c',
+    accentBg: 'linear-gradient(135deg,#0f766e 0%,#0d9488 100%)', at: '#ffffff',
+    chartPalette: ['#0f766e', '#c2410c', '#6d28d9', '#be185d'],
+    surface: 'rgba(255,255,255,0.92)', surface2: 'rgba(232,243,241,0.82)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(255,252,248,0.96)', surfaceInput: 'rgba(15,118,110,0.06)', selectBg: '#f5fbfa',
+    light: true
+  },
+  midnight: {
+    name: 'Midnight Blue (آبی نیمه‌شب)',
+    desc: 'تم اولویت‌دار با سرمه‌ای عمیق، آبی سلطنتی، آبی یخی و عمق سطح لایه‌ای لوکس',
+    category: 'minimal', featured: true, priority: true, badge: 'اولویت ویژه ★',
+    cardStyle: 'glass', anim: 'midnight', pattern: 'stars',
+    bg: 'radial-gradient(circle at 86% 8%, rgba(56,189,248,0.22), transparent 44%), radial-gradient(circle at 12% 84%, rgba(37,99,235,0.22), transparent 48%), linear-gradient(155deg,#040a1a 0%,#081633 48%,#0c204a 82%,#030816 100%)',
+    solid: '#040a1a', primary: '#2563eb', secondary: '#7dd3fc', accent: '#60a5fa', accent2: '#7dd3fc',
+    accentBg: 'linear-gradient(135deg,#2563eb 0%,#38bdf8 100%)', at: '#020617',
+    chartPalette: ['#38bdf8', '#2563eb', '#7dd3fc', '#818cf8'],
+    orb2: 'rgba(37,99,235,0.22)', orb3: 'rgba(125,211,252,0.12)',
+    surface: 'rgba(12,28,64,0.86)', surface2: 'rgba(20,44,96,0.78)', surfaceElevated: 'rgba(27,57,120,0.90)',
+    surfaceBar: 'rgba(5,13,34,0.94)', surfaceInput: 'rgba(2,8,23,0.48)', selectBg: '#0c1f46',
+    textHighlight: '#f1f5f9', light: false
+  },
+  amoled: {
+    name: 'آمولد خالص (OLED)',
+    desc: 'پس‌زمینه مشکی مطلق برای صفحه‌های OLED با فیروزه‌ای دقیق',
+    category: 'minimal', badge: 'OLED',
+    cardStyle: 'solid', anim: 'none', pattern: 'none',
+    bg: '#000000',
+    solid: '#000000', primary: '#22d3ee', secondary: '#06b6d4', accent: '#22d3ee', accent2: '#06b6d4',
+    accentBg: 'linear-gradient(135deg,#22d3ee 0%,#06b6d4 100%)', at: '#02151a',
+    chartPalette: ['#22d3ee', '#34d399', '#fbbf24', '#f472b6'],
+    surface: 'rgba(18,21,26,0.95)', surface2: 'rgba(30,35,44,0.94)', surfaceElevated: 'rgba(40,46,56,0.96)',
+    surfaceBar: 'rgba(6,7,10,0.96)', surfaceInput: 'rgba(255,255,255,0.07)', selectBg: '#111317',
+    light: false
+  },
+  minimal_light: {
+    name: 'ساده روشن',
+    desc: 'سفید خالص مینیمال بدون شلوغی برای تمرکز حداکثری',
+    category: 'minimal', badge: 'کلاسیک',
+    cardStyle: 'bordered', anim: 'none', pattern: 'none',
+    bg: '#ffffff',
+    solid: '#ffffff', primary: '#2563eb', secondary: '#3b82f6', accent: '#1d4ed8', accent2: '#2563eb',
+    accentBg: '#1d4ed8', at: '#ffffff',
+    chartPalette: ['#1d4ed8', '#0f766e', '#b45309', '#be123c'],
+    surface: 'rgba(248,250,252,0.96)', surface2: 'rgba(241,245,249,0.96)', surfaceElevated: '#ffffff',
+    surfaceBar: 'rgba(255,255,255,0.98)', surfaceInput: 'rgba(15,23,42,0.05)', selectBg: '#f8fafc',
+    light: true
+  },
+  minimal_dark: {
+    name: 'مینیمال تیره (Minimal Dark)',
+    desc: 'مشکی زغالی متین، خاکستری تیره و آبی فولادی ظریف برای کار بی‌حواس‌پرتی',
+    category: 'minimal', badge: 'مینیمال',
+    cardStyle: 'matte', anim: 'none', pattern: 'none',
+    bg: 'linear-gradient(160deg,#15171b 0%,#101215 62%,#0b0c0e 100%)',
+    solid: '#101215', primary: '#60a5fa', secondary: '#94a3b8', accent: '#93c5fd', accent2: '#cbd5e1',
+    accentBg: 'linear-gradient(135deg,#60a5fa 0%,#93c5fd 100%)', at: '#0a0f1d',
+    chartPalette: ['#93c5fd', '#94a3b8', '#34d399', '#fbbf24'],
+    surface: 'rgba(26,29,35,0.94)', surface2: 'rgba(38,42,50,0.92)', surfaceElevated: 'rgba(48,53,64,0.95)',
+    surfaceBar: 'rgba(16,18,22,0.96)', surfaceInput: 'rgba(0,0,0,0.34)', selectBg: '#1b1e24',
+    textHighlight: '#f4f4f5', light: false
+  },
+  sand: {
+    name: 'شنی کاغذی',
+    desc: 'کرم گرم کاغذی شبیه دفترچه مطالعه برای کاهش خستگی چشم',
+    category: 'minimal', badge: 'کاغذی',
+    cardStyle: 'matte', anim: 'none', pattern: 'grain',
+    bg: 'linear-gradient(150deg,#fdf8ec 0%,#f4e8cd 100%)',
+    solid: '#fdf8ec', primary: '#92400e', secondary: '#b45309', accent: '#92400e', accent2: '#b45309',
+    accentBg: 'linear-gradient(135deg,#92400e 0%,#b45309 100%)', at: '#ffffff',
+    chartPalette: ['#92400e', '#0f766e', '#1d4ed8', '#be123c'],
+    surface: 'rgba(255,252,244,0.94)', surface2: 'rgba(236,223,196,0.78)', surfaceElevated: '#fffdf8',
+    surfaceBar: 'rgba(253,248,236,0.96)', surfaceInput: 'rgba(120,53,15,0.06)', selectBg: '#f8f0dc',
+    light: true
+  }
+};
+const THEMES = THEME_REGISTRY;
 
 /* ==================== HELPERS ==================== */
 const $ = s => document.querySelector(s);
@@ -1425,12 +2605,93 @@ function taskDurSec(t) {
   if (m < 0) m += 1440;
   return m * 60;
 }
-function pctColor(p) { return p >= 75 ? '#22c55e' : p >= 50 ? '#3b82f6' : p >= 25 ? '#f59e0b' : '#ef4444'; }
+function pctColor(p) { return p >= 75 ? 'var(--ok-text)' : p >= 50 ? 'var(--info-text)' : p >= 25 ? 'var(--warn-text)' : 'var(--bad-text)'; }
+function parseHexRgb(hex) {
+  const h = String(hex || '').replace('#', '').trim();
+  const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return { r: 0, g: 0, b: 0 };
+  const n = parseInt(full, 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
 function lumHex(hex) {
-  const h = (hex || '#000000').replace('#','');
-  if (h.length !== 6) return 0;
-  const n = parseInt(h, 16);
-  return 0.299*((n>>16)&255) + 0.587*((n>>8)&255) + 0.114*(n&255);
+  const { r, g, b } = parseHexRgb(hex);
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+function relativeLuminance(hex) {
+  const { r, g, b } = parseHexRgb(hex);
+  const lin = c => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+function contrastRatio(hexA, hexB) {
+  const a = relativeLuminance(hexA);
+  const b = relativeLuminance(hexB);
+  const hi = Math.max(a, b), lo = Math.min(a, b);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function contrastTextFor(hex) {
+  return contrastRatio(hex, '#020617') >= contrastRatio(hex, '#ffffff') ? '#020617' : '#ffffff';
+}
+function normalizeAppearance(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const validHex = v => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) ? v.trim().toLowerCase() : '';
+  const validCard = ['auto','glass','solid','bordered','elevated','matte','sharp','blocky'];
+  const validShadow = ['auto','none','soft','normal','deep'];
+  const validSpeed = ['slow','normal','fast'];
+  const validGrad = ['none','soft','balanced','vivid'];
+  return {
+    mode: (src.mode === 'dark' || src.mode === 'light') ? src.mode : 'auto',
+    accentOverride: validHex(src.accentOverride),
+    primaryOverride: validHex(src.primaryOverride),
+    bgOverride: validHex(src.bgOverride),
+    surfaceOverride: validHex(src.surfaceOverride),
+    gradientLevel: validGrad.includes(src.gradientLevel) ? src.gradientLevel : 'balanced',
+    intensity: (src.intensity === 'soft' || src.intensity === 'vivid') ? src.intensity : 'balanced',
+    radius: (src.radius === 'compact' || src.radius === 'pill') ? src.radius : 'default',
+    cardStyle: validCard.includes(src.cardStyle) ? src.cardStyle : 'auto',
+    shadowLevel: validShadow.includes(src.shadowLevel) ? src.shadowLevel : 'auto',
+    animations: src.animations !== false,
+    animSpeed: validSpeed.includes(src.animSpeed) ? src.animSpeed : 'normal',
+    effects: src.effects !== false
+  };
+}
+function normalizeCustomThemes(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  rawList.forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    const id = String(item.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const baseId = resolveThemeIdAlias(item.baseThemeId || DEFAULT_THEME_ID);
+    const bgHex = (typeof item.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.bg.trim())) ? item.bg.trim().toLowerCase() : '#0f172a';
+    const accentHex = (typeof item.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.accent.trim())) ? item.accent.trim().toLowerCase() : '#38bdf8';
+    const primaryHex = (typeof item.primary === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.primary.trim())) ? item.primary.trim().toLowerCase() : accentHex;
+    out.push({
+      id,
+      name: String(item.name || 'تم شخصی').trim().slice(0, 36) || 'تم شخصی',
+      baseThemeId: THEME_REGISTRY[baseId] ? baseId : DEFAULT_THEME_ID,
+      bg: bgHex,
+      accent: accentHex,
+      primary: primaryHex,
+      light: !!item.light,
+      appearance: normalizeAppearance(item.appearance),
+      createdAt: Number(item.createdAt || Date.now()),
+      updatedAt: Number(item.updatedAt || item.createdAt || Date.now())
+    });
+  });
+  return out.slice(0, 20);
+}
+function resolveThemeIdAlias(id) {
+  const s = String(id || '').trim();
+  if (!s) return DEFAULT_THEME_ID;
+  if (s === 'custom' || s.startsWith('user:')) return s;
+  if (THEME_REGISTRY[s]) return s;
+  if (THEME_ALIASES[s] && THEME_REGISTRY[THEME_ALIASES[s]]) return THEME_ALIASES[s];
+  return DEFAULT_THEME_ID;
 }
 
 /* ==================== DEFAULT STATE & MIGRATION ==================== */
@@ -1467,8 +2728,12 @@ function makeDefaultDB() {
     settings: {
       name: 'PAG Smart Sheet',
       logo: '',
-      theme: 'midnight',
+      theme: DEFAULT_THEME_ID,
       custom: { bg: '#0f172a', accent: '#38bdf8', light: false },
+      customThemes: [],
+      recentThemes: [DEFAULT_THEME_ID],
+      appearance: { ...DEFAULT_APPEARANCE },
+      appearanceUpdatedAt: 0,
       dailyGoalHours: 4,
       examDate: '',
       examGoalName: 'آزمون اصلی',
@@ -1533,11 +2798,27 @@ function normalizeLoadedTask(t) {
   };
 }
 function normalizeLoadedDB(p, def) {
+  const srcSettings = (p && p.settings && typeof p.settings === 'object') ? p.settings : {};
+  const normCustomThemes = normalizeCustomThemes(srcSettings.customThemes);
+  const rawThemeId = typeof srcSettings.theme === 'string' ? srcSettings.theme.trim() : '';
+  let resolvedTheme = resolveThemeIdAlias(rawThemeId);
+  if (resolvedTheme.startsWith('user:')) {
+    const uId = resolvedTheme.slice(5);
+    if (!normCustomThemes.some(ct => ct.id === uId)) resolvedTheme = DEFAULT_THEME_ID;
+  }
+  const normRecent = Array.isArray(srcSettings.recentThemes)
+    ? Array.from(new Set(srcSettings.recentThemes.map(x => resolveThemeIdAlias(x)).filter(x => x && (x === 'custom' || THEME_REGISTRY[x] || (x.startsWith('user:') && normCustomThemes.some(ct => 'user:' + ct.id === x)))))).slice(0, 6)
+    : [resolvedTheme];
   const mergedSettings = {
     ...def.settings,
-    ...(p.settings || {}),
-    custom: { ...def.settings.custom, ...((p.settings || {}).custom || {}) },
-    reminders: { ...((p.settings || {}).reminders || {}) }
+    ...srcSettings,
+    theme: resolvedTheme,
+    custom: { ...def.settings.custom, ...(srcSettings.custom || {}) },
+    customThemes: normCustomThemes,
+    recentThemes: normRecent.length ? normRecent : [resolvedTheme],
+    appearance: normalizeAppearance(srcSettings.appearance),
+    appearanceUpdatedAt: Number(srcSettings.appearanceUpdatedAt || 0),
+    reminders: { ...(srcSettings.reminders || {}) }
   };
   if (mergedSettings.name === 'برگه تست هوشمند') {
     mergedSettings.name = 'PAG Smart Sheet';
@@ -2282,53 +3563,464 @@ const COMMUNITY = {
   }
 };
 
-/* ==================== THEME ENGINE ==================== */
-function buildThemeCSS() {
-  const mk = (id, t) => {
-    const L = !!t.light;
-    const w = L ? '15,23,42' : '255,255,255';
+/* ==================== CENTRALIZED THEME ENGINE ==================== */
+const THEME_ENGINE = {
+  registry: THEME_REGISTRY,
+  categories: THEME_CATEGORIES,
+  aliases: THEME_ALIASES,
+  featuredIds: FEATURED_THEME_IDS,
+  defaultThemeId: DEFAULT_THEME_ID,
+  normalizeId(id, customThemesList) {
+    const s = String(id || '').trim();
+    if (s === 'custom') return 'custom';
+    if (s.startsWith('user:')) {
+      const uidPart = s.slice(5);
+      const list = customThemesList || (typeof DB !== 'undefined' && DB && DB.settings && DB.settings.customThemes) || [];
+      return list.some(x => x.id === uidPart) ? s : DEFAULT_THEME_ID;
+    }
+    return resolveThemeIdAlias(s);
+  },
+  getPersonalThemes() {
+    return (typeof DB !== 'undefined' && DB && DB.settings && Array.isArray(DB.settings.customThemes))
+      ? DB.settings.customThemes
+      : [];
+  },
+  getBaseThemeEntry(id, customInput, customThemesList) {
+    const normId = this.normalizeId(id, customThemesList);
+    if (normId === 'custom') {
+      const c = customInput || (typeof DB !== 'undefined' && DB && DB.settings && DB.settings.custom) || { bg: '#0f172a', accent: '#38bdf8', light: false };
+      const bgHex = safeColor(c.bg, '#0f172a');
+      const acHex = safeColor(c.accent, '#38bdf8');
+      return {
+        id: 'custom',
+        name: 'تم دلخواه',
+        desc: 'ترکیب رنگی شخصی‌سازی‌شده',
+        category: 'personal',
+        cardStyle: 'glass',
+        anim: 'aurora',
+        pattern: 'none',
+        bg: bgHex,
+        solid: bgHex,
+        primary: acHex,
+        secondary: acHex,
+        accent: acHex,
+        accent2: acHex,
+        at: contrastTextFor(acHex),
+        chartPalette: [acHex, c.light ? '#0f766e' : '#34d399', c.light ? '#b45309' : '#fbbf24', c.light ? '#be123c' : '#f472b6'],
+        light: !!c.light
+      };
+    }
+    if (normId.startsWith('user:')) {
+      const list = customThemesList || this.getPersonalThemes();
+      const saved = list.find(x => ('user:' + x.id) === normId);
+      if (saved) {
+        const bgHex = safeColor(saved.bg, '#0f172a');
+        const acHex = safeColor(saved.accent, '#38bdf8');
+        const prHex = safeColor(saved.primary || acHex, acHex);
+        const tpl = THEME_REGISTRY[saved.baseThemeId] || {};
+        return {
+          id: normId,
+          personalId: saved.id,
+          name: saved.name || 'تم شخصی',
+          desc: `ساخته‌شده روی پایه «${tpl.name || 'شخصی'}»`,
+          category: 'personal',
+          badge: 'شخصی ⭐',
+          cardStyle: (saved.appearance && saved.appearance.cardStyle !== 'auto' ? saved.appearance.cardStyle : (tpl.cardStyle || 'glass')),
+          anim: tpl.anim || 'aurora',
+          pattern: tpl.pattern || 'none',
+          bg: `radial-gradient(circle at 84% 12%, color-mix(in srgb, ${acHex} 24%, transparent), transparent 46%), ${bgHex}`,
+          solid: bgHex,
+          primary: prHex,
+          secondary: tpl.secondary || acHex,
+          accent: acHex,
+          accent2: tpl.accent2 || prHex,
+          accentBg: `linear-gradient(135deg, ${acHex} 0%, ${prHex} 100%)`,
+          at: contrastTextFor(acHex),
+          chartPalette: [acHex, prHex, saved.light ? '#0f766e' : '#34d399', saved.light ? '#b45309' : '#fbbf24'],
+          light: !!saved.light,
+          savedAppearance: saved.appearance || null
+        };
+      }
+    }
+    return { id: normId, ...THEME_REGISTRY[normId] };
+  },
+  resolveThemeSpec(id, appearanceInput, customInput, customThemesList) {
+    const base = this.getBaseThemeEntry(id, customInput, customThemesList);
+    const themeId = base.id;
+    const rawApp = appearanceInput || base.savedAppearance || (typeof DB !== 'undefined' && DB && DB.settings && DB.settings.appearance);
+    const app = normalizeAppearance(rawApp);
+
+    const nativeLight = !!base.light;
+    const isLight = app.mode === 'light' ? true : app.mode === 'dark' ? false : nativeLight;
+    const accent = app.accentOverride || base.accent;
+    const primary = app.primaryOverride || base.primary || accent;
+    const accent2 = app.accentOverride || base.accent2 || base.secondary || accent;
+    const accentBg = (!app.accentOverride && !app.primaryOverride && base.accentBg) ? base.accentBg : accent;
+    const accentText = app.accentOverride
+      ? contrastTextFor(accent)
+      : (base.at || contrastTextFor(accent));
+
+    // When mode overrides native light/dark polarity or user overrides bg/gradient, synthesize clean high-contrast backdrop
+    const gradScale = app.gradientLevel === 'none' ? 0 : app.gradientLevel === 'soft' ? 0.5 : app.gradientLevel === 'vivid' ? 1.45 : 1;
+    let bgPage = base.bg;
+    let solid = base.solid;
+    if (app.bgOverride) {
+      solid = app.bgOverride;
+      bgPage = gradScale > 0
+        ? `radial-gradient(circle at 82% 10%, color-mix(in srgb, ${accent} ${Math.min(34, Math.round(20 * gradScale))}%, transparent), transparent 48%), ${solid}`
+        : solid;
+    } else if (isLight !== nativeLight) {
+      if (isLight) {
+        solid = '#f8fafc';
+        bgPage = gradScale > 0
+          ? `radial-gradient(circle at 82% 10%, color-mix(in srgb, ${accent} ${Math.min(28, Math.round(14 * gradScale))}%, transparent), transparent 46%), linear-gradient(155deg, #ffffff 0%, #f1f5f9 100%)`
+          : solid;
+      } else {
+        solid = '#090d16';
+        bgPage = gradScale > 0
+          ? `radial-gradient(circle at 82% 10%, color-mix(in srgb, ${accent} ${Math.min(36, Math.round(22 * gradScale))}%, transparent), transparent 46%), linear-gradient(155deg, #090d16 0%, #111827 60%, #030712 100%)`
+          : solid;
+      }
+    } else if (gradScale === 0) {
+      bgPage = solid;
+    }
+
+    const intensityScale = app.intensity === 'soft' ? 0.55 : app.intensity === 'vivid' ? 1.45 : 1;
+    const orb1Pct = gradScale === 0 ? 0 : Math.min(36, Math.round((isLight ? 13 : 20) * intensityScale * gradScale));
+    const accentSoftPct = Math.min(32, Math.round((isLight ? 14 : 20) * intensityScale));
+    const glowPx = Math.round(20 * intensityScale);
+    const glowOpacity = Math.min(54, Math.round(34 * intensityScale));
+
+    const effCardStyle = (app.cardStyle && app.cardStyle !== 'auto') ? app.cardStyle : (base.cardStyle || 'glass');
+    const effAnim = (app.animations && base.anim) ? base.anim : 'none';
+    const effPattern = app.effects ? (THEME_PATTERNS[base.pattern] || 'none') : 'none';
+    const animDur = app.animSpeed === 'slow' ? '22s' : app.animSpeed === 'fast' ? '8s' : '14s';
+    const blurEff = (effCardStyle === 'solid' || effCardStyle === 'sharp' || effCardStyle === 'matte' || effCardStyle === 'blocky')
+      ? '0px'
+      : '16px';
+
+    const shadowMap = {
+      none: 'none',
+      soft: `0 6px 18px rgba(0,0,0,${isLight ? 0.05 : 0.22})`,
+      normal: `0 10px 28px rgba(0,0,0,${isLight ? 0.08 : 0.32})`,
+      deep: `0 16px 42px rgba(0,0,0,${isLight ? 0.14 : 0.52})`
+    };
+    const effShadowKey = (app.shadowLevel && app.shadowLevel !== 'auto')
+      ? app.shadowLevel
+      : (effCardStyle === 'elevated' ? 'deep' : effCardStyle === 'bordered' || effCardStyle === 'sharp' ? 'soft' : 'normal');
+    const shadowVal = shadowMap[effShadowKey] || shadowMap.normal;
+    const shadowLgVal = effShadowKey === 'none'
+      ? 'none'
+      : `0 22px 54px rgba(0,0,0,${isLight ? 0.12 : 0.46})`;
+
+    const radii = app.radius === 'compact'
+      ? { sm: '9px', md: '13px', lg: '16px', xl: '20px' }
+      : app.radius === 'pill'
+        ? { sm: '15px', md: '21px', lg: '28px', xl: '32px' }
+        : effCardStyle === 'sharp'
+          ? { sm: '6px', md: '8px', lg: '10px', xl: '12px' }
+          : effCardStyle === 'blocky'
+            ? { sm: '4px', md: '6px', lg: '8px', xl: '10px' }
+            : { sm: '12px', md: '18px', lg: '24px', xl: '28px' };
+
+    const w = isLight ? '15,23,42' : '255,255,255';
     const r = a => `rgba(${w},${a})`;
-    const acc = t.accent;
-    const at = t.at || (lumHex(acc) > 155 ? '#0f172a' : '#ffffff');
-    return `body.theme-${id}{` +
-      `--bg-page:${t.bg};--bg-solid:${t.solid};` +
-      `--orb-1:color-mix(in srgb,${acc} ${L?14:18}%,transparent);` +
-      `--orb-2:${r(L?0.06:0.08)};` +
-      `--surface:${L?'rgba(255,255,255,0.88)':r(0.075)};` +
-      `--surface-2:${L?'rgba(15,23,42,0.055)':r(0.12)};` +
-      `--surface-hover:${L?'rgba(15,23,42,0.1)':r(0.17)};` +
-      `--surface-bar:${L?'rgba(255,255,255,0.92)':'rgba(9,13,26,0.86)'};` +
-      `--surface-input:${L?'rgba(15,23,42,0.05)':'rgba(0,0,0,0.32)'};` +
-      `--border:${r(L?0.13:0.16)};--border-soft:${r(L?0.08:0.1)};` +
-      `--text:${L?'#0f172a':'#f8fafc'};` +
-      `--text-2:${L?'rgba(15,23,42,0.78)':'rgba(248,250,252,0.8)'};` +
-      `--text-3:${L?'rgba(15,23,42,0.52)':'rgba(248,250,252,0.55)'};` +
-      `--accent:${acc};--accent-bg:${acc};--accent-text:${at};` +
-      `--accent-soft:color-mix(in srgb,${acc} ${L?14:20}%,transparent);` +
-      `--accent-glow:0 6px 20px color-mix(in srgb,${acc} 36%,transparent);` +
-      `--ring-track:${r(L?0.11:0.15)};` +
-      `--shadow:0 10px 28px rgba(0,0,0,${L?0.07:0.28});` +
-    `}`;
-  };
-  const custom = DB.settings.custom;
-  let css = Object.keys(THEMES).map(k => mk(k, THEMES[k])).join('\n');
-  css += '\n' + mk('custom', { bg: custom.bg, solid: custom.bg, accent: custom.accent, light: custom.light });
-  let el = $('#dynamicThemeStyle');
-  if (!el) { el = document.createElement('style'); el.id = 'dynamicThemeStyle'; document.head.appendChild(el); }
-  el.textContent = css;
+    const surface = app.surfaceOverride
+      ? app.surfaceOverride
+      : ((isLight === nativeLight && base.surface) ? base.surface : (isLight ? 'rgba(255,255,255,0.92)' : r(0.075)));
+    const surface2 = (isLight === nativeLight && base.surface2) ? base.surface2 : (isLight ? 'rgba(15,23,42,0.055)' : r(0.12));
+    const surfaceElevated = app.surfaceOverride
+      ? `color-mix(in srgb, ${app.surfaceOverride} 90%, ${isLight ? '#ffffff' : '#ffffff'})`
+      : ((isLight === nativeLight && base.surfaceElevated) ? base.surfaceElevated : (isLight ? '#ffffff' : r(0.15)));
+    const surfaceHover = (isLight === nativeLight && base.surfaceHover) ? base.surfaceHover : (isLight ? 'rgba(15,23,42,0.1)' : r(0.17));
+    const surfaceBar = (isLight === nativeLight && base.surfaceBar) ? base.surfaceBar : (isLight ? 'rgba(255,255,255,0.95)' : 'rgba(9,13,26,0.90)');
+    const surfaceInput = (isLight === nativeLight && base.surfaceInput) ? base.surfaceInput : (isLight ? 'rgba(15,23,42,0.05)' : 'rgba(0,0,0,0.34)');
+    const selectBg = (isLight === nativeLight && base.selectBg) ? base.selectBg : (isLight ? '#f8fafc' : '#1e293b');
+    const text = app.surfaceOverride
+      ? contrastTextFor(app.surfaceOverride)
+      : (isLight ? '#0f172a' : (base.textHighlight || '#f8fafc'));
+    const text2 = isLight ? 'rgba(15,23,42,0.80)' : 'rgba(248,250,252,0.84)';
+    const text3 = isLight ? 'rgba(15,23,42,0.60)' : 'rgba(248,250,252,0.62)';
+    const cp = Array.isArray(base.chartPalette) && base.chartPalette.length >= 4
+      ? base.chartPalette
+      : [accent, accent2, isLight ? '#15803d' : '#22c55e', isLight ? '#b45309' : '#f59e0b'];
+
+    const vars = {
+      '--bg-page': bgPage,
+      '--bg-solid': solid,
+      '--bg-pattern': effPattern,
+      '--orb-1': app.effects ? `color-mix(in srgb,${accent} ${orb1Pct}%,transparent)` : 'transparent',
+      '--orb-2': (app.effects && !isLight && base.orb2) ? base.orb2 : (app.effects ? r(isLight ? 0.06 : 0.09) : 'transparent'),
+      '--orb-3': (app.effects && !isLight && base.orb3) ? base.orb3 : 'transparent',
+      '--surface': surface,
+      '--surface-2': surface2,
+      '--surface-elevated': surfaceElevated,
+      '--surface-hover': surfaceHover,
+      '--surface-bar': surfaceBar,
+      '--surface-input': surfaceInput,
+      '--select-bg': selectBg,
+      '--border': r(isLight ? 0.14 : 0.16),
+      '--border-soft': r(isLight ? 0.09 : 0.10),
+      '--divider': r(isLight ? 0.10 : 0.12),
+      '--card-border-w': effCardStyle === 'bordered' ? '1.5px' : effCardStyle === 'blocky' ? '2px' : '1px',
+      '--text': text,
+      '--text-2': text2,
+      '--text-3': text3,
+      '--primary': primary,
+      '--secondary': base.secondary || accent2,
+      '--accent': accent,
+      '--accent-2': accent2,
+      '--accent-bg': accentBg,
+      '--accent-text': accentText,
+      '--accent-soft': `color-mix(in srgb,${accent} ${accentSoftPct}%,transparent)`,
+      '--accent-glow': app.effects ? `0 6px ${glowPx}px color-mix(in srgb,${accent} ${glowOpacity}%,transparent)` : 'none',
+      '--ring-track': r(isLight ? 0.12 : 0.15),
+      '--shadow': shadowVal,
+      '--shadow-lg': shadowLgVal,
+      '--blur-eff': blurEff,
+      '--ok': isLight ? '#16a34a' : '#22c55e',
+      '--warn': isLight ? '#d97706' : '#f59e0b',
+      '--bad': isLight ? '#dc2626' : '#ef4444',
+      '--info': isLight ? '#2563eb' : '#3b82f6',
+      '--ok-text': isLight ? '#15803d' : '#4ade80',
+      '--warn-text': isLight ? '#b45309' : '#fbbf24',
+      '--bad-text': isLight ? '#b91c1c' : '#fca5a5',
+      '--info-text': isLight ? '#1d4ed8' : '#60a5fa',
+      '--ok-soft': isLight ? 'rgba(22,163,74,0.12)' : 'rgba(34,197,94,0.16)',
+      '--warn-soft': isLight ? 'rgba(217,119,6,0.12)' : 'rgba(245,158,11,0.15)',
+      '--bad-soft': isLight ? 'rgba(220,38,38,0.12)' : 'rgba(239,68,68,0.16)',
+      '--info-soft': isLight ? 'rgba(37,99,235,0.12)' : 'rgba(59,130,246,0.16)',
+      '--chart-1': app.accentOverride ? accent : cp[0],
+      '--chart-2': cp[1],
+      '--chart-3': cp[2],
+      '--chart-4': cp[3],
+      '--silver-text': isLight ? '#475569' : '#cbd5e1',
+      '--bronze-text': isLight ? '#c2410c' : '#fb923c',
+      '--radius-sm-eff': radii.sm,
+      '--radius-md-eff': radii.md,
+      '--radius-lg-eff': radii.lg,
+      '--radius-xl-eff': radii.xl,
+      '--anim-dur': animDur
+    };
+
+    return {
+      id: themeId,
+      name: base.name,
+      category: base.category || 'minimal',
+      light: isLight,
+      solid,
+      primary,
+      accent,
+      accent2,
+      accentBg,
+      accentText,
+      surface,
+      text,
+      cardStyle: effCardStyle,
+      anim: effAnim,
+      pattern: app.effects ? (base.pattern || 'none') : 'none',
+      effects: app.effects,
+      animations: app.animations,
+      chartPalette: cp,
+      vars
+    };
+  },
+  getEffectiveConfig() {
+    const pv = (typeof UI !== 'undefined' && UI.themePreview) ? UI.themePreview : null;
+    const themeId = pv ? pv.themeId : ((typeof DB !== 'undefined' && DB && DB.settings && DB.settings.theme) || DEFAULT_THEME_ID);
+    const appearance = pv ? pv.appearance : ((typeof DB !== 'undefined' && DB && DB.settings && DB.settings.appearance) || DEFAULT_APPEARANCE);
+    const custom = (pv && pv.custom) || (typeof DB !== 'undefined' && DB && DB.settings && DB.settings.custom);
+    const customThemes = this.getPersonalThemes();
+    return { themeId: this.normalizeId(themeId, customThemes), appearance: normalizeAppearance(appearance), custom, customThemes, isPreview: !!pv };
+  },
+  buildCSS() {
+    const eff = this.getEffectiveConfig();
+    const mk = (id, appObj, customObj) => {
+      const spec = this.resolveThemeSpec(id, appObj, customObj, eff.customThemes);
+      const decls = Object.keys(spec.vars).map(k => `${k}:${spec.vars[k]};`).join('');
+      const clsKey = id.replace(/[^a-zA-Z0-9_-]/g, '-');
+      return `body.theme-${clsKey}{${decls}}`;
+    };
+    const allIds = Object.keys(THEME_REGISTRY)
+      .concat(['custom'])
+      .concat(eff.customThemes.map(t => 'user:' + t.id));
+    const css = allIds.map(id => mk(id, eff.appearance, eff.custom)).join('\n');
+    let el = $('#dynamicThemeStyle');
+    if (!el) { el = document.createElement('style'); el.id = 'dynamicThemeStyle'; document.head.appendChild(el); }
+    el.textContent = css;
+    return css;
+  },
+  _lastValidThemeId: DEFAULT_THEME_ID,
+  recordRecent(id) {
+    if (typeof DB === 'undefined' || !DB || !DB.settings) return;
+    const norm = this.normalizeId(id);
+    const cur = Array.isArray(DB.settings.recentThemes) ? DB.settings.recentThemes : [];
+    DB.settings.recentThemes = [norm].concat(cur.filter(x => x !== norm)).slice(0, 6);
+  },
+  applyVisuals(id, appearanceInput) {
+    try {
+      const customThemes = this.getPersonalThemes();
+      const spec = this.resolveThemeSpec(id, appearanceInput, (typeof DB !== 'undefined' && DB && DB.settings && DB.settings.custom), customThemes);
+      const clsKey = spec.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+      const cls = ['theme-' + clsKey, 'card-style-' + spec.cardStyle];
+      if (spec.animations && spec.anim && spec.anim !== 'none') cls.push('anim-' + spec.anim);
+      if (!spec.animations) cls.push('no-theme-anim');
+      if (!spec.effects) cls.push('no-theme-effects');
+      if (spec.light) cls.push('theme-is-light');
+      document.body.className = cls.join(' ');
+      const metaTheme = $('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', spec.solid);
+      NB.setBars(spec.solid, spec.light);
+      this._lastValidThemeId = spec.id;
+      return spec;
+    } catch (e) {
+      const fb = this.resolveThemeSpec(this._lastValidThemeId || DEFAULT_THEME_ID, DEFAULT_APPEARANCE);
+      document.body.className = 'theme-' + fb.id + (fb.light ? ' theme-is-light' : '');
+      return fb;
+    }
+  },
+  getAllGalleryItems() {
+    const builtIn = Object.keys(THEME_REGISTRY).map(k => ({ id: k, isPersonal: false, ...THEME_REGISTRY[k] }));
+    const personal = this.getPersonalThemes().map(ct => {
+      const entry = this.getBaseThemeEntry('user:' + ct.id, null, this.getPersonalThemes());
+      return { ...entry, isPersonal: true, createdAt: ct.createdAt };
+    });
+    return builtIn.concat(personal);
+  },
+  filterGallery(opts = {}) {
+    const cat = opts.category || 'all';
+    const tone = opts.tone || 'all';
+    const q = String(opts.search || '').trim().toLowerCase();
+    const sort = opts.sort || 'featured';
+    let items = this.getAllGalleryItems().filter(t => {
+      if (cat === 'featured' && !t.featured) return false;
+      if (cat === 'personal' && !t.isPersonal) return false;
+      if (cat !== 'all' && cat !== 'featured' && cat !== 'personal' && t.category !== cat) return false;
+      if (tone === 'dark' && t.light) return false;
+      if (tone === 'light' && !t.light) return false;
+      if (q) {
+        const hay = `${t.name} ${t.desc || ''} ${t.category || ''} ${t.badge || ''} ${t.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (sort === 'alpha') {
+      items = items.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'fa'));
+    } else if (sort === 'dark') {
+      items = items.slice().sort((a, b) => (a.light ? 1 : 0) - (b.light ? 1 : 0));
+    } else if (sort === 'light') {
+      items = items.slice().sort((a, b) => (a.light ? 0 : 1) - (b.light ? 0 : 1));
+    } else {
+      items = items.slice().sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+    }
+    return items;
+  },
+  savePersonalTheme(nameInput) {
+    const cleanName = String(nameInput || '').trim().slice(0, 36);
+    if (!cleanName) return null;
+    const baseSpec = this.resolveThemeSpec(DB.settings.theme || DEFAULT_THEME_ID, DB.settings.appearance, DB.settings.custom);
+    const id = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    const newItem = {
+      id,
+      name: cleanName,
+      baseThemeId: THEME_REGISTRY[baseSpec.id] ? baseSpec.id : DEFAULT_THEME_ID,
+      bg: baseSpec.solid,
+      accent: baseSpec.accent,
+      primary: baseSpec.primary,
+      light: baseSpec.light,
+      appearance: normalizeAppearance(DB.settings.appearance),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    DB.settings.customThemes = normalizeCustomThemes([newItem].concat(this.getPersonalThemes()));
+    DB.settings.theme = 'user:' + id;
+    DB.settings.appearanceUpdatedAt = Date.now();
+    this.buildCSS();
+    this.applyVisuals(DB.settings.theme, DB.settings.appearance);
+    saveDB();
+    return newItem;
+  },
+  deletePersonalTheme(personalId) {
+    const list = this.getPersonalThemes();
+    const nextList = list.filter(x => x.id !== personalId);
+    if (nextList.length === list.length) return false;
+    DB.settings.customThemes = nextList;
+    if (DB.settings.theme === 'user:' + personalId) {
+      DB.settings.theme = DEFAULT_THEME_ID;
+    }
+    if (UI.themePreview && UI.themePreview.themeId === 'user:' + personalId) {
+      UI.themePreview = null;
+    }
+    DB.settings.appearanceUpdatedAt = Date.now();
+    this.buildCSS();
+    this.applyVisuals(DB.settings.theme, DB.settings.appearance);
+    saveDB();
+    return true;
+  },
+  startPreview(id, opts = {}) {
+    const validId = this.normalizeId(id);
+    UI.themePreview = {
+      themeId: validId,
+      appearance: normalizeAppearance(DB.settings.appearance),
+      custom: { ...DB.settings.custom },
+      fullscreen: opts.fullscreen !== false
+    };
+    this.buildCSS();
+    const spec = this.applyVisuals(validId, UI.themePreview.appearance);
+    renderAll(true);
+    return spec;
+  },
+  toggleFullscreenPreview(on) {
+    if (!UI.themePreview) return;
+    UI.themePreview.fullscreen = !!on;
+    renderAll(true);
+  },
+  cancelPreview(silent = false) {
+    if (!UI.themePreview) return;
+    UI.themePreview = null;
+    this.buildCSS();
+    this.applyVisuals(DB.settings.theme || DEFAULT_THEME_ID, DB.settings.appearance);
+    renderAll(true);
+    if (!silent) toast('پیش‌نمایش لغو شد و تم قبلی برگشت', '');
+  },
+  commitPreview() {
+    if (!UI.themePreview) return;
+    const nextId = this.normalizeId(UI.themePreview.themeId);
+    const nextApp = normalizeAppearance(UI.themePreview.appearance);
+    UI.themePreview = null;
+    DB.settings.theme = nextId;
+    DB.settings.appearance = nextApp;
+    DB.settings.appearanceUpdatedAt = Date.now();
+    this.recordRecent(nextId);
+    this.buildCSS();
+    const spec = this.applyVisuals(nextId, nextApp);
+    saveDB();
+    renderAll(true);
+    toast(`تم «${spec.name || 'دلخواه'}» اعمال و ذخیره شد ✓`, 'ok');
+  }
+};
+window.THEME_ENGINE = THEME_ENGINE;
+
+function buildThemeCSS() {
+  return THEME_ENGINE.buildCSS();
 }
 
-function applyTheme(id) {
-  if (!THEMES[id] && id !== 'custom') id = 'midnight';
-  DB.settings.theme = id;
-  document.body.className = 'theme-' + id;
-  const t = id === 'custom'
-    ? { solid: DB.settings.custom.bg, light: DB.settings.custom.light }
-    : THEMES[id];
-  const metaTheme = $('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', t.solid);
-  NB.setBars(t.solid, t.light);
-  saveDB();
+function applyTheme(id, opts = {}) {
+  const normId = THEME_ENGINE.normalizeId(id);
+  if (opts && opts.preview) {
+    return THEME_ENGINE.startPreview(normId, opts);
+  }
+  if (typeof UI !== 'undefined') UI.themePreview = null;
+  DB.settings.theme = normId;
+  if (!opts || !opts.skipStamp) {
+    DB.settings.appearanceUpdatedAt = Date.now();
+    THEME_ENGINE.recordRecent(normId);
+  }
+  const spec = THEME_ENGINE.applyVisuals(normId, DB.settings.appearance);
+  if (!opts || !opts.skipSave) {
+    saveDB();
+  }
+  return spec;
 }
 
 function applyBrand() {
@@ -2717,13 +4409,13 @@ function svgLineChart(values, labels, maxOverride, formatMode, gradId='lg1') {
   const valFontSize = isDur ? '8.8' : '9.5';
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:100%;height:auto;overflow:visible">
     <defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+      <stop offset="0%" stop-color="var(--chart-1)" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="var(--chart-1)" stop-opacity="0"/>
     </linearGradient></defs>
     <path d="${area}" fill="url(#${gradId})"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--chart-1)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
     ${values.map((v, i) => `
-      <circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.6" fill="var(--accent)" stroke="var(--bg-solid)" stroke-width="1.5"/>
+      <circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.6" fill="var(--chart-1)" stroke="var(--bg-solid)" stroke-width="1.5"/>
       <text x="${x(i).toFixed(1)}" y="${(y(v)-9).toFixed(1)}" text-anchor="middle" font-size="${valFontSize}" font-weight="800" fill="currentColor">${fmtPt(v)}</text>
       <text x="${x(i).toFixed(1)}" y="${H-5}" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.62">${labels[i]}</text>
     `).join('')}
@@ -2767,7 +4459,13 @@ const UI = {
   fcRevealed: false,
   rvRevealedId: null,
   lastAnswerTs: 0,
-  examTimerHandle: null
+  examTimerHandle: null,
+  themeFilter: 'all',     // all | featured | gaming | luxury | tech | nature | minimal | personal
+  themeTone: 'all',       // all | dark | light
+  themeSearch: '',
+  themeSort: 'featured',  // featured | alpha | dark | light
+  themePreview: null,     // null | { themeId, appearance, custom, fullscreen }
+  advAppearanceOpen: false
 };
 
 /* ==================== FOCUS & BREAK ENGINE ==================== */
@@ -3221,9 +4919,9 @@ function renderTodayTab() {
         </div>
       </div>
       <div class="rings-row">
-        ${svgRing(goalPct, 'هدف امروز', '#22c55e')}
-        ${svgRing(calcCompletionPct(tStatList), 'برنامه روزانه', 'var(--accent)')}
-        ${svgRing(calcCompletionPct(wStatList), 'برنامه هفتگی', '#f59e0b')}
+        ${svgRing(goalPct, 'هدف امروز', 'var(--chart-3)')}
+        ${svgRing(calcCompletionPct(tStatList), 'برنامه روزانه', 'var(--chart-1)')}
+        ${svgRing(calcCompletionPct(wStatList), 'برنامه هفتگی', 'var(--chart-4)')}
       </div>
     </div>
 
@@ -3713,9 +5411,9 @@ function renderExamReport(ex) {
   const reviewHtml = shown.map(it => {
     const lv = ex.hardMarks[it.q] || null;
     const rs = ex.reasons[it.q] || '';
-    const stLbl = it.status === 'correct' ? '<span style="color:#4ade80;font-weight:800">صحیح ✓</span>'
-      : it.status === 'wrong' ? '<span style="color:#fb7185;font-weight:800">غلط ✗</span>'
-      : it.status === 'deleted' ? '<span style="color:#fbbf24;font-weight:800">حذفی</span>'
+    const stLbl = it.status === 'correct' ? '<span style="color:var(--ok-text);font-weight:800">صحیح ✓</span>'
+      : it.status === 'wrong' ? '<span style="color:var(--bad-text);font-weight:800">غلط ✗</span>'
+      : it.status === 'deleted' ? '<span style="color:var(--warn-text);font-weight:800">حذفی</span>'
       : '<span class="muted" style="font-weight:800">نزده —</span>';
 
     return `
@@ -3726,7 +5424,7 @@ function renderExamReport(ex) {
         </div>
         <div class="row-between xs sec-text">
           <span>پاسخ تو: <b>${it.u ? 'گزینه ' + fa(it.u) : 'نزده'}</b></span>
-          <span>کلید: <b style="color:#4ade80">${it.k && it.k !== 'deleted' ? 'گزینه ' + fa(it.k) : 'حذفی'}</b></span>
+          <span>کلید: <b style="color:var(--ok-text)">${it.k && it.k !== 'deleted' ? 'گزینه ' + fa(it.k) : 'حذفی'}</b></span>
         </div>
         <div class="row-between" style="padding-top:6px;border-top:1px solid var(--border-soft)">
           <span class="xs muted">نمای گزینه:</span>
@@ -3790,15 +5488,15 @@ function renderExamReport(ex) {
         <div>
           <div class="grid-2" style="margin-bottom:10px">
             <div class="stat-box"><small>کل سوالات</small><strong class="num">${fa(ex.count)}</strong>${m.deleted ? `<span class="xs" style="color:var(--warn)">${fa(m.deleted)} حذفی</span>` : ''}</div>
-            <div class="stat-box" style="border-color:rgba(34,197,94,.4)"><small style="color:#4ade80">صحیح ✓</small><strong class="num" style="color:#4ade80">${fa(m.correct)}</strong></div>
-            <div class="stat-box" style="border-color:rgba(239,68,68,.4)"><small style="color:#fb7185">غلط ✗</small><strong class="num" style="color:#fb7185">${fa(m.wrong)}</strong></div>
+            <div class="stat-box" style="border-color:color-mix(in srgb,var(--ok) 42%,transparent)"><small style="color:var(--ok-text)">صحیح ✓</small><strong class="num" style="color:var(--ok-text)">${fa(m.correct)}</strong></div>
+            <div class="stat-box" style="border-color:color-mix(in srgb,var(--bad) 42%,transparent)"><small style="color:var(--bad-text)">غلط ✗</small><strong class="num" style="color:var(--bad-text)">${fa(m.wrong)}</strong></div>
             <div class="stat-box"><small>نزده —</small><strong class="num">${fa(m.blank)}</strong></div>
           </div>
 
           <div style="height:12px;border-radius:999px;overflow:hidden;display:flex;background:var(--surface-input);margin-bottom:12px">
-            <div style="width:${(m.correct/denom)*100}%;background:#22c55e"></div>
-            <div style="width:${(m.wrong/denom)*100}%;background:#ef4444"></div>
-            <div style="width:${(m.blank/denom)*100}%;background:#94a3b8"></div>
+            <div style="width:${(m.correct/denom)*100}%;background:var(--ok)"></div>
+            <div style="width:${(m.wrong/denom)*100}%;background:var(--bad)"></div>
+            <div style="width:${(m.blank/denom)*100}%;background:var(--text-3)"></div>
           </div>
 
           <div class="chips">
@@ -3908,7 +5606,7 @@ function renderStatsTab() {
     </div>
 
     ${forgotten.length ? `
-      <div class="card" style="border-color:rgba(245,158,11,.45)">
+      <div class="card" style="border-color:color-mix(in srgb,var(--warn) 45%,transparent)">
         <div class="card-title"><h3>⚠️ درس‌های فراموش‌شده</h3><span class="xs muted">بیش از ۳ روز بدون فعالیت</span></div>
         <div class="chips">
           ${forgotten.map(f => `<button class="chip" style="--cc:${f.cat.color}" onclick="APP.openCatDetail(${f.cat.id})"><i class="dot"></i>${esc(f.cat.name)} <span class="xs muted">(${f.never ? 'اصلاً خوانده نشده' : fa(f.daysAgo) + ' روز'})</span></button>`).join('')}
@@ -3942,7 +5640,7 @@ function renderStatsTab() {
       <div class="card-title"><h3>🏅 سطح، جنگل هفته و دستاوردها</h3><span class="xs muted">سطح ${fa(g.level)} • ${fa(g.xp)} XP</span></div>
       <div class="hbar" style="margin-bottom:10px">
         <span class="lbl">پیشرفت سطح</span>
-        <div class="trk"><i style="width:${g.lvPct}%;background:#22c55e"></i></div>
+        <div class="trk"><i style="width:${g.lvPct}%;background:var(--chart-3)"></i></div>
         <span class="val num">${fa(g.lvPct)}٪</span>
       </div>
       <p class="small" style="margin-bottom:10px">🌲 جنگل این هفته: <b>${'🌳'.repeat(Math.min(forestThisWeek, 12)) || 'هنوز درختی نکاشته‌ای (جلسه +۱۵ دقیقه)'}</b></p>
@@ -4011,7 +5709,7 @@ function renderUsersTab() {
       <div class="grid-3" style="margin-bottom:10px">
         <div class="stat-box"><strong class="num">${fa(allUsers.length)}</strong><small>کاربر ثبت‌نامی</small></div>
         <div class="stat-box"><strong class="num" style="color:var(--accent)">${formatDurationShort(totalCommunitySec)}</strong><small>مجموع کل مطالعه</small></div>
-        <div class="stat-box"><strong class="num" style="color:${p.isPrivate ? '#fbbf24' : '#22c55e'}">${p.isPrivate ? '🔒 خصوصی' : (myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount))}</strong><small>${p.isPrivate ? 'حالت پروفایل تو' : (myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر')}</small></div>
+        <div class="stat-box"><strong class="num" style="color:${p.isPrivate ? 'var(--warn-text)' : 'var(--ok-text)'}">${p.isPrivate ? '🔒 خصوصی' : (myRankIdx >= 0 ? ('#' + fa(myRankIdx + 1)) : fa(onlineNowCount))}</strong><small>${p.isPrivate ? 'حالت پروفایل تو' : (myRankIdx >= 0 ? 'رتبه فعلی تو' : 'آنلاین اخیر')}</small></div>
       </div>
 
       ${top3.length > 0 ? `
@@ -4090,11 +5788,11 @@ function renderUsersTab() {
         </div>
       ` : ''}
       ${(p.syncState === 'needs_backend' || p.syncState === 'needs_token') ? `
-        <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);line-height:1.7">
+        <div class="xs" style="margin-top:10px;padding:9px 11px;border-radius:12px;background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 38%,transparent);line-height:1.7">
           💡 برای ارسال امن پروفایل بدون قرار دادن توکن داخل APK، کد سرویس واسط در پوشه <code>backend/cloudflare-worker</code> باید روی Cloudflare Workers (اسکریپت <b>smart-test-sync-proxy</b>) با توکن <code>GITHUB_SYNC_TOKEN</code> Deploy شده باشد. پروفایل تو محلی ذخیره شده و دریافت جدول رتبه‌بندی فعال است.
         </div>
       ` : ''}
-      ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:#fca5a5">⚠ ${esc(UI.usersError)}</div>` : ''}
+      ${UI.usersError ? `<div class="xs" style="margin-top:8px;color:var(--bad-text)">⚠ ${esc(UI.usersError)}</div>` : ''}
     </div>
 
     <!-- Sort & Search Bar -->
@@ -4152,7 +5850,7 @@ function renderUsersListInner(allUsers) {
               <div class="xs muted" style="margin-top:3px">صفحه این کاربر خصوصی است.</div>
             </div>
             <div style="text-align:left;flex-shrink:0">
-              <div class="xs" style="font-weight:800;color:#fbbf24">🔒 قفل</div>
+              <div class="xs" style="font-weight:800;color:var(--warn-text)">🔒 قفل</div>
               <div class="xs muted">جزئیات ‹</div>
             </div>
           </button>`;
@@ -4308,7 +6006,7 @@ function renderUserDetailView(userId) {
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <b style="font-size:16.5px">${esc(u.displayName)}</b>
             <span class="pill-badge num">رتبه ${fa(rank)}</span>
-            ${studyingLive ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border-color:rgba(16,185,129,0.45)">🔥 در حال مطالعه</span>` : ''}
+            ${studyingLive ? `<span class="badge" style="background:var(--ok-soft);color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 45%,transparent)">🔥 در حال مطالعه</span>` : ''}
           </div>
           ${u.goal ? `<div class="xs sec-text" style="margin-top:3px">🎯 ${esc(u.goal)}</div>` : ''}
           <div class="xs muted" style="margin-top:3px">آخرین بروزرسانی: ${fmtRelTime(u.updatedAt)}</div>
@@ -4468,6 +6166,7 @@ function renderMoreTab() {
   if (UI.moreSub === 'review') return renderReviewView();
   if (UI.moreSub === 'cards') return renderFlashcardsView();
   if (UI.moreSub === 'weeklyReport') return renderWeeklyReportView();
+  if (UI.moreSub === 'themes') return renderThemesGalleryView();
   if (UI.moreSub === 'settings') return renderSettingsView();
   if (UI.moreSub === 'guide') return renderGuideView();
 
@@ -4515,9 +6214,14 @@ function renderMoreTab() {
       <div style="flex:1"><b>گزارش هفتگی PDF و تاریخچه هفته‌ها</b><div class="xs muted">مقایسه رشد مطالعه و درصدها با هفته گذشته + خروجی چاپی</div></div>
       <span class="muted">‹</span>
     </button>
+    <button class="menu-tile" data-testid="more_themes_tile" onclick="APP.openMore('themes')">
+      <div class="menu-ic">🎨</div>
+      <div style="flex:1"><b>گالری تم‌ها (${fa(Object.keys(THEME_REGISTRY).length)} تم اختصاصی)</b><div class="xs muted">گیمینگ و سینمایی، لوکس، تکنولوژی، طبیعت، مینیمال + تم‌های شخصی من</div></div>
+      <span class="pill-badge" style="background:var(--accent-bg);color:var(--accent-text);border:0">جدید</span>
+    </button>
     <button class="menu-tile" onclick="APP.openMore('settings')">
       <div class="menu-ic">⚙️</div>
-      <div style="flex:1"><b>تنظیمات، تم‌ها، یادآور و پشتیبان‌گیری</b><div class="xs muted">نام و لوگو، ۱۶ تم + دلخواه، یادآورهای اندروید، بکاپ JSON</div></div>
+      <div style="flex:1"><b>تنظیمات، ظاهر، یادآور و پشتیبان‌گیری</b><div class="xs muted">نام و لوگو، تنظیمات پیشرفته تم، یادآورهای اندروید، بکاپ JSON</div></div>
       <span class="muted">‹</span>
     </button>
     <button class="menu-tile" onclick="APP.openMore('guide')">
@@ -4771,41 +6475,221 @@ function renderWeeklyReportView() {
   `;
 }
 
-function renderSettingsView() {
-  const s = DB.settings;
-  const custom = s.custom;
-  const BG_PAL = ['#0f172a','#000000','#1e1b4b','#052e16','#3b0a1d','#1c1917','#f8fafc','#fef3c7'];
-  const AC_PAL = ['#38bdf8','#22c55e','#f59e0b','#ef4444','#a855f7','#ec4899','#14b8a6','#2563eb','#facc15','#fb7185'];
+function renderThemeMiniCard(t, opts = {}) {
+  const k = t.id;
+  const activeSavedId = THEME_ENGINE.normalizeId((DB && DB.settings && DB.settings.theme) || DEFAULT_THEME_ID);
+  const previewingId = UI.themePreview ? UI.themePreview.themeId : '';
+  const isActive = activeSavedId === k;
+  const isPreviewing = previewingId === k;
+  const isWide = !!opts.wide;
+  const miniSurface = t.surface || (t.light ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.10)');
+  const miniBorder = t.light ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.20)';
+  const miniInk = t.light ? '#0f172a' : (t.textHighlight || '#f8fafc');
+  const miniBarBg = t.surfaceBar || (t.light ? 'rgba(255,255,255,0.88)' : 'rgba(0,0,0,0.42)');
+  const cp = Array.isArray(t.chartPalette) ? t.chartPalette : [t.accent, t.accent2 || t.accent, t.primary || t.accent, miniInk];
+  const patCss = THEME_PATTERNS[t.pattern] || 'none';
+  const catMeta = THEME_CATEGORIES.find(c => c.id === t.category);
+  const statusChip = isPreviewing
+    ? `<span class="theme-mini-badge" style="background:var(--accent-bg);color:var(--accent-text)">👁 پیش‌نمایش</span>`
+    : isActive
+      ? `<span class="theme-mini-badge" style="background:${t.accentBg || t.accent};color:${t.at || '#ffffff'}">✓ فعال</span>`
+      : (t.badge ? `<span class="theme-mini-badge" style="background:${t.light ? 'rgba(15,23,42,0.10)' : 'rgba(0,0,0,0.48)'};color:${t.light ? '#0f172a' : '#f8fafc'}">${esc(t.badge)}</span>` : '');
 
-  return subHeader('⚙️ تنظیمات برنامه') + `
-    <div class="card">
-      <div class="card-title"><h3>🎨 هویت و ظاهر برنامه</h3></div>
-      <div class="field">
-        <label>نام برنامه</label>
-        <input class="input" value="${esc(s.name)}" oninput="APP.setBrandName(this.value)">
-      </div>
-      <div class="field">
-        <label>لوگوی برنامه</label>
-        <div class="grid-2">
-          <label class="btn btn-soft" style="cursor:pointer">🖼 انتخاب تصویر<input type="file" accept="image/*" hidden onchange="APP.uploadLogo(this)"></label>
-          <button class="btn btn-soft" onclick="APP.resetLogo()">بازگشت به پیش‌فرض</button>
+  return `
+    <div class="theme-card-v2 ${t.featured ? 'featured' : ''} ${isWide ? 'featured-wide' : ''} ${isActive ? 'on' : ''} ${isPreviewing ? 'previewing' : ''}" data-theme-card="${esc(k)}">
+      <div class="theme-mini-canvas" style="background:${t.bg}" onclick="APP.previewTheme('${esc(k)}')" role="button" tabindex="0" aria-label="پیش‌نمایش زنده ${esc(t.name)}">
+        ${patCss !== 'none' ? `<div class="theme-mini-pattern" style="background-image:${patCss};background-size:14px 14px"></div>` : ''}
+        <div class="theme-mini-top" style="background:${miniBarBg};color:${miniInk}">
+          <span class="theme-mini-brand"><i style="background:${t.accentBg || t.accent}"></i>PAG</span>
+          ${statusChip}
+        </div>
+        <div class="theme-mini-stats">
+          <div class="theme-mini-stat" style="background:${miniSurface};border:1px solid ${miniBorder};color:${miniInk}"><b style="color:${cp[0]}">۴:۲۰</b><small>مطالعه</small></div>
+          <div class="theme-mini-stat" style="background:${miniSurface};border:1px solid ${miniBorder};color:${miniInk}"><b style="color:${cp[1]}">۸۶٪</b><small>پیشرفت</small></div>
+          <div class="theme-mini-stat" style="background:${miniSurface};border:1px solid ${miniBorder};color:${miniInk}"><b style="color:${cp[2]}">۱۲</b><small>تست</small></div>
+        </div>
+        <div class="theme-mini-maincard" style="background:${miniSurface};border:1px solid ${miniBorder}">
+          <div class="theme-mini-row">
+            <div class="theme-mini-lines">
+              <span style="width:74%;background:${miniInk}"></span>
+              <span style="width:48%;background:${miniInk};opacity:0.48"></span>
+            </div>
+            <span class="theme-mini-pill" style="background:${t.accentBg || t.accent};color:${t.at || '#ffffff'}">اعمال</span>
+          </div>
+          <div class="theme-mini-prog" style="background:${t.light ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.12)'}">
+            <i style="width:68%;background:${t.accentBg || t.accent}"></i>
+          </div>
         </div>
       </div>
-      <label class="small" style="display:block;font-weight:700;margin:10px 0 7px">انتخاب تم (${fa(Object.keys(THEMES).length)} تم آماده)</label>
-      <div class="swatch-grid">
-        ${Object.keys(THEMES).map(k => {
-          const t = THEMES[k];
-          return `<button class="theme-card-btn ${t.light ? 'lt' : ''} ${s.theme === k ? 'on' : ''}" style="background:${t.bg}" onclick="APP.selectTheme('${k}')"><i style="background:${t.accent}"></i><span>${t.name}</span></button>`;
-        }).join('')}
+      <div class="theme-card-meta">
+        <div class="theme-card-title">
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span>
+          ${t.isPersonal
+            ? `<button class="btn btn-xs btn-danger" style="min-height:26px;padding:2px 7px;font-size:10px" data-testid="theme_delete_${esc(t.personalId)}" onclick="APP.deletePersonalTheme('${esc(t.personalId)}')" aria-label="حذف تم شخصی">🗑</button>`
+            : (isActive ? '<span class="theme-active-tag">✓ فعال</span>' : '')}
+        </div>
+        <div class="row-between" style="gap:6px">
+          <span class="theme-card-cat">${catMeta ? `${catMeta.icon} ${catMeta.label}` : ''} • ${t.light ? 'روشن' : 'تیره'}</span>
+          <div class="theme-mini-palette" aria-hidden="true">
+            <i style="background:${t.solid}"></i>
+            <i style="background:${t.accent}"></i>
+            <i style="background:${t.accent2 || t.primary || t.accent}"></i>
+          </div>
+        </div>
+        <div class="theme-card-desc">${esc(t.desc || '')}</div>
+      </div>
+      <div class="theme-card-actions">
+        <button class="btn btn-xs btn-soft" data-testid="theme_preview_${esc(k)}" onclick="APP.previewTheme('${esc(k)}')">👁 پیش‌نمایش</button>
+        <button class="btn btn-xs ${isActive ? 'btn-soft' : 'btn-primary'}" data-testid="theme_apply_${esc(k)}" onclick="APP.selectTheme('${esc(k)}')">${isActive ? '✓ فعال است' : 'انتخاب تم'}</button>
+      </div>
+    </div>`;
+}
+
+function renderAdvAppearanceStudio(compact = false) {
+  const s = DB.settings;
+  const custom = s.custom || { bg: '#0f172a', accent: '#38bdf8', light: false };
+  const appCfg = normalizeAppearance(s.appearance || DEFAULT_APPEARANCE);
+  const BG_PAL = ['#0f172a','#000000','#1e1b4b','#052e16','#3b0a1d','#1c1917','#f8fafc','#fef3c7'];
+  const AC_PAL = ['#38bdf8','#ff3ea5','#00f5d4','#22c55e','#f59e0b','#ef4444','#a855f7','#d4af37','#14b8a6','#2563eb'];
+
+  return `
+    <div class="adv-theme-panel">
+      <div class="row-between" style="margin-bottom:10px;gap:6px;flex-wrap:wrap">
+        <b class="small">🛠 استودیوی شخصی‌سازی پیشرفته ظاهر</b>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-xs btn-soft" data-testid="theme_reset_overrides_btn" onclick="APP.resetPersonalOverrides()">↺ بازنشانی تنظیمات</button>
+          <button class="btn btn-xs btn-soft" data-testid="theme_reset_default_btn" onclick="APP.resetThemeDefaults()">پیش‌فرض</button>
+        </div>
       </div>
 
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-soft)">
-        <b class="small" style="display:block;margin-bottom:8px">✨ ساخت تم دلخواه</b>
+      <div class="field">
+        <label>حالت روشنایی برنامه (Light / Dark)</label>
+        <div class="grid-3">
+          ${[['auto','🔄 خودکار تم'],['dark','🌙 تیره'],['light','☀️ روشن']].map(([mk, ml]) =>
+            `<button class="btn btn-xs ${appCfg.mode === mk ? 'btn-primary' : 'btn-soft'}" data-testid="adv_mode_${mk}" onclick="APP.setAppearance('mode','${mk}')">${ml}</button>`
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="field">
+        <label>رنگ تاکیدی سفارشی (Accent)</label>
+        <div class="chips" style="align-items:center">
+          <button class="btn btn-xs ${!appCfg.accentOverride ? 'btn-primary' : 'btn-soft'}" onclick="APP.setAppearance('accentOverride','')">اصلی تم</button>
+          ${['#38bdf8','#ff3ea5','#00f5d4','#22c55e','#f59e0b','#d4af37','#a855f7','#ef4444'].map(c =>
+            `<button class="cdot ${appCfg.accentOverride === c ? 'sel' : ''}" style="background:${c};width:26px;height:26px" onclick="APP.setAppearance('accentOverride','${c}')" aria-label="رنگ تاکیدی ${c}"></button>`
+          ).join('')}
+          <input type="color" aria-label="انتخاب رنگ تاکیدی دلخواه" value="${esc(appCfg.accentOverride || '#38bdf8')}" onchange="APP.setAppearance('accentOverride', this.value)" style="width:34px;height:30px;border:0;background:transparent;cursor:pointer">
+        </div>
+      </div>
+
+      <div class="field">
+        <label>رنگ اصلی ثانویه (Primary)</label>
+        <div class="chips" style="align-items:center">
+          <button class="btn btn-xs ${!appCfg.primaryOverride ? 'btn-primary' : 'btn-soft'}" onclick="APP.setAppearance('primaryOverride','')">اصلی تم</button>
+          ${['#2563eb','#60a5fa','#e5c15d','#34d399','#fb923c','#c084fc','#f43f5e'].map(c =>
+            `<button class="cdot ${appCfg.primaryOverride === c ? 'sel' : ''}" style="background:${c};width:26px;height:26px" onclick="APP.setAppearance('primaryOverride','${c}')" aria-label="رنگ اصلی ${c}"></button>`
+          ).join('')}
+          <input type="color" aria-label="انتخاب رنگ اصلی دلخواه" value="${esc(appCfg.primaryOverride || '#2563eb')}" onchange="APP.setAppearance('primaryOverride', this.value)" style="width:34px;height:30px;border:0;background:transparent;cursor:pointer">
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>رنگ پس‌زمینه دلخواه</label>
+          <div class="chips" style="align-items:center">
+            <button class="btn btn-xs ${!appCfg.bgOverride ? 'btn-primary' : 'btn-soft'}" onclick="APP.setAppearance('bgOverride','')">تم</button>
+            <input type="color" data-testid="adv_bg_color" aria-label="انتخاب رنگ پس‌زمینه" value="${esc(appCfg.bgOverride || '#040a1a')}" onchange="APP.setAppearance('bgOverride', this.value)" style="width:34px;height:30px;border:0;background:transparent;cursor:pointer">
+          </div>
+        </div>
+        <div class="field">
+          <label>رنگ کارت‌ها دلخواه</label>
+          <div class="chips" style="align-items:center">
+            <button class="btn btn-xs ${!appCfg.surfaceOverride ? 'btn-primary' : 'btn-soft'}" onclick="APP.setAppearance('surfaceOverride','')">تم</button>
+            <input type="color" data-testid="adv_surface_color" aria-label="انتخاب رنگ کارت‌ها" value="${esc(appCfg.surfaceOverride || '#0c1c40')}" onchange="APP.setAppearance('surfaceOverride', this.value)" style="width:34px;height:30px;border:0;background:transparent;cursor:pointer">
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>شدت گرادیان پس‌زمینه</label>
+        <div class="chips">
+          ${[['none','بدون گرادیان'],['soft','ملایم'],['balanced','متعادل'],['vivid','پرانرژی']].map(([gk, gl]) =>
+            `<button class="chip ${appCfg.gradientLevel === gk ? 'on' : ''}" data-testid="adv_gradient_${gk}" onclick="APP.setAppearance('gradientLevel','${gk}')">${gl}</button>`
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>شدت رنگ و درخشش</label>
+          <div class="grid-3">
+            ${[['soft','ملایم'],['balanced','متعادل'],['vivid','پرانرژی']].map(([ik, il]) =>
+              `<button class="btn btn-xs ${appCfg.intensity === ik ? 'btn-primary' : 'btn-soft'}" data-testid="adv_intensity_${ik}" onclick="APP.setAppearance('intensity','${ik}')">${il}</button>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="field">
+          <label>گردی گوشه‌ها</label>
+          <div class="grid-3">
+            ${[['compact','جمع‌وجور'],['default','متعادل'],['pill','گرد']].map(([rk, rl]) =>
+              `<button class="btn btn-xs ${appCfg.radius === rk ? 'btn-primary' : 'btn-soft'}" data-testid="adv_radius_${rk}" onclick="APP.setAppearance('radius','${rk}')">${rl}</button>`
+            ).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>سبک کارت‌ها (Card Style)</label>
+        <div class="chips">
+          ${[['auto','پیش‌فرض تم'],['glass','شیشه‌ای'],['elevated','برجسته'],['bordered','خط‌دار'],['matte','مات'],['solid','تخت'],['sharp','تیز و مدرن'],['blocky','بلوکی']].map(([sk, sl]) =>
+            `<button class="chip ${appCfg.cardStyle === sk ? 'on' : ''}" data-testid="adv_card_${sk}" onclick="APP.setAppearance('cardStyle','${sk}')">${sl}</button>`
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="field">
+        <label>شدت سایه (Shadow)</label>
+        <div class="chips">
+          ${[['auto','خودکار'],['none','بدون سایه'],['soft','ملایم'],['normal','استاندارد'],['deep','عمیق']].map(([sk, sl]) =>
+            `<button class="chip ${appCfg.shadowLevel === sk ? 'on' : ''}" data-testid="adv_shadow_${sk}" onclick="APP.setAppearance('shadowLevel','${sk}')">${sl}</button>`
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="row-between" style="padding:8px 0;border-top:1px solid var(--border-soft)">
+        <span class="small" style="font-weight:700">✨ انیمیشن‌های زنده تم</span>
+        <label class="sw-wrap"><input type="checkbox" data-testid="adv_anim_toggle" ${appCfg.animations ? 'checked' : ''} onchange="APP.setAppearance('animations', this.checked)"><span class="sw-track"></span></label>
+      </div>
+      ${appCfg.animations ? `
+        <div class="field" style="margin-top:4px">
+          <label>سرعت انیمیشن‌ها</label>
+          <div class="grid-3">
+            ${[['slow','آرام'],['normal','معمولی'],['fast','پویا']].map(([sk, sl]) =>
+              `<button class="btn btn-xs ${appCfg.animSpeed === sk ? 'btn-primary' : 'btn-soft'}" data-testid="adv_speed_${sk}" onclick="APP.setAppearance('animSpeed','${sk}')">${sl}</button>`
+            ).join('')}
+          </div>
+        </div>
+      ` : ''}
+      <div class="row-between" style="padding:8px 0;margin-bottom:10px;border-bottom:1px solid var(--border-soft)">
+        <span class="small" style="font-weight:700">🌌 بافت و هاله‌های گرافیکی پس‌زمینه</span>
+        <label class="sw-wrap"><input type="checkbox" data-testid="adv_effects_toggle" ${appCfg.effects ? 'checked' : ''} onchange="APP.setAppearance('effects', this.checked)"><span class="sw-track"></span></label>
+      </div>
+
+      <div class="card" style="padding:10px 12px;margin-bottom:10px;background:var(--surface-input)">
+        <b class="small" style="display:block;margin-bottom:6px">⭐ ذخیره تنظیمات فعلی به‌عنوان «تم شخصی»</b>
+        <div class="row" style="gap:8px">
+          <input id="personalThemeNameIn" class="input" maxlength="36" placeholder="مثلاً: تم امتحانات شبانه" style="flex:1">
+          <button class="btn btn-sm btn-primary" data-testid="save_personal_theme_btn" onclick="APP.savePersonalTheme()">ذخیره</button>
+        </div>
+      </div>
+
+      ${!compact ? `
+        <b class="small" style="display:block;margin-bottom:8px">🎨 ساخت تم کاملاً دلخواه</b>
         <label class="xs muted" style="display:block;margin-bottom:5px">رنگ پس‌زمینه</label>
         <div class="chips" style="margin-bottom:8px">
           ${BG_PAL.map(c => `<button class="cdot ${custom.bg === c ? 'sel' : ''}" style="background:${c}" onclick="APP.setCustomTheme('bg','${c}')"></button>`).join('')}
         </div>
-        <label class="xs muted" style="display:block;margin-bottom:5px">رنگ اصلی (دکمه‌ها و نمودارها)</label>
+        <label class="xs muted" style="display:block;margin-bottom:5px">رنگ اصلی تم دلخواه</label>
         <div class="chips" style="margin-bottom:10px">
           ${AC_PAL.map(c => `<button class="cdot ${custom.accent === c ? 'sel' : ''}" style="background:${c}" onclick="APP.setCustomTheme('accent','${c}')"></button>`).join('')}
         </div>
@@ -4813,8 +6697,140 @@ function renderSettingsView() {
           <span class="small">متن تیره (مخصوص پس‌زمینه روشن)</span>
           <label class="sw-wrap"><input type="checkbox" ${custom.light ? 'checked' : ''} onchange="APP.setCustomTheme('light', this.checked)"><span class="sw-track"></span></label>
         </div>
-        <button class="btn btn-sm btn-primary btn-full" onclick="APP.selectTheme('custom')">اعمال تم دلخواه</button>
+        <button class="btn btn-sm btn-primary btn-full" onclick="APP.selectTheme('custom')">✓ اعمال تم دلخواه</button>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderThemesGalleryView() {
+  const activeSavedId = THEME_ENGINE.normalizeId(DB.settings.theme || DEFAULT_THEME_ID);
+  const activeSpec = THEME_ENGINE.getBaseThemeEntry(activeSavedId);
+  const totalCount = Object.keys(THEME_REGISTRY).length;
+  const personalThemes = THEME_ENGINE.getPersonalThemes();
+  const recentIds = Array.isArray(DB.settings.recentThemes) ? DB.settings.recentThemes.slice(0, 6) : [];
+  const cat = UI.themeFilter || 'all';
+  const tone = UI.themeTone || 'all';
+  const search = UI.themeSearch || '';
+  const sort = UI.themeSort || 'featured';
+  const items = THEME_ENGINE.filterGallery({ category: cat, tone, search, sort });
+  const catCount = cid => {
+    if (cid === 'all') return totalCount + personalThemes.length;
+    if (cid === 'featured') return FEATURED_THEME_IDS.length;
+    if (cid === 'personal') return personalThemes.length;
+    return Object.values(THEME_REGISTRY).filter(x => x.category === cid).length;
+  };
+  const recentEntries = recentIds
+    .map(rid => THEME_ENGINE.getBaseThemeEntry(rid))
+    .filter(e => e && e.name);
+
+  return subHeader('🎨 گالری تم‌ها', `<span class="badge num">${fa(totalCount)} تم</span>`, "APP.openMore('hub')") + `
+    <div class="theme-gallery-hero">
+      <div class="row-between" style="gap:10px;align-items:flex-start">
+        <div style="min-width:0;flex:1">
+          <span class="section-eyebrow">ULTIMATE PREMIUM THEME ENGINE</span>
+          <b style="display:block;font-size:17px;margin-top:2px">هویت بصری PAG Smart Sheet</b>
+          <p class="xs sec-text" style="margin-top:5px;line-height:1.75">
+            تم فعال: <b>${esc(activeSpec.name)}</b> • ${fa(totalCount)} تم اختصاصی در ۵ دسته‌بندی${personalThemes.length ? ` + ${fa(personalThemes.length)} تم شخصی` : ''}.
+          </p>
+        </div>
+        <button class="btn btn-xs btn-soft" data-testid="gallery_adv_toggle_btn" onclick="APP.toggleAdvAppearance()">
+          ${UI.advAppearanceOpen ? '▲ بستن استودیو' : '🛠 شخصی‌سازی'}
+        </button>
       </div>
+      ${UI.advAppearanceOpen ? renderAdvAppearanceStudio(false) : ''}
+    </div>
+
+    ${recentEntries.length ? `
+      <div style="margin-bottom:6px">
+        <div class="xs muted" style="font-weight:800;margin-bottom:6px">🕒 اخیراً استفاده‌شده</div>
+        <div class="theme-recent-row" data-testid="theme_recent_strip">
+          ${recentEntries.map(rt =>
+            `<button class="theme-recent-pill" onclick="APP.previewTheme('${esc(rt.id)}')"><i style="background:${rt.accentBg || rt.accent}"></i>${esc(rt.name)}</button>`
+          ).join('')}
+        </div>
+      </div>
+    ` : ''}
+
+    <div class="theme-search-row">
+      <input class="input" data-testid="theme_search_input" placeholder="🔍 جستجوی تم (مثلاً Midnight، GTA، پلاتینیوم، آلپاین)..." value="${esc(search)}" oninput="APP.setThemeSearch(this.value)" style="flex:1">
+      ${search ? `<button class="btn btn-xs btn-soft" onclick="APP.setThemeSearch('')">✕</button>` : ''}
+    </div>
+
+    <div class="chips" style="margin-bottom:10px">
+      ${[['all','همه حالت‌ها'],['dark','🌙 تیره'],['light','☀️ روشن']].map(([tk, tl]) =>
+        `<button class="chip ${tone === tk ? 'on' : ''}" data-testid="theme_tone_${tk}" onclick="APP.setThemeTone('${tk}')">${tl}</button>`
+      ).join('')}
+    </div>
+
+    <div class="theme-cat-tabs" role="tablist" aria-label="دسته‌بندی تم‌ها">
+      ${THEME_CATEGORIES.map(c =>
+        `<button class="chip ${cat === c.id ? 'on' : ''}" role="tab" aria-selected="${cat === c.id}" data-testid="theme_filter_${c.id}" onclick="APP.setThemeFilter('${c.id}')">${c.icon} ${c.label} <span class="xs num" style="opacity:.75">(${fa(catCount(c.id))})</span></button>`
+      ).join('')}
+    </div>
+
+    <div class="row-between" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+      <div class="chips">
+        ${[['featured','پیشنهادی'],['alpha','الفبا'],['dark','تیره اول'],['light','روشن اول']].map(([sk, sl]) =>
+          `<button class="btn btn-xs ${sort === sk ? 'btn-primary' : 'btn-soft'}" data-testid="theme_sort_${sk}" onclick="APP.setThemeSort('${sk}')">${sl}</button>`
+        ).join('')}
+      </div>
+      <span class="xs muted num">${fa(items.length)} نتیجه</span>
+    </div>
+
+    ${items.length
+      ? `<div class="theme-cards-grid">
+          ${items.map((t, idx) => renderThemeMiniCard(t, { wide: cat === 'featured' && idx === 0 && !search })).join('')}
+        </div>`
+      : `<div class="empty-box">${cat === 'personal' ? 'هنوز تم شخصی ذخیره نکرده‌ای. از دکمه «شخصی‌سازی» بالای صفحه ترکیب دلخواهت را بساز و ذخیره کن!' : 'تمی با این فیلتر یا جستجو پیدا نشد.'}</div>`}
+  `;
+}
+
+function renderSettingsView() {
+  const s = DB.settings;
+  const activeSavedId = THEME_ENGINE.normalizeId(s.theme || DEFAULT_THEME_ID);
+  const activeSpec = THEME_ENGINE.getBaseThemeEntry(activeSavedId);
+  const totalCount = Object.keys(THEME_REGISTRY).length;
+  const featuredList = FEATURED_THEME_IDS.map(id => ({ id, ...THEME_REGISTRY[id] }));
+
+  return subHeader('⚙️ تنظیمات برنامه') + `
+    <div class="card">
+      <div class="card-title"><h3>🏷 هویت برنامه (نام و لوگو)</h3></div>
+      <div class="field">
+        <label>نام برنامه</label>
+        <input class="input" value="${esc(s.name)}" oninput="APP.setBrandName(this.value)">
+      </div>
+      <div class="field" style="margin-bottom:0">
+        <label>لوگوی برنامه</label>
+        <div class="grid-2">
+          <label class="btn btn-soft" style="cursor:pointer">🖼 انتخاب تصویر<input type="file" accept="image/*" hidden onchange="APP.uploadLogo(this)"></label>
+          <button class="btn btn-soft" onclick="APP.resetLogo()">بازگشت به پیش‌فرض</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="themeAppearanceSection">
+      <div class="card-title">
+        <h3>🎨 ظاهر و تم برنامه</h3>
+        <span class="badge num">${fa(totalCount)} تم حرفه‌ای</span>
+      </div>
+      <p class="xs sec-text" style="margin-bottom:10px;line-height:1.7">
+        تم فعال: <b>${esc(activeSpec.name)}</b> • پیش‌نمایش زنده روی کل برنامه، انیمیشن‌های سبک و استودیوی شخصی‌سازی پیشرفته.
+      </p>
+
+      <div class="theme-cards-grid" style="margin-bottom:12px">
+        ${featuredList.slice(0, 4).map(t => renderThemeMiniCard(t)).join('')}
+      </div>
+
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" style="flex:1;min-width:170px" data-testid="open_theme_gallery_btn" onclick="APP.openMore('themes')">🎨 ورود به گالری تم‌ها (${fa(totalCount)} تم)</button>
+        <button class="btn btn-sm btn-soft" data-testid="theme_reset_default_btn" onclick="APP.resetThemeDefaults()">↺ پیش‌فرض</button>
+        <button class="btn btn-sm ${UI.advAppearanceOpen ? 'btn-primary' : 'btn-soft'}" style="width:100%" data-testid="theme_adv_toggle_btn" onclick="APP.toggleAdvAppearance()">
+          ${UI.advAppearanceOpen ? '▲ بستن تنظیمات پیشرفته ظاهر' : '🛠 تنظیمات پیشرفته ظاهر و تم‌های شخصی'}
+        </button>
+      </div>
+
+      ${UI.advAppearanceOpen ? renderAdvAppearanceStudio(false) : ''}
     </div>
 
     <div class="card">
@@ -4896,7 +6912,7 @@ function renderSettingsView() {
                ${UI.updateInfo.expectedSha256 ? `<div class="muted num" style="margin-top:2px;word-break:break-all;font-size:10.5px">🔐 SHA-256: ${esc(UI.updateInfo.expectedSha256)}</div>` : ''}
                <button class="btn btn-sm btn-primary btn-full" style="margin-top:8px" onclick="APP.downloadUpdate()">⬇️ دانلود و نصب آپدیت (بدون حذف اطلاعات)</button>`
             : `<div>✅ برنامه تو به‌روز است! آخرین نسخه منتشرشده: <b>${esc(UI.updateInfo.latestTag || ('v' + UI.updateInfo.currentVersion))}</b></div>`
-          ) : `<div style="color:#fca5a5">⚠ ${esc(UI.updateInfo.error || 'بررسی نسخه جدید ناموفق بود')}</div>`}
+          ) : `<div style="color:var(--bad-text)">⚠ ${esc(UI.updateInfo.error || 'بررسی نسخه جدید ناموفق بود')}</div>`}
         </div>
       ` : ''}
     </div>
@@ -4920,6 +6936,119 @@ function renderGuideView() {
 }
 
 /* ==================== MASTER RENDER ==================== */
+function renderFullscreenThemePreview() {
+  const fsHost = $('#themeFullscreenHost');
+  if (!fsHost) return;
+  const pv = UI.themePreview;
+  if (!pv || !pv.fullscreen) {
+    fsHost.innerHTML = '';
+    return;
+  }
+  const entry = THEME_ENGINE.getBaseThemeEntry(pv.themeId);
+  const spec = THEME_ENGINE.resolveThemeSpec(pv.themeId, pv.appearance, pv.custom);
+  const cp = Array.isArray(spec.chartPalette) ? spec.chartPalette : [spec.accent, spec.accent2, 'var(--ok)', 'var(--warn)'];
+  fsHost.innerHTML = `
+    <div class="theme-fs-overlay" data-testid="theme_fullscreen_preview" role="dialog" aria-modal="true" aria-label="پیش‌نمایش تمام‌صفحه تم ${esc(entry.name)}">
+      <div class="theme-fs-topbar">
+        <div style="min-width:0;flex:1">
+          <div class="small" style="font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👁 پیش‌نمایش تمام‌صفحه: ${esc(entry.name)}</div>
+          <div class="xs muted">${esc(entry.desc || '')}</div>
+        </div>
+        <button class="btn btn-xs btn-soft" data-testid="theme_preview_browse_btn" onclick="APP.toggleThemeFullscreenPreview(false)">بررسی کل برنامه</button>
+      </div>
+      <div class="theme-fs-scroll">
+        <div class="card-hero">
+          <div class="row-between" style="margin-bottom:10px">
+            <div>
+              <span class="section-eyebrow">PAG SMART SHEET</span>
+              <b style="font-size:18px;display:block">نمونه داشبورد امروز</b>
+              <div class="xs sec-text">پیش‌نمایش واقعی بدون تغییر تنظیمات ذخیره‌شده</div>
+            </div>
+            <span class="pill-badge" style="background:var(--accent-bg);color:var(--accent-text);border:0">${spec.light ? '☀️ روشن' : '🌙 تیره'}</span>
+          </div>
+          <div class="grid-3">
+            <div class="stat-box"><strong class="num" style="color:${cp[0]}">۴:۲۰</strong><small>مطالعه امروز</small></div>
+            <div class="stat-box"><strong class="num" style="color:${cp[1]}">۸۶٪</strong><small>هدف روزانه</small></div>
+            <div class="stat-box"><strong class="num" style="color:${cp[2]}">۴۸</strong><small>تست ثبت‌شده</small></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><h3>📈 نمونه نمودار هفته</h3><span class="badge num">${fa(4)} رنگ هماهنگ</span></div>
+          ${svgLineChart([7200, 10800, 9000, 14400, 12600, 15600, 11400], ['ش','ی','د','س','چ','پ','ج'], null, 'dur', 'lgPreview')}
+        </div>
+
+        <div class="card">
+          <div class="card-title"><h3>📅 نمونه برنامه روزانه</h3><span class="xs muted">۳ فعالیت</span></div>
+          <div class="task-row done"><div class="chk">✓</div><div class="task-tx"><b>فیزیک — دینامیک</b><small>۰۸:۰۰ تا ۰۹:۳۰ • ۱ ساعت و ۳۰ دقیقه</small></div><span class="badge" style="color:var(--ok-text)">تکمیل</span></div>
+          <div class="task-row"><div class="chk"></div><div class="task-tx"><b>ریاضی — مشتق و کاربرد</b><small>۱۰:۰۰ تا ۱۱:۳۰ • در حال اجرا</small></div><span class="badge" style="color:var(--accent)">فعال</span></div>
+          <div class="task-row"><div class="chk"></div><div class="task-tx"><b>شیمی — مرور تست‌های سخت</b><small>۱۶:۰۰ تا ۱۷:۰۰ • برنامه‌ریزی‌شده</small></div><span class="badge">منتظر</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><h3>🎛 دکمه‌ها، فرم و اعلان‌ها</h3></div>
+          <div class="grid-2" style="margin-bottom:10px">
+            <button class="btn btn-sm btn-primary">دکمه اصلی</button>
+            <button class="btn btn-sm btn-soft">دکمه فرعی</button>
+          </div>
+          <input class="input" style="margin-bottom:10px" value="نمونه فیلد ورودی متن" readonly>
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">
+            <span class="pill-badge" style="background:var(--ok-soft);color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 40%,transparent)">✓ ذخیره موفق</span>
+            <span class="pill-badge" style="background:var(--warn-soft);color:var(--warn-text);border-color:color-mix(in srgb,var(--warn) 40%,transparent)">⚠ هشدار</span>
+            <span class="pill-badge" style="background:var(--bad-soft);color:var(--bad-text);border-color:color-mix(in srgb,var(--bad) 40%,transparent)">✗ خطا</span>
+          </div>
+          <div class="theme-mini-palette" style="gap:6px">
+            <i style="width:20px;height:20px;background:${spec.solid}"></i>
+            <i style="width:20px;height:20px;background:${spec.primary}"></i>
+            <i style="width:20px;height:20px;background:${spec.accent}"></i>
+            <i style="width:20px;height:20px;background:${spec.accent2}"></i>
+            ${cp.map(c => `<i style="width:16px;height:16px;background:${c}"></i>`).join('')}
+          </div>
+        </div>
+
+        <div class="theme-fs-nav">
+          <div class="on">🏠 امروز</div>
+          <div>📅 برنامه</div>
+          <div>📈 آمار</div>
+          <div>⚙️ بیشتر</div>
+        </div>
+      </div>
+      <div class="theme-fs-footer">
+        <div class="theme-fs-footer-in">
+          <button class="btn btn-soft" style="flex:1" data-testid="theme_preview_fs_cancel_btn" onclick="APP.cancelThemePreview()">↩ بازگشت</button>
+          <button class="btn btn-primary" style="flex:1.4" data-testid="theme_preview_fs_apply_btn" onclick="APP.commitThemePreview()">✓ اعمال تم</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function updateThemePreviewBar() {
+  renderFullscreenThemePreview();
+  const host = $('#themePreviewHost');
+  if (!host) return;
+  const pv = UI.themePreview;
+  if (!pv || pv.fullscreen) {
+    host.innerHTML = '';
+    return;
+  }
+  const entry = THEME_ENGINE.getBaseThemeEntry(pv.themeId);
+  const label = entry ? entry.name : 'تم دلخواه';
+  host.innerHTML = `
+    <div class="theme-preview-bar" role="status" aria-live="polite">
+      <div style="min-width:0;flex:1">
+        <div class="small" style="font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👁 پیش‌نمایش زنده: ${esc(label)}</div>
+        <div class="xs muted">تمام صفحات را بررسی کن و سپس اعمال یا بازگشت را بزن</div>
+      </div>
+      <div class="row" style="gap:6px;flex-shrink:0">
+        <button class="btn btn-xs btn-soft" onclick="APP.toggleThemeFullscreenPreview(true)">⛶</button>
+        <button class="btn btn-xs btn-primary" data-testid="theme_preview_apply_btn" onclick="APP.commitThemePreview()">✓ اعمال تم</button>
+        <button class="btn btn-xs btn-soft" data-testid="theme_preview_cancel_btn" onclick="APP.cancelThemePreview()">↩ بازگشت</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderAll(preserveScroll=false) {
   const prevY = window.scrollY;
   const main = $('#appMain');
@@ -4941,6 +7070,7 @@ function renderAll(preserveScroll=false) {
   else html = renderMoreTab();
 
   main.innerHTML = html;
+  updateThemePreviewBar();
   if (preserveScroll) window.scrollTo({ top: prevY, behavior: 'instant' });
   else window.scrollTo({ top: 0, behavior: 'instant' });
 
@@ -5807,7 +7937,7 @@ window.APP = {
       <button onclick="APP.setDiff(${q}, 'very')"><i class="pop-dot" style="background:#ef4444"></i>دشوار (قرمز)</button>
       <button onclick="APP.setDiff(${q}, 'hard')"><i class="pop-dot" style="background:#f97316"></i>سخت (نارنجی)</button>
       <button onclick="APP.setDiff(${q}, 'flag')"><i class="pop-dot" style="background:#eab308"></i>علامت‌گذاری ساده</button>
-      ${(lv || fl) ? `<button style="color:#fca5a5" onclick="APP.setDiff(${q}, '')">✕ حذف نشانه</button>` : ''}
+      ${(lv || fl) ? `<button style="color:var(--bad-text)" onclick="APP.setDiff(${q}, '')">✕ حذف نشانه</button>` : ''}
     `;
     document.body.appendChild(menu);
     const mh = menu.offsetHeight || 160;
@@ -6148,9 +8278,100 @@ window.APP = {
     reader.readAsDataURL(file);
   },
   resetLogo() { DB.settings.logo = ''; saveDB(); applyBrand(); toast('لوگو به حالت پیش‌فرض برگشت', ''); },
-  selectTheme(id) { buildThemeCSS(); applyTheme(id); renderAll(true); },
+  selectTheme(id) {
+    buildThemeCSS();
+    const spec = applyTheme(id);
+    renderAll(true);
+    toast(`تم «${(spec && spec.name) || 'دلخواه'}» اعمال شد ✓`, 'ok');
+  },
+  previewTheme(id, opts) {
+    THEME_ENGINE.startPreview(id, opts);
+  },
+  toggleThemeFullscreenPreview(on) {
+    THEME_ENGINE.toggleFullscreenPreview(on);
+  },
+  commitThemePreview() {
+    THEME_ENGINE.commitPreview();
+  },
+  cancelThemePreview() {
+    THEME_ENGINE.cancelPreview(false);
+  },
+  setThemeFilter(f) {
+    UI.themeFilter = f || 'all';
+    renderAll(true);
+  },
+  setThemeTone(t) {
+    UI.themeTone = (t === 'dark' || t === 'light') ? t : 'all';
+    renderAll(true);
+  },
+  setThemeSearch(v) {
+    UI.themeSearch = String(v || '');
+    const active = document.activeElement;
+    const caret = active && active.dataset && active.dataset.testid === 'theme_search_input' ? active.selectionStart : null;
+    renderAll(true);
+    if (caret !== null) {
+      const el = document.querySelector('[data-testid="theme_search_input"]');
+      if (el) {
+        el.focus();
+        try { el.setSelectionRange(caret, caret); } catch(e) {}
+      }
+    }
+  },
+  setThemeSort(s) {
+    UI.themeSort = s || 'featured';
+    renderAll(true);
+  },
+  savePersonalTheme() {
+    const inp = $('#personalThemeNameIn');
+    const name = inp ? inp.value.trim() : '';
+    if (!name) { toast('لطفاً یک نام برای تم شخصی وارد کن', 'warn'); return; }
+    const item = THEME_ENGINE.savePersonalTheme(name);
+    if (item) {
+      renderAll(true);
+      toast(`تم شخصی «${item.name}» ذخیره و اعمال شد ⭐`, 'ok');
+    }
+  },
+  deletePersonalTheme(personalId) {
+    if (THEME_ENGINE.deletePersonalTheme(personalId)) {
+      renderAll(true);
+      toast('تم شخصی حذف شد', '');
+    }
+  },
+  toggleAdvAppearance() {
+    UI.advAppearanceOpen = !UI.advAppearanceOpen;
+    renderAll(true);
+  },
+  setAppearance(field, val) {
+    const next = normalizeAppearance({ ...(DB.settings.appearance || DEFAULT_APPEARANCE), [field]: val });
+    DB.settings.appearance = next;
+    DB.settings.appearanceUpdatedAt = Date.now();
+    if (UI.themePreview) UI.themePreview.appearance = { ...next };
+    buildThemeCSS();
+    THEME_ENGINE.applyVisuals(UI.themePreview ? UI.themePreview.themeId : (DB.settings.theme || DEFAULT_THEME_ID), next);
+    saveDB();
+    renderAll(true);
+  },
+  resetPersonalOverrides() {
+    DB.settings.appearance = { ...DEFAULT_APPEARANCE };
+    DB.settings.appearanceUpdatedAt = Date.now();
+    if (UI.themePreview) UI.themePreview.appearance = { ...DEFAULT_APPEARANCE };
+    buildThemeCSS();
+    THEME_ENGINE.applyVisuals(UI.themePreview ? UI.themePreview.themeId : (DB.settings.theme || DEFAULT_THEME_ID), DEFAULT_APPEARANCE);
+    saveDB();
+    renderAll(true);
+    toast('تنظیمات شخصی‌سازی بازنشانی شد ✓', 'ok');
+  },
+  resetThemeDefaults() {
+    UI.themePreview = null;
+    DB.settings.appearance = { ...DEFAULT_APPEARANCE };
+    buildThemeCSS();
+    applyTheme(DEFAULT_THEME_ID);
+    renderAll(true);
+    toast('ظاهر برنامه به تم پیش‌فرض «Midnight Blue» بازگشت ✓', 'ok');
+  },
   setCustomTheme(field, val) {
-    DB.settings.custom[field] = val;
+    DB.settings.custom = { ...(DB.settings.custom || { bg:'#0f172a', accent:'#38bdf8', light:false }), [field]: val };
+    DB.settings.appearanceUpdatedAt = Date.now();
     buildThemeCSS();
     applyTheme('custom');
     renderAll(true);
@@ -6410,6 +8631,7 @@ window.NATIVE = {
 
 window.handleAndroidBack = function() {
   if ($('#diffPop')) { closePopMenu(); return true; }
+  if (UI.themePreview && UI.themePreview.fullscreen) { APP.cancelThemePreview(); return true; }
   if ($('#modalBg').classList.contains('on')) { closeModal(); return true; }
   if ($('#drawer').classList.contains('on')) { APP.closeDrawer(); return true; }
   if (UI.tab === 'users' && UI.usersSub === 'detail') { APP.backToUsersList(); return true; }
@@ -6480,7 +8702,7 @@ document.addEventListener('keydown', e => {
 
 /* ==================== BOOTSTRAP ==================== */
 buildThemeCSS();
-applyTheme(DB.settings.theme || 'midnight');
+applyTheme(DB.settings.theme || DEFAULT_THEME_ID, { skipStamp: true, skipSave: true });
 applyBrand();
 renderAll(false);
 NB.requestNotif();
@@ -6505,7 +8727,7 @@ setTimeout(() => {
           abCall('dbPut', DB_KEY, raw);
           try { localStorage.setItem(DB_KEY, raw); } catch(e) {}
           buildThemeCSS();
-          applyTheme(DB.settings.theme || 'midnight');
+          applyTheme(DB.settings.theme || DEFAULT_THEME_ID, { skipStamp: true, skipSave: true });
           applyBrand();
           NB.applyReminders();
           NB.syncTimer();
