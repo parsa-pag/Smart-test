@@ -132,7 +132,23 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 365 \
               -dname "CN=Android Debug,O=Android,C=US" -noprompt >/dev/null 2>&1
           fi
-          gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          # Retry once for transient Maven/Google Maven transport failures. A real test failure
+          # still fails the workflow after the retry; tests are never skipped or ignored.
+          BUILD_OK=0
+          for attempt in 1 2; do
+            if gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              echo "Gradle test/build attempt failed; retrying once after a short delay..."
+              sleep 20
+            fi
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
+            echo "Android unit tests/debug build failed after retry."
+            exit 1
+          fi
           # Remove debug.keystore immediately so Release builds can NEVER fall back to debug signing
           rm -f "${GITHUB_WORKSPACE}/debug.keystore"
 
