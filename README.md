@@ -42,20 +42,20 @@
 |---|---|
 <!-- AUTO-RELEASE-INFO:START -->
 
-### آخرین نسخه منتشرشده: v5.3.40
+### آخرین نسخه منتشرشده: v5.3.41
 
 | فایل | توضیحات |
 |---|---|
-| [دانلود PAG-Smart-Sheet-5.3.40-portable.exe](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-5.3.40-portable.exe) | نسخه قابل‌حمل ویندوز (x64) |
-| [دانلود PAG-Smart-Sheet-5.3.40-portable.exe.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-5.3.40-portable.exe.sha256) | فایل بررسی صحت SHA-256 نسخه ویندوز |
-| [دانلود PAG-Smart-Sheet-5.3.40-x64.exe](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-5.3.40-x64.exe) | نصب‌کننده ویندوز (x64) |
-| [دانلود PAG-Smart-Sheet-5.3.40-x64.exe.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-5.3.40-x64.exe.sha256) | فایل بررسی صحت SHA-256 نسخه ویندوز |
-| [دانلود PAG-Smart-Sheet-v5.3.40-universal.apk](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-v5.3.40-universal.apk) | نصب مستقیم روی گوشی و تبلت اندرویدی |
-| [دانلود PAG-Smart-Sheet-v5.3.40-universal.apk.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-v5.3.40-universal.apk.sha256) | فایل بررسی صحت SHA-256 |
-| [دانلود PAG-Smart-Sheet-v5.3.40.aab](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-v5.3.40.aab) | بسته انتشار اندروید برای مارکت‌ها |
-| [دانلود PAG-Smart-Sheet-v5.3.40.html](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.40/PAG-Smart-Sheet-v5.3.40.html) | نسخه مستقل HTML |
+| [دانلود PAG-Smart-Sheet-5.3.41-portable.exe](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-5.3.41-portable.exe) | نسخه قابل‌حمل ویندوز (x64) |
+| [دانلود PAG-Smart-Sheet-5.3.41-portable.exe.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-5.3.41-portable.exe.sha256) | فایل بررسی صحت SHA-256 نسخه ویندوز |
+| [دانلود PAG-Smart-Sheet-5.3.41-x64.exe](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-5.3.41-x64.exe) | نصب‌کننده ویندوز (x64) |
+| [دانلود PAG-Smart-Sheet-5.3.41-x64.exe.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-5.3.41-x64.exe.sha256) | فایل بررسی صحت SHA-256 نسخه ویندوز |
+| [دانلود PAG-Smart-Sheet-v5.3.41-universal.apk](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-v5.3.41-universal.apk) | نصب مستقیم روی گوشی و تبلت اندرویدی |
+| [دانلود PAG-Smart-Sheet-v5.3.41-universal.apk.sha256](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-v5.3.41-universal.apk.sha256) | فایل بررسی صحت SHA-256 |
+| [دانلود PAG-Smart-Sheet-v5.3.41.aab](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-v5.3.41.aab) | بسته انتشار اندروید برای مارکت‌ها |
+| [دانلود PAG-Smart-Sheet-v5.3.41.html](https://github.com/parsa-pag/Smart-test/releases/download/v5.3.41/PAG-Smart-Sheet-v5.3.41.html) | نسخه مستقل HTML |
 
-[مشاهده صفحه کامل Release v5.3.40](https://github.com/parsa-pag/Smart-test/releases/tag/v5.3.40)
+[مشاهده صفحه کامل Release v5.3.41](https://github.com/parsa-pag/Smart-test/releases/tag/v5.3.41)
 
 <!-- AUTO-RELEASE-INFO:END -->
 
