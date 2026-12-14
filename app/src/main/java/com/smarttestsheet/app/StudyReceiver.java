@@ -21,6 +21,7 @@ public class StudyReceiver extends BroadcastReceiver {
     public static final String EXTRA_MINUTE = "extra_minute";
     public static final String EXTRA_TITLE = "extra_title";
     public static final String EXTRA_MESSAGE = "extra_message";
+    public static final String EXTRA_SESSION_ID = "extra_session_id";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -30,7 +31,7 @@ public class StudyReceiver extends BroadcastReceiver {
 
         switch (action) {
             case ACTION_TIMER_STOP:
-                NotificationHelper.enqueuePendingEvent(context, "stop", now, 0);
+                NotificationHelper.enqueuePendingEvent(context, "stop", now, 0, intent.getStringExtra(EXTRA_SESSION_ID));
                 NotificationHelper.cancelBreakAlarm(context);
                 NotificationHelper.clearTimerNotification(context);
                 MainActivity.notifyPendingEvents();
@@ -39,7 +40,7 @@ public class StudyReceiver extends BroadcastReceiver {
             case ACTION_TIMER_BREAK: {
                 int brkMin = intent.getIntExtra(EXTRA_BREAK_MIN, 5);
                 if (brkMin <= 0) brkMin = 5;
-                NotificationHelper.enqueuePendingEvent(context, "brk", now, brkMin);
+                NotificationHelper.enqueuePendingEvent(context, "brk", now, brkMin, intent.getStringExtra(EXTRA_SESSION_ID));
                 long breakEnd = now + brkMin * 60_000L;
                 try {
                     JSONObject payload = new JSONObject();

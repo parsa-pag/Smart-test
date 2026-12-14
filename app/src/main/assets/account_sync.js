@@ -398,19 +398,104 @@
       });
     });
 
+    var mergedCompletedFocus = {};
+    [b.meta && b.meta.completedFocusSessions, a.meta && a.meta.completedFocusSessions].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var ts = Number(src[k] || 0);
+        if (k && ts > Number(mergedCompletedFocus[k] || 0)) mergedCompletedFocus[k] = ts;
+      });
+    });
+    var cfKeys = Object.keys(mergedCompletedFocus);
+    if (cfKeys.length > 500) {
+      cfKeys.sort(function (x, y) { return mergedCompletedFocus[x] - mergedCompletedFocus[y]; });
+      cfKeys.slice(0, cfKeys.length - 500).forEach(function (k) { delete mergedCompletedFocus[k]; });
+    }
+
     var tasks = mergeArrayById(a.tasks, b.tasks, mergeTasks);
-    var sessions = mergeArrayById(a.sessions, b.sessions, function (x, y) {
+    var rawSessions = mergeArrayById(a.sessions, b.sessions, function (x, y) {
       var uX = Number(x.updatedAt || 0);
       var uY = Number(y.updatedAt || 0);
       if (uX !== uY) return uY > uX ? y : x;
       return Number(y.durationSec || 0) > Number(x.durationSec || 0) ? y : x;
-    }).filter(function (s) {
-      if (!s || s.id === undefined || s.id === null) return !!s;
-      var delTs = Number(mergedDeletions[String(s.id)] || 0);
-      if (!delTs) return true;
-      var sEpoch = Math.max(Number(s.updatedAt || 0), Number(s.startTs || 0));
-      return sEpoch > delTs;
-    }).sort(function (x, y) { return Number(x.startTs || 0) - Number(y.startTs || 0); });
+    });
+    var survivingRaw = [];
+    rawSessions.forEach(function (s) {
+      if (!s || typeof s !== 'object') return;
+      var sid = (s.id !== undefined && s.id !== null && s.id !== '') ? String(s.id) : '';
+      var fid = (s.focusSessionId !== undefined && s.focusSessionId !== null && s.focusSessionId !== '') ? String(s.focusSessionId) : '';
+      var delTs = Math.max(Number(sid ? mergedDeletions[sid] : 0) || 0, Number(fid ? mergedDeletions[fid] : 0) || 0);
+      if (delTs > 0) {
+        var sEpoch = Math.max(Number(s.updatedAt || 0), Number(s.startTs || 0));
+        if (sEpoch <= delTs) return;
+      }
+      survivingRaw.push(s);
+    });
+    var seenFocusIds = {};
+    var sessions = [];
+    if (survivingRaw.length > 0) {
+      var sLen = survivingRaw.length;
+      var sParent = new Array(sLen);
+      for (var pi = 0; pi < sLen; pi++) sParent[pi] = pi;
+      var sFind = function (x) {
+        while (sParent[x] !== x) { sParent[x] = sParent[sParent[x]]; x = sParent[x]; }
+        return x;
+      };
+      var sUnion = function (x, y) {
+        var rx = sFind(x), ry = sFind(y);
+        if (rx !== ry) sParent[ry] = rx;
+      };
+      var firstByKey = {};
+      for (var si = 0; si < sLen; si++) {
+        var sr = survivingRaw[si];
+        var ssid = (sr.id !== undefined && sr.id !== null && sr.id !== '') ? String(sr.id) : '';
+        var sfid = (sr.focusSessionId !== undefined && sr.focusSessionId !== null && sr.focusSessionId !== '') ? String(sr.focusSessionId) : '';
+        if (ssid) {
+          if (firstByKey[ssid] !== undefined) sUnion(firstByKey[ssid], si);
+          else firstByKey[ssid] = si;
+        }
+        if (sfid) {
+          if (firstByKey[sfid] !== undefined) sUnion(firstByKey[sfid], si);
+          else firstByKey[sfid] = si;
+        }
+      }
+      var rootToOutIdx = {};
+      for (var ri = 0; ri < sLen; ri++) {
+        var root = sFind(ri);
+        var cand = survivingRaw[ri];
+        var cSid = (cand.id !== undefined && cand.id !== null && cand.id !== '') ? String(cand.id) : '';
+        var cFid = (cand.focusSessionId !== undefined && cand.focusSessionId !== null && cand.focusSessionId !== '') ? String(cand.focusSessionId) : '';
+        if (rootToOutIdx[root] === undefined) {
+          rootToOutIdx[root] = sessions.length;
+          sessions.push(cand);
+        } else {
+          var pIdx = rootToOutIdx[root];
+          var prevS = sessions[pIdx];
+          if (Number(cand.updatedAt || 0) > Number(prevS.updatedAt || 0) ||
+              (Number(cand.updatedAt || 0) === Number(prevS.updatedAt || 0) && Number(cand.durationSec || 0) > Number(prevS.durationSec || 0))) {
+            sessions[pIdx] = cand;
+          }
+        }
+        var mappedIdx = rootToOutIdx[root];
+        if (cSid) seenFocusIds[cSid] = mappedIdx;
+        if (cFid) seenFocusIds[cFid] = mappedIdx;
+      }
+    }
+    sessions.sort(function (x, y) { return Number(x.startTs || 0) - Number(y.startTs || 0); });
+
+    // Merge manual study-time adjustment ledger uniquely by adjustment ID (never double-apply)
+    var adjMap = {};
+    (Array.isArray(b.studyAdjustments) ? b.studyAdjustments : []).concat(Array.isArray(a.studyAdjustments) ? a.studyAdjustments : []).forEach(function (item) {
+      if (!item || typeof item !== 'object' || !item.id) return;
+      var aid = String(item.id).trim().slice(0, 80);
+      var sec = Math.round(Number(item.deductedSec || 0));
+      if (!aid || !Number.isFinite(sec) || sec <= 0 || sec > 50000 * 3600) return;
+      if (!adjMap[aid]) {
+        adjMap[aid] = Object.assign({}, item, { id: aid, deductedSec: sec });
+      }
+    });
+    var studyAdjustments = Object.keys(adjMap).map(function (k) { return adjMap[k]; })
+      .sort(function (x, y) { return Number(x.ts || x.createdAt || 0) - Number(y.ts || y.createdAt || 0); });
 
     // Reconcile merged task.spent against surviving sessions whenever duration was explicitly managed
     var sumByTask = {};
@@ -505,11 +590,25 @@
     });
     if (!Number.isFinite(profile.registeredAt)) profile.registeredAt = 0;
 
-    var fA = a.focus || null;
-    var fB = b.focus || null;
+    // Never resurrect a focus timer that has already been completed or recorded in sessions
+    function isFocusAlive(f) {
+      if (!f || typeof f !== 'object') return false;
+      if (f.phase === 'work' && f.sessionId) {
+        var fSid = String(f.sessionId);
+        if (mergedCompletedFocus[fSid]) return false;
+        if (seenFocusIds[fSid] !== undefined) return false;
+      }
+      return true;
+    }
+    var fA = isFocusAlive(a.focus) ? a.focus : null;
+    var fB = isFocusAlive(b.focus) ? b.focus : null;
     var focus = null;
-    if (fA && fB) focus = Number(fA.startedAt || 0) >= Number(fB.startedAt || 0) ? fA : fB;
-    else focus = fA || fB;
+    if (fA && fB) {
+      var fuA = Number(fA.updatedAt || 0);
+      var fuB = Number(fB.updatedAt || 0);
+      if (fuA !== fuB) focus = fuA > fuB ? fA : fB;
+      else focus = Number(fA.startedAt || 0) >= Number(fB.startedAt || 0) ? fA : fB;
+    } else focus = fA || fB;
 
     var exA = a.activeExam || {};
     var exB = b.activeExam || {};
@@ -524,6 +623,9 @@
     if (Object.keys(mergedDeletions).length > 0) {
       metaOut.sessionDeletions = mergedDeletions;
     }
+    if (Object.keys(mergedCompletedFocus).length > 0) {
+      metaOut.completedFocusSessions = mergedCompletedFocus;
+    }
 
     return {
       version: Math.max(Number(a.version || 5), Number(b.version || 5)),
@@ -531,6 +633,7 @@
       categories: categories,
       tasks: tasks,
       sessions: sessions,
+      studyAdjustments: studyAdjustments,
       legacyLog: legacyLog,
       focus: focus,
       exams: exams,
@@ -978,7 +1081,8 @@
             putRes.data.ciphertext,
             putRes.data.nonce
           );
-          var merged = mergeDb(plainDb, remoteDb);
+          var freshLocal = (_hooks && typeof _hooks.getDB === 'function') ? _hooks.getDB() : plainDb;
+          var merged = mergeDb(freshLocal || plainDb, remoteDb);
           await applyDecryptedDbSafely(merged, srvRev);
           return await uploadEncryptedMainDoc(merged, srvRev, false);
         }
@@ -1191,8 +1295,10 @@
           getRes.data.ciphertext,
           getRes.data.nonce
         );
-        if (localChanged && hasMeaningfulLocalData(localDb)) {
-          var merged = mergeDb(localDb, remoteDb);
+        var latestLocal = (_hooks && typeof _hooks.getDB === 'function') ? _hooks.getDB() : localDb;
+        var latestChanged = Boolean(latestLocal && latestLocal.meta && Number(latestLocal.meta.updatedAt || 0) > Math.max(Number(state.lastCloudSyncAt || 0), Number((localDb && localDb.meta && localDb.meta.updatedAt) || 0)));
+        if ((localChanged || latestChanged) && hasMeaningfulLocalData(latestLocal || localDb)) {
+          var merged = mergeDb(latestLocal || localDb, remoteDb);
           var upMerged = await uploadEncryptedMainDoc(merged, remoteRev, true);
           if (upMerged.ok) {
             await applyDecryptedDbSafely(merged, upMerged.revision);

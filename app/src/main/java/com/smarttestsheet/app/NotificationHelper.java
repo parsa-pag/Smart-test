@@ -112,6 +112,7 @@ public final class NotificationHelper {
             long start = obj.optLong("start", System.currentTimeMillis());
             long end = obj.optLong("end", 0L);
             int brkMinutes = obj.optInt("brk", 5);
+            String sid = obj.optString("sid", "");
 
             Notification.Builder builder = new Notification.Builder(context, CHANNEL_TIMER)
                     .setSmallIcon(R.drawable.ic_foreground)
@@ -136,6 +137,7 @@ public final class NotificationHelper {
 
                 Intent stopIntent = new Intent(context, StudyReceiver.class);
                 stopIntent.setAction(StudyReceiver.ACTION_TIMER_STOP);
+                if (!sid.isEmpty()) stopIntent.putExtra(StudyReceiver.EXTRA_SESSION_ID, sid);
                 PendingIntent stopPi = PendingIntent.getBroadcast(
                         context, 101, stopIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -144,6 +146,7 @@ public final class NotificationHelper {
                 Intent brkIntent = new Intent(context, StudyReceiver.class);
                 brkIntent.setAction(StudyReceiver.ACTION_TIMER_BREAK);
                 brkIntent.putExtra(StudyReceiver.EXTRA_BREAK_MIN, brkMinutes);
+                if (!sid.isEmpty()) brkIntent.putExtra(StudyReceiver.EXTRA_SESSION_ID, sid);
                 PendingIntent brkPi = PendingIntent.getBroadcast(
                         context, 102, brkIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -358,13 +361,35 @@ public final class NotificationHelper {
     }
 
     public static synchronized void enqueuePendingEvent(Context context, String action, long timeMillis, int breakMinutes) {
+        enqueuePendingEvent(context, action, timeMillis, breakMinutes, null);
+    }
+
+    public static synchronized void enqueuePendingEvent(Context context, String action, long timeMillis, int breakMinutes, String sessionId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         try {
             JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_EVENTS, "[]"));
+            String cleanSid = (sessionId != null) ? sessionId.trim() : "";
+            if (!cleanSid.isEmpty() && ("stop".equals(action) || "brk".equals(action))) {
+                JSONArray filtered = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject existing = arr.optJSONObject(i);
+                    if (existing == null) continue;
+                    String exAction = existing.optString("a");
+                    String exSid = existing.optString("sid");
+                    if (cleanSid.equals(exSid)) {
+                        if (action.equals(exAction)) return;
+                        if ("brk".equals(action) && "stop".equals(exAction)) return;
+                        if ("stop".equals(action) && "brk".equals(exAction)) continue;
+                    }
+                    filtered.put(existing);
+                }
+                arr = filtered;
+            }
             JSONObject ev = new JSONObject();
             ev.put("a", action);
             ev.put("t", timeMillis);
             if (breakMinutes > 0) ev.put("m", breakMinutes);
+            if (!cleanSid.isEmpty()) ev.put("sid", cleanSid);
             arr.put(ev);
             prefs.edit().putString(KEY_PENDING_EVENTS, arr.toString()).apply();
         } catch (Exception ignored) {
