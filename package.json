@@ -5,7 +5,7 @@
   "description": "PAG Smart Sheet desktop application for Windows",
   "main": "desktop/main.cjs",
   "scripts": {
-    "test": "node --test desktop/*.test.cjs",
+    "test": "node --test pwa/*.test.mjs backend/cloudflare-worker/*.test.mjs desktop/*.test.cjs",
     "build:win": "electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
