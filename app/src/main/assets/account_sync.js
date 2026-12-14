@@ -351,11 +351,33 @@
   function mergeCards(a, b) {
     var boxA = Number(a.box || 0);
     var boxB = Number(b.box || 0);
-    var base = itemEpoch(b) > itemEpoch(a) ? Object.assign({}, a, b) : Object.assign({}, b, a);
+    var epA = itemEpoch(a);
+    var epB = itemEpoch(b);
+    var base = epB > epA ? Object.assign({}, a, b) : Object.assign({}, b, a);
     if (boxB > boxA || boxA > boxB) {
       base.box = Math.max(boxA, boxB);
       base.nextTs = Math.max(Number(a.nextTs || 0), Number(b.nextTs || 0));
     }
+    var newer = epB > epA ? b : a;
+    var older = epB > epA ? a : b;
+    base.frontImageReference = (newer.frontImageReference !== undefined) ? String(newer.frontImageReference || '') : String(older.frontImageReference || '');
+    base.backImageReference = (newer.backImageReference !== undefined) ? String(newer.backImageReference || '') : String(older.backImageReference || '');
+    base.updatedAt = Math.max(epA, epB);
+    return base;
+  }
+
+  function mergeNotes(a, b) {
+    var epA = Number(a.updatedAt || a.createdAt || 0);
+    var epB = Number(b.updatedAt || b.createdAt || 0);
+    var base = epB > epA ? Object.assign({}, a, b) : Object.assign({}, b, a);
+    var createdA = Number(a.createdAt || 0);
+    var createdB = Number(b.createdAt || 0);
+    if (createdA > 0 && createdB > 0) base.createdAt = Math.min(createdA, createdB);
+    else base.createdAt = Math.max(createdA, createdB);
+    base.updatedAt = Math.max(epA, epB);
+    base.isPinned = Boolean(base.isPinned);
+    base.subjectId = Number.isFinite(Number(base.subjectId)) ? Number(base.subjectId) : 0;
+    base.imageReference = String(base.imageReference || '').trim();
     return base;
   }
 
@@ -366,6 +388,7 @@
     if (Array.isArray(db.sessions) && db.sessions.length > 0) return true;
     if (Array.isArray(db.exams) && db.exams.length > 0) return true;
     if (Array.isArray(db.cards) && db.cards.length > 0) return true;
+    if (Array.isArray(db.notes) && db.notes.length > 0) return true;
     if (db.legacyLog && Object.keys(db.legacyLog).some(function (k) { return Number(db.legacyLog[k] || 0) > 0; })) return true;
     if (db.profile && db.profile.registered && String(db.profile.displayName || '').trim()) return true;
     return false;
@@ -378,7 +401,8 @@
       tasks: Array.isArray(d.tasks) ? d.tasks.length : 0,
       sessions: Array.isArray(d.sessions) ? d.sessions.length : 0,
       exams: Array.isArray(d.exams) ? d.exams.length : 0,
-      cards: Array.isArray(d.cards) ? d.cards.length : 0
+      cards: Array.isArray(d.cards) ? d.cards.length : 0,
+      notes: Array.isArray(d.notes) ? d.notes.length : 0
     };
   }
 
@@ -510,8 +534,41 @@
       }
     });
 
+    var mergedNoteDeletions = {};
+    [b.meta && b.meta.noteDeletions, a.meta && a.meta.noteDeletions].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var ts = Number(src[k] || 0);
+        if (k && ts > Number(mergedNoteDeletions[k] || 0)) mergedNoteDeletions[k] = ts;
+      });
+    });
+
+    var mergedCardDeletions = {};
+    [b.meta && b.meta.cardDeletions, a.meta && a.meta.cardDeletions].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var ts = Number(src[k] || 0);
+        if (k && ts > Number(mergedCardDeletions[k] || 0)) mergedCardDeletions[k] = ts;
+      });
+    });
+
     var exams = mergeArrayById(a.exams, b.exams, mergeExams).sort(function (x, y) { return Number(y.ts || 0) - Number(x.ts || 0); });
-    var cards = mergeArrayById(a.cards, b.cards, mergeCards);
+    var cards = mergeArrayById(a.cards, b.cards, mergeCards).filter(function (c) {
+      if (!c || c.id === undefined || c.id === null) return false;
+      var delTs = Number(mergedCardDeletions[String(c.id)] || 0);
+      if (delTs > 0 && Math.max(Number(c.updatedAt || 0), Number(c.createdTs || 0)) <= delTs) return false;
+      return true;
+    });
+    var notes = mergeArrayById(a.notes, b.notes, mergeNotes).filter(function (n) {
+      if (!n || !n.id) return false;
+      var delTs = Number(mergedNoteDeletions[String(n.id)] || 0);
+      if (delTs > 0 && Math.max(Number(n.updatedAt || 0), Number(n.createdAt || 0)) <= delTs) return false;
+      return true;
+    }).sort(function (x, y) {
+      var pinDiff = (y.isPinned ? 1 : 0) - (x.isPinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return Number(y.createdAt || 0) - Number(x.createdAt || 0);
+    });
 
     var legacyLog = Object.assign({}, b.legacyLog || {});
     Object.keys(a.legacyLog || {}).forEach(function (k) {
@@ -626,6 +683,12 @@
     if (Object.keys(mergedCompletedFocus).length > 0) {
       metaOut.completedFocusSessions = mergedCompletedFocus;
     }
+    if (Object.keys(mergedNoteDeletions).length > 0) {
+      metaOut.noteDeletions = mergedNoteDeletions;
+    }
+    if (Object.keys(mergedCardDeletions).length > 0) {
+      metaOut.cardDeletions = mergedCardDeletions;
+    }
 
     return {
       version: Math.max(Number(a.version || 5), Number(b.version || 5)),
@@ -639,6 +702,7 @@
       exams: exams,
       activeExam: activeExam,
       cards: cards,
+      notes: notes,
       profile: profile,
       communityCache: (a.communityCache && a.communityCache.updatedAt >= ((b.communityCache && b.communityCache.updatedAt) || 0))
         ? a.communityCache
@@ -2259,12 +2323,69 @@
     }
   }
 
+  var SAFE_MEDIA_ID_RE = /^img_[A-Za-z0-9_-]{4,64}$/;
+
+  async function uploadMediaBlob(mediaId, fullDataUrl, thumbDataUrl, mime) {
+    if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return { ok: false, code: 'INVALID_ID' };
+    if (!state.sessionToken || !state.account || !state.dekKey) return { ok: false, code: 'SIGNED_OUT' };
+    try {
+      var enc = await encryptDocument(
+        state.dekKey,
+        state.account.accountId,
+        'media_' + mediaId,
+        1,
+        { mime: mime || 'image/jpeg', fullDataUrl: fullDataUrl || '', thumbDataUrl: thumbDataUrl || '' }
+      );
+      var res = await apiCall('PUT', '/v1/sync/media/' + encodeURIComponent(mediaId), {
+        ciphertext: enc.ciphertext,
+        nonce: enc.nonce,
+        payloadHash: enc.payloadHash
+      });
+      return { ok: Boolean(res.ok && res.data && res.data.ok), status: res.status };
+    } catch (e) {
+      return { ok: false, offline: true };
+    }
+  }
+
+  async function downloadMediaBlob(mediaId) {
+    if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return null;
+    if (!state.sessionToken || !state.account || !state.dekKey) return null;
+    try {
+      var res = await apiCall('GET', '/v1/sync/media/' + encodeURIComponent(mediaId));
+      if (!res.ok || !res.data || !res.data.ok || !res.data.ciphertext || !res.data.nonce) return null;
+      return await decryptDocument(
+        state.dekKey,
+        state.account.accountId,
+        'media_' + mediaId,
+        1,
+        res.data.ciphertext,
+        res.data.nonce
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function deleteMediaBlob(mediaId) {
+    if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return { ok: false };
+    if (!state.sessionToken || !state.account) return { ok: false, code: 'SIGNED_OUT' };
+    try {
+      var res = await apiCall('DELETE', '/v1/sync/media/' + encodeURIComponent(mediaId));
+      return { ok: Boolean(res.ok && res.data && res.data.ok) };
+    } catch (e) {
+      return { ok: false, offline: true };
+    }
+  }
+
   var ACCOUNT_SYNC = {
     state: state,
     init: init,
     onLocalDbChanged: onLocalDbChanged,
     onAppResume: onAppResume,
     syncNow: syncNow,
+    uploadMediaBlob: uploadMediaBlob,
+    downloadMediaBlob: downloadMediaBlob,
+    deleteMediaBlob: deleteMediaBlob,
     setPrivacy: setPrivacy,
     register: register,
     login: login,

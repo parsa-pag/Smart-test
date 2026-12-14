@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private String pendingBackupContent;
     private SmartTestDatabase db;
+    private SmartMediaStore mediaStore;
     private boolean askedNotifThisSession = false;
     private Object backInvokedCallback;
 
@@ -371,6 +372,38 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String mediaPut(String id, String kind, String mime, String base64Payload) {
+            if (mediaStore == null) return "{\"ok\":false,\"error\":\"UNAVAILABLE\"}";
+            return mediaStore.putBase64(id, kind, mime, base64Payload);
+        }
+
+        @JavascriptInterface
+        public String mediaGet(String id, String kind) {
+            if (mediaStore == null) return null;
+            return mediaStore.getDataUrl(id, kind);
+        }
+
+        @JavascriptInterface
+        public boolean mediaDelete(String id) {
+            return mediaStore != null && mediaStore.delete(id);
+        }
+
+        @JavascriptInterface
+        public boolean mediaExists(String id) {
+            return mediaStore != null && mediaStore.exists(id);
+        }
+
+        @JavascriptInterface
+        public String mediaList() {
+            return mediaStore != null ? mediaStore.listIdsJson() : "[]";
+        }
+
+        @JavascriptInterface
+        public String mediaStats() {
+            return mediaStore != null ? mediaStore.getStatsJson() : "{\"count\":0,\"bytes\":0}";
+        }
+
+        @JavascriptInterface
         public void setSystemBars(String hexColor, boolean isLight) {
             if (hexColor == null || !SAFE_HEX_COLOR.matcher(hexColor.trim()).matches()) return;
             final String safeHex = hexColor.trim();
@@ -512,6 +545,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         activeInstance = new WeakReference<>(this);
         db = SmartTestDatabase.getInstance(this);
+        mediaStore = new SmartMediaStore(this);
         NotificationHelper.ensureChannels(this);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

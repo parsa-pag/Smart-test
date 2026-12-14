@@ -142,6 +142,16 @@ export async function ensureD1Schema(db) {
         prev_rank INTEGER,
         updated_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day_key, public_user_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_media (
+        account_id TEXT NOT NULL,
+        media_id TEXT NOT NULL,
+        ciphertext TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        payload_hash TEXT NOT NULL DEFAULT '',
+        updated_by_device TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, media_id)
       )`
     ];
 

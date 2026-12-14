@@ -767,12 +767,17 @@ body.no-theme-anim .bg-pattern-layer {
 }
 .chrome-tabs button {
   flex: 1;
-  padding: 10px 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 4px;
   border-radius: 14px 14px 0 0;
-  font-size: 12.5px; font-weight: 800;
+  font-size: 11.5px; font-weight: 800;
   color: var(--text-3);
   border-bottom: 3px solid transparent;
   transition: all 0.2s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .chrome-tabs button.on {
   background: var(--surface-2);
@@ -1815,6 +1820,275 @@ body.no-theme-anim .bg-pattern-layer {
   .print-avoid { break-inside: avoid; page-break-inside: avoid; }
 }
 
+/* Smart Notes & Media Attachments (100% theme-token driven) */
+.notes-head-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.notes-quick-row {
+  display: flex; align-items: center; gap: 6px;
+  overflow-x: auto; padding-bottom: 4px; margin-bottom: 8px;
+  scrollbar-width: none;
+}
+.notes-quick-row::-webkit-scrollbar { display: none; }
+.notes-quick-row .chip { flex-shrink: 0; white-space: nowrap; min-height: 38px; }
+.notes-filter-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md-eff);
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.notes-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 400px) {
+  .notes-filter-grid { grid-template-columns: 1fr; }
+}
+.notes-active-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.note-card {
+  background: var(--surface);
+  border: var(--card-border-w) solid var(--border);
+  border-right: 5px solid var(--imp-color, var(--accent));
+  border-radius: var(--radius-md-eff);
+  padding: 13px;
+  margin-bottom: 10px;
+  display: flex; flex-direction: column; gap: 9px;
+  transition: border-color 0.2s, transform 0.16s var(--ease);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.note-card.pinned {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 12%, transparent), var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.note-card-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+}
+.note-card-title {
+  font-size: 14.5px; font-weight: 900; line-height: 1.5;
+  color: var(--text); flex: 1; min-width: 0; cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.note-pin-btn {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 16px; color: var(--text-3);
+  transition: all 0.16s;
+}
+.note-pin-btn.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+.note-badges {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.note-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 800;
+  border: 1px solid color-mix(in srgb, var(--bc, var(--border)) 42%, transparent);
+  background: color-mix(in srgb, var(--bc, var(--surface-2)) 16%, transparent);
+  color: var(--text);
+  white-space: nowrap;
+}
+.note-badge.pin-tag {
+  --bc: var(--accent);
+  color: var(--accent);
+}
+.note-badge.img-tag {
+  --bc: var(--accent-2, var(--accent));
+}
+.note-preview-text {
+  font-size: 12.5px; line-height: 1.7; color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.note-thumb-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px; border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+}
+.note-thumb-box {
+  width: 68px; height: 68px; flex-shrink: 0;
+  border-radius: 12px; overflow: hidden;
+  background: var(--surface-input);
+  border: 1px solid var(--border-soft);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--text-3); text-align: center;
+}
+.note-thumb-box img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.note-card-actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.note-card-actions .btn { min-height: 40px; }
+.note-detail-box {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  font-size: 13px; line-height: 1.85;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--text);
+  max-height: 280px; overflow-y: auto;
+}
+.note-detail-box.answer {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.note-detail-img {
+  width: 100%; max-height: 260px; object-fit: contain;
+  border-radius: 14px; background: var(--surface-input);
+  border: 1px solid var(--border-soft);
+  display: block;
+}
+.seg-choice-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
+}
+@media (min-width: 420px) {
+  .seg-choice-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.seg-choice {
+  min-height: 44px; padding: 8px 6px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1.5px solid var(--border-soft);
+  font-size: 11.5px; font-weight: 800; color: var(--text-2);
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  transition: all 0.16s;
+}
+.seg-choice.on {
+  background: color-mix(in srgb, var(--sc, var(--accent)) 22%, transparent);
+  border-color: var(--sc, var(--accent));
+  color: var(--text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sc, var(--accent)) 35%, transparent);
+}
+.seg-choice i.sdot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--sc, var(--accent)); flex-shrink: 0;
+}
+.media-picker-box {
+  border: 1.5px dashed var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.media-preview-wrap {
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap;
+}
+.media-preview-img {
+  width: 92px; height: 92px;
+  object-fit: cover; border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  flex-shrink: 0;
+}
+.media-err-msg {
+  font-size: 11.5px; font-weight: 700;
+  color: var(--bad-text, #ef4444);
+  background: var(--bad-soft);
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+  padding: 7px 10px; border-radius: 10px;
+}
+.fc-media-wrap {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: 100%; max-width: 340px;
+}
+.fc-media-thumb {
+  max-width: 100%; max-height: 190px;
+  border-radius: 14px; object-fit: contain;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  display: block;
+}
+.fc-media-missing {
+  padding: 10px 14px; border-radius: 12px;
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  color: var(--text); font-size: 11.5px; font-weight: 700;
+}
+.fc-mini-thumb {
+  width: 40px; height: 40px; border-radius: 9px;
+  object-fit: cover; border: 1px solid var(--border-soft);
+  flex-shrink: 0; background: var(--surface-input);
+}
+
+/* Dedicated Image Viewer (Zoom / Pan) */
+.img-viewer-bg {
+  position: fixed; inset: 0; z-index: 160;
+  background: rgba(2, 6, 23, 0.94);
+  display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  animation: fadeIn 0.16s ease;
+}
+.img-viewer-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 12px 14px;
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom: 1px solid rgba(255,255,255,0.12);
+  color: #f8fafc;
+}
+.img-viewer-title {
+  font-size: 13.5px; font-weight: 800;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1; min-width: 0;
+}
+.img-viewer-stage {
+  position: relative; flex: 1; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  touch-action: none; user-select: none;
+  cursor: grab;
+}
+.img-viewer-stage.dragging { cursor: grabbing; }
+.img-viewer-img {
+  max-width: 96vw; max-height: 76vh;
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform 0.12s ease-out;
+  will-change: transform;
+  border-radius: 8px;
+}
+.img-viewer-stage.dragging .img-viewer-img { transition: none; }
+.img-viewer-status {
+  color: #e2e8f0; text-align: center; padding: 24px;
+  font-size: 13.5px; font-weight: 700; line-height: 1.8;
+}
+.img-viewer-controls {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 14px;
+  background: rgba(15, 23, 42, 0.85);
+  border-top: 1px solid rgba(255,255,255,0.12);
+}
+.img-viewer-btn {
+  min-width: 48px; min-height: 44px; padding: 0 14px;
+  border-radius: 12px;
+  background: rgba(255,255,255,0.14);
+  color: #f8fafc; font-size: 14px; font-weight: 900;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+.img-viewer-btn:active { background: rgba(255,255,255,0.28); }
+.img-viewer-zoom-lbl {
+  color: #cbd5e1; font-size: 12px; font-weight: 800;
+  min-width: 52px; text-align: center;
+}
+
   </style>
 </head>
 <body class="theme-midnight">
@@ -1924,6 +2198,9 @@ body.no-theme-anim .bg-pattern-layer {
   <!-- Live Theme Preview Bar Host -->
   <div id="themePreviewHost"></div>
 
+  <!-- Dedicated Image Viewer Host -->
+  <div id="imgViewerHost"></div>
+
   <!-- Toast Host -->
   <div id="toastHost"></div>
 
@@ -2009,6 +2286,29 @@ const REMINDERS = [
 ];
 const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
 const LEITNER_INTERVALS = [1, 2, 4, 7, 14];
+
+const NOTE_IMPORTANCE = [
+  { id: 'normal',         label: 'عادی',      rank: 1, color: '#64748b' },
+  { id: 'medium',         label: 'متوسط',     rank: 2, color: '#0ea5e9' },
+  { id: 'important',      label: 'مهم',       rank: 3, color: '#f59e0b' },
+  { id: 'very_important', label: 'بسیار مهم', rank: 4, color: '#ef4444' }
+];
+const NOTE_DIFFICULTY = [
+  { id: 'easy',      label: 'آسان',      rank: 1, color: '#22c55e' },
+  { id: 'medium',    label: 'متوسط',     rank: 2, color: '#0ea5e9' },
+  { id: 'hard',      label: 'سخت',       rank: 3, color: '#f97316' },
+  { id: 'very_hard', label: 'بسیار سخت', rank: 4, color: '#dc2626' }
+];
+const NOTE_IMP_MAP = Object.fromEntries(NOTE_IMPORTANCE.map(x => [x.id, x]));
+const NOTE_DIFF_MAP = Object.fromEntries(NOTE_DIFFICULTY.map(x => [x.id, x]));
+const NOTE_TITLE_MAX = 120;
+const NOTE_TEXT_MAX = 12000;
+const MEDIA_MAX_INPUT_BYTES = 12 * 1024 * 1024;
+const MEDIA_MAX_STORED_BYTES = 1200 * 1024;
+const MEDIA_MAX_FULL_DIM = 1920;
+const MEDIA_MAX_THUMB_DIM = 360;
+const MEDIA_ALLOWED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+const SAFE_MEDIA_ID_RE = /^img_[A-Za-z0-9_-]{4,64}$/;
 
 const DEFAULT_THEME_ID = 'midnight';
 const DEFAULT_APPEARANCE = {
@@ -3070,6 +3370,596 @@ function makeDefaultExam(negDefault, catId) {
   };
 }
 
+/* ==================== MEDIA STORE (PRIVATE LOCAL + IDB) & NOTES CORE ==================== */
+function newMediaId() {
+  const rand = (typeof crypto !== 'undefined' && crypto.getRandomValues)
+    ? Array.from(crypto.getRandomValues(new Uint8Array(6))).map(b => b.toString(16).padStart(2, '0')).join('')
+    : Math.random().toString(36).slice(2, 10);
+  return 'img_' + Date.now().toString(36) + '_' + rand;
+}
+function isValidMediaId(id) {
+  return typeof id === 'string' && SAFE_MEDIA_ID_RE.test(id);
+}
+function newNoteId() {
+  const rand = (typeof crypto !== 'undefined' && crypto.getRandomValues)
+    ? Array.from(crypto.getRandomValues(new Uint8Array(5))).map(b => b.toString(16).padStart(2, '0')).join('')
+    : Math.random().toString(36).slice(2, 9);
+  return 'note_' + Date.now().toString(36) + '_' + rand;
+}
+function normalizeNoteImportance(v) {
+  return NOTE_IMP_MAP[v] ? v : 'normal';
+}
+function normalizeNoteDifficulty(v) {
+  return NOTE_DIFF_MAP[v] ? v : 'easy';
+}
+function normalizeNote(n) {
+  if (!n || typeof n !== 'object') return null;
+  const id = String(n.id || '').trim();
+  const title = String(n.title || '').trim().slice(0, NOTE_TITLE_MAX);
+  if (!id || !title) return null;
+  const createdAt = Number(n.createdAt || n.createdTs || Date.now());
+  const updatedAt = Number(n.updatedAt || createdAt);
+  const rawImg = typeof n.imageReference === 'string' ? n.imageReference.trim() : (typeof n.imageRef === 'string' ? n.imageRef.trim() : '');
+  return {
+    id: id.slice(0, 80),
+    subjectId: Number.isFinite(Number(n.subjectId)) ? Number(n.subjectId) : 0,
+    title,
+    description: String(n.description || '').slice(0, NOTE_TEXT_MAX),
+    answer: String(n.answer || '').slice(0, NOTE_TEXT_MAX),
+    importance: normalizeNoteImportance(n.importance),
+    difficulty: normalizeNoteDifficulty(n.difficulty),
+    isPinned: !!n.isPinned,
+    imageReference: isValidMediaId(rawImg) ? rawImg : '',
+    createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+    updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now()
+  };
+}
+function normalizeCard(c) {
+  if (!c || typeof c !== 'object') return null;
+  const rawFrontImg = typeof c.frontImageReference === 'string' ? c.frontImageReference.trim() : '';
+  const rawBackImg = typeof c.backImageReference === 'string' ? c.backImageReference.trim() : '';
+  const createdTs = Number(c.createdTs || Date.now());
+  return {
+    ...c,
+    id: c.id || uid(),
+    catId: Number.isFinite(Number(c.catId)) ? Number(c.catId) : 0,
+    front: String(c.front || ''),
+    back: String(c.back || ''),
+    box: Math.max(0, Math.min(4, Number(c.box || 0))),
+    nextTs: Number(c.nextTs || Date.now()),
+    createdTs: Number.isFinite(createdTs) && createdTs > 0 ? createdTs : Date.now(),
+    updatedAt: Number(c.updatedAt || createdTs || Date.now()),
+    frontImageReference: isValidMediaId(rawFrontImg) ? rawFrontImg : '',
+    backImageReference: isValidMediaId(rawBackImg) ? rawBackImg : ''
+  };
+}
+function noteHasText(n) {
+  return !!n && (String(n.description || '').trim().length > 0 || String(n.answer || '').trim().length > 0);
+}
+function noteHasImage(n) {
+  return !!n && isValidMediaId(n.imageReference);
+}
+function getMediaRefCount(mediaId, excludeObj) {
+  if (!isValidMediaId(mediaId)) return 0;
+  let count = 0;
+  (DB.notes || []).forEach(n => {
+    if (excludeObj && excludeObj.type === 'note' && String(n.id) === String(excludeObj.id)) return;
+    if (n && n.imageReference === mediaId) count++;
+  });
+  (DB.cards || []).forEach(c => {
+    if (excludeObj && excludeObj.type === 'card' && String(c.id) === String(excludeObj.id)) {
+      if (excludeObj.side !== 'front' && c.frontImageReference === mediaId) count++;
+      if (excludeObj.side !== 'back' && c.backImageReference === mediaId) count++;
+      return;
+    }
+    if (c && c.frontImageReference === mediaId) count++;
+    if (c && c.backImageReference === mediaId) count++;
+  });
+  return count;
+}
+function getSubjectNotes(subjectId) {
+  const sid = Number(subjectId || 0);
+  return (DB.notes || []).filter(n => n && Number(n.subjectId || 0) === sid);
+}
+function filterAndSortNotes(notesList, subjectId, filters, searchText) {
+  const sid = Number(subjectId || 0);
+  const f = filters || {};
+  const q = String(searchText || '').trim().toLowerCase();
+  const imp = f.importance || 'all';
+  const diff = f.difficulty || 'all';
+  const att = f.attachment || 'all';
+  const pin = f.pin || 'all';
+  const sort = f.sort || 'newest';
+
+  const filtered = (Array.isArray(notesList) ? notesList : []).filter(n => {
+    if (!n || Number(n.subjectId || 0) !== sid) return false;
+    if (imp !== 'all' && n.importance !== imp) return false;
+    if (diff !== 'all' && n.difficulty !== diff) return false;
+    if (pin === 'pinned' && !n.isPinned) return false;
+    if (pin === 'unpinned' && n.isPinned) return false;
+    if (att !== 'all') {
+      const hasT = noteHasText(n);
+      const hasI = noteHasImage(n);
+      if (att === 'text' && !(hasT && !hasI)) return false;
+      if (att === 'image' && !(hasI && !hasT)) return false;
+      if (att === 'both' && !(hasT && hasI)) return false;
+    }
+    if (q) {
+      const hay = `${n.title || ''}\n${n.description || ''}\n${n.answer || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    // Pinned notes always appear before unpinned notes consistently
+    const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    if (sort === 'oldest') {
+      return (Number(a.createdAt || 0) - Number(b.createdAt || 0)) || String(a.id).localeCompare(String(b.id));
+    }
+    if (sort === 'importance') {
+      const ra = (NOTE_IMP_MAP[a.importance] || NOTE_IMP_MAP.normal).rank;
+      const rb = (NOTE_IMP_MAP[b.importance] || NOTE_IMP_MAP.normal).rank;
+      if (rb !== ra) return rb - ra;
+      return (Number(b.createdAt || 0) - Number(a.createdAt || 0)) || String(a.id).localeCompare(String(b.id));
+    }
+    if (sort === 'difficulty') {
+      const ra = (NOTE_DIFF_MAP[a.difficulty] || NOTE_DIFF_MAP.easy).rank;
+      const rb = (NOTE_DIFF_MAP[b.difficulty] || NOTE_DIFF_MAP.easy).rank;
+      if (rb !== ra) return rb - ra;
+      return (Number(b.createdAt || 0) - Number(a.createdAt || 0)) || String(a.id).localeCompare(String(b.id));
+    }
+    // Default ('newest' & 'pinned')
+    return (Number(b.createdAt || 0) - Number(a.createdAt || 0)) || String(a.id).localeCompare(String(b.id));
+  });
+  return filtered;
+}
+function countActiveNoteFilters() {
+  let n = 0;
+  if (UI.noteFilterImp !== 'all') n++;
+  if (UI.noteFilterDiff !== 'all') n++;
+  if (UI.noteFilterAttach !== 'all') n++;
+  if (UI.noteFilterPin !== 'all') n++;
+  if (String(UI.noteSearch || '').trim()) n++;
+  return n;
+}
+
+const MEDIA_STORE = {
+  _idbName: 'sts_media_store_v1',
+  _storeName: 'blobs',
+  _dbPromise: null,
+  _cache: new Map(), // key `${id}:${kind}` -> dataUrl | '' (missing sentinel)
+  _inflightRemote: new Set(),
+  _observer: null,
+
+  _hasNative() {
+    return !!(AB && typeof AB.mediaPut === 'function' && typeof AB.mediaGet === 'function' && typeof AB.mediaDelete === 'function');
+  },
+  _openIdb() {
+    if (this._dbPromise) return this._dbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    this._dbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(this._idbName, 1);
+        req.onupgradeneeded = e => {
+          const idb = e.target.result;
+          if (!idb.objectStoreNames.contains(this._storeName)) {
+            idb.createObjectStore(this._storeName, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch(e) { resolve(null); }
+    });
+    return this._dbPromise;
+  },
+  _cacheSet(key, val) {
+    if (this._cache.size > 120) {
+      const oldest = this._cache.keys().next().value;
+      if (oldest) this._cache.delete(oldest);
+    }
+    this._cache.set(key, val);
+  },
+  detectMimeFromBytes(bytes) {
+    if (!bytes || bytes.length < 12) return '';
+    if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
+        bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) return 'image/png';
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+        (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+    return '';
+  },
+  async _dataUrlToCanvasBlob(imgEl, maxDim, mime, quality) {
+    let w = imgEl.naturalWidth || imgEl.width || 0;
+    let h = imgEl.naturalHeight || imgEl.height || 0;
+    if (!w || !h) throw new Error('ابعاد تصویر معتبر نیست');
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    if (mime === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.drawImage(imgEl, 0, 0, w, h);
+    const dataUrl = cv.toDataURL(mime, quality);
+    const b64 = dataUrl.split(',')[1] || '';
+    const estBytes = Math.floor(b64.length * 0.75);
+    return { dataUrl, mime, b64, bytes: estBytes, w, h };
+  },
+  _loadImageFromDataUrl(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        if (!img.naturalWidth || !img.naturalHeight) reject(new Error('فایل تصویر خراب یا خالی است'));
+        else resolve(img);
+      };
+      img.onerror = () => reject(new Error('فایل تصویر قابل خواندن نیست یا خراب شده است'));
+      img.src = url;
+    });
+  },
+  async processFile(file) {
+    if (!file) throw new Error('هیچ فایلی انتخاب نشده است');
+    if (!file.size || file.size <= 0) throw new Error('فایل انتخاب‌شده خالی است');
+    if (file.size > MEDIA_MAX_INPUT_BYTES) throw new Error('حجم تصویر بیش از حد مجاز (۱۲ مگابایت) است');
+    const declaredType = String(file.type || '').toLowerCase().trim();
+    if (declaredType && !MEDIA_ALLOWED_MIMES.has(declaredType)) {
+      throw new Error('فرمت فایل پشتیبانی نمی‌شود. فقط JPG، PNG، WebP یا GIF مجاز است.');
+    }
+    const buf = await file.arrayBuffer();
+    const head = new Uint8Array(buf.slice(0, 16));
+    const detectedMime = this.detectMimeFromBytes(head);
+    if (!detectedMime) {
+      throw new Error('محتوای فایل یک تصویر معتبر (JPG / PNG / WebP / GIF) نیست.');
+    }
+    const rawBlob = new Blob([buf], { type: detectedMime });
+    const rawUrl = URL.createObjectURL(rawBlob);
+    let imgEl;
+    try {
+      imgEl = await this._loadImageFromDataUrl(rawUrl);
+    } finally {
+      URL.revokeObjectURL(rawUrl);
+    }
+    // Resize & compress safely so offline storage and E2EE sync stay fast and compact
+    const outMime = 'image/jpeg';
+    let full = await this._dataUrlToCanvasBlob(imgEl, MEDIA_MAX_FULL_DIM, outMime, 0.84);
+    let tries = [
+      [1600, 0.78], [1280, 0.74], [1024, 0.68], [800, 0.62]
+    ];
+    for (let i = 0; i < tries.length && full.bytes > MEDIA_MAX_STORED_BYTES; i++) {
+      full = await this._dataUrlToCanvasBlob(imgEl, tries[i][0], outMime, tries[i][1]);
+    }
+    if (full.bytes > MEDIA_MAX_STORED_BYTES) {
+      throw new Error('حتی پس از فشرده‌سازی، حجم تصویر بیش از حد مجاز است');
+    }
+    const thumb = await this._dataUrlToCanvasBlob(imgEl, MEDIA_MAX_THUMB_DIM, outMime, 0.76);
+    return { full, thumb, mime: outMime };
+  },
+  async putPart(id, kind, mime, b64, dataUrl) {
+    if (!isValidMediaId(id) || (kind !== 'full' && kind !== 'thumb')) {
+      return { ok: false, error: 'شناسه تصویر نامعتبر است' };
+    }
+    const fullUrl = dataUrl || `data:${mime};base64,${b64}`;
+    if (this._hasNative()) {
+      try {
+        const resRaw = AB.mediaPut(id, kind, mime, b64);
+        const res = resRaw ? JSON.parse(resRaw) : { ok: false, error: 'IO_ERROR' };
+        if (!res.ok) {
+          const msg = res.error === 'QUOTA_EXCEEDED'
+            ? 'فضای ذخیره‌سازی تصاویر پر شده است'
+            : (res.error === 'TOO_LARGE' ? 'حجم تصویر بیش از حد مجاز است' : 'خطا در ذخیره فایل تصویر روی دستگاه');
+          return { ok: false, error: msg };
+        }
+        this._cacheSet(`${id}:${kind}`, fullUrl);
+        return { ok: true };
+      } catch(e) {
+        return { ok: false, error: 'خطا در ارتباط با حافظه داخلی دستگاه' };
+      }
+    }
+    const idb = await this._openIdb();
+    if (!idb) return { ok: false, error: 'مرورگر از حافظه آفلاین تصویر (IndexedDB) پشتیبانی نمی‌کند' };
+    return new Promise(resolve => {
+      try {
+        const tx = idb.transaction(this._storeName, 'readwrite');
+        tx.objectStore(this._storeName).put({ key: `${id}:${kind}`, id, kind, mime, dataUrl: fullUrl, updatedAt: Date.now() });
+        tx.oncomplete = () => {
+          this._cacheSet(`${id}:${kind}`, fullUrl);
+          resolve({ ok: true });
+        };
+        tx.onerror = () => {
+          const errName = tx.error && tx.error.name;
+          resolve({ ok: false, error: errName === 'QuotaExceededError' ? 'حافظه مرورگر برای ذخیره تصویر پر شده است' : 'خطا در ذخیره تصویر' });
+        };
+      } catch(e) {
+        resolve({ ok: false, error: 'خطا در دسترسی به حافظه تصویر' });
+      }
+    });
+  },
+  async saveProcessed(processed) {
+    const id = newMediaId();
+    const rFull = await this.putPart(id, 'full', processed.full.mime, processed.full.b64, processed.full.dataUrl);
+    if (!rFull.ok) throw new Error(rFull.error || 'ذخیره تصویر ناموفق بود');
+    const rThumb = await this.putPart(id, 'thumb', processed.thumb.mime, processed.thumb.b64, processed.thumb.dataUrl);
+    if (!rThumb.ok) {
+      await this.deleteRaw(id);
+      throw new Error(rThumb.error || 'ذخیره پیش‌نمایش تصویر ناموفق بود');
+    }
+    // Queue best-effort E2EE cloud media upload if signed in (never blocks offline save)
+    if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.uploadMediaBlob === 'function') {
+      try {
+        window.ACCOUNT_SYNC.uploadMediaBlob(id, processed.full.dataUrl, processed.thumb.dataUrl, processed.mime);
+      } catch(e) {}
+    }
+    return id;
+  },
+  async get(id, kind='thumb') {
+    if (!isValidMediaId(id)) return null;
+    const k = kind === 'full' ? 'full' : 'thumb';
+    const cacheKey = `${id}:${k}`;
+    if (this._cache.has(cacheKey)) {
+      const hit = this._cache.get(cacheKey);
+      return hit || null;
+    }
+    let val = null;
+    if (this._hasNative()) {
+      try {
+        const res = AB.mediaGet(id, k);
+        if (typeof res === 'string' && res.startsWith('data:image/')) val = res;
+      } catch(e) {}
+    } else {
+      const idb = await this._openIdb();
+      if (idb) {
+        val = await new Promise(resolve => {
+          try {
+            const tx = idb.transaction(this._storeName, 'readonly');
+            const req = tx.objectStore(this._storeName).get(cacheKey);
+            req.onsuccess = () => resolve(req.result && req.result.dataUrl ? req.result.dataUrl : null);
+            req.onerror = () => resolve(null);
+          } catch(e) { resolve(null); }
+        });
+      }
+    }
+    if (val) {
+      this._cacheSet(cacheKey, val);
+      return val;
+    }
+    // Attempt one-time background fetch from E2EE cloud media store when missing locally
+    if (!this._inflightRemote.has(id) && window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.downloadMediaBlob === 'function') {
+      this._inflightRemote.add(id);
+      try {
+        const fetched = await window.ACCOUNT_SYNC.downloadMediaBlob(id);
+        if (fetched && fetched.fullDataUrl) {
+          await this.putPart(id, 'full', fetched.mime || 'image/jpeg', (fetched.fullDataUrl.split(',')[1] || ''), fetched.fullDataUrl);
+          if (fetched.thumbDataUrl) {
+            await this.putPart(id, 'thumb', fetched.mime || 'image/jpeg', (fetched.thumbDataUrl.split(',')[1] || ''), fetched.thumbDataUrl);
+          }
+          const resolved = k === 'thumb' ? (fetched.thumbDataUrl || fetched.fullDataUrl) : fetched.fullDataUrl;
+          this._cacheSet(cacheKey, resolved);
+          return resolved;
+        }
+      } catch(e) {
+      } finally {
+        this._inflightRemote.delete(id);
+      }
+    }
+    return null;
+  },
+  async deleteRaw(id) {
+    if (!isValidMediaId(id)) return false;
+    this._cache.delete(`${id}:full`);
+    this._cache.delete(`${id}:thumb`);
+    let removed = false;
+    if (this._hasNative()) {
+      try { removed = !!AB.mediaDelete(id); } catch(e) {}
+    } else {
+      const idb = await this._openIdb();
+      if (idb) {
+        removed = await new Promise(resolve => {
+          try {
+            const tx = idb.transaction(this._storeName, 'readwrite');
+            const st = tx.objectStore(this._storeName);
+            st.delete(`${id}:full`);
+            st.delete(`${id}:thumb`);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch(e) { resolve(false); }
+        });
+      }
+    }
+    return removed;
+  },
+  async deleteIfUnreferenced(id) {
+    if (!isValidMediaId(id)) return false;
+    if (getMediaRefCount(id) > 0) return false;
+    const ok = await this.deleteRaw(id);
+    if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.deleteMediaBlob === 'function') {
+      try { window.ACCOUNT_SYNC.deleteMediaBlob(id); } catch(e) {}
+    }
+    return ok;
+  },
+  async hydrateElement(el) {
+    if (!el || el.dataset.mediaLoaded === '1') return;
+    const id = el.dataset.mediaRef || '';
+    const kind = el.dataset.mediaKind || 'thumb';
+    if (!isValidMediaId(id)) {
+      el.dataset.mediaLoaded = '1';
+      el.innerHTML = `<span class="xs muted">تصویر نامعتبر</span>`;
+      return;
+    }
+    el.dataset.mediaLoaded = 'loading';
+    const dataUrl = await this.get(id, kind);
+    if (!el.isConnected) return;
+    el.dataset.mediaLoaded = '1';
+    if (dataUrl) {
+      const cls = el.dataset.mediaCls || '';
+      const alt = el.dataset.mediaAlt || 'تصویر پیوست‌شده';
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = alt;
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      if (cls) img.className = cls;
+      img.onerror = () => {
+        el.innerHTML = `<div class="fc-media-missing">⚠ خطا در بارگذاری تصویر</div>`;
+      };
+      el.innerHTML = '';
+      el.appendChild(img);
+    } else {
+      const missingMode = el.dataset.mediaMissing || 'compact';
+      el.innerHTML = missingMode === 'box'
+        ? `<div class="fc-media-missing">⚠ تصویر در دسترس نیست یا روی این دستگاه ذخیره نشده است.</div>`
+        : `<span class="xs muted" title="تصویر در دسترس نیست">⚠ تصویر نیست</span>`;
+    }
+  },
+  hydrateAll(root) {
+    const scope = root || document;
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
+    const targets = scope.querySelectorAll('[data-media-ref]:not([data-media-loaded="1"]):not([data-media-loaded="loading"])');
+    if (!targets.length) return;
+    if (typeof IntersectionObserver !== 'undefined') {
+      if (!this._observer) {
+        this._observer = new IntersectionObserver(entries => {
+          entries.forEach(en => {
+            if (en.isIntersecting) {
+              this._observer.unobserve(en.target);
+              this.hydrateElement(en.target);
+            }
+          });
+        }, { rootMargin: '180px' });
+      }
+      targets.forEach(el => {
+        if (el.dataset.mediaEager === '1') this.hydrateElement(el);
+        else this._observer.observe(el);
+      });
+    } else {
+      targets.forEach(el => this.hydrateElement(el));
+    }
+  }
+};
+
+const IMG_VIEWER = {
+  open: false,
+  mediaId: '',
+  title: '',
+  scale: 1,
+  tx: 0,
+  ty: 0,
+  drag: null,
+  pinchDist: 0,
+  pinchScale: 1,
+  async show(mediaId, title) {
+    const host = $('#imgViewerHost');
+    if (!host) return;
+    this.open = true;
+    this.mediaId = mediaId || '';
+    this.title = title || 'مشاهده تصویر';
+    this.scale = 1; this.tx = 0; this.ty = 0; this.drag = null; this.pinchDist = 0;
+    host.innerHTML = `
+      <div class="img-viewer-bg" role="dialog" aria-modal="true" aria-label="${esc(this.title)}" data-testid="img_viewer_overlay">
+        <div class="img-viewer-top">
+          <div class="img-viewer-title" dir="auto">${esc(this.title)}</div>
+          <button class="img-viewer-btn" style="min-width:44px;padding:0 12px" data-testid="img_viewer_close_btn" onclick="IMG_VIEWER.close()" aria-label="بستن">✕</button>
+        </div>
+        <div class="img-viewer-stage" id="imgViewerStage">
+          <div class="img-viewer-status" id="imgViewerStatus">⏳ در حال بارگذاری تصویر...</div>
+        </div>
+        <div class="img-viewer-controls">
+          <button class="img-viewer-btn" data-testid="img_viewer_zoom_out" onclick="IMG_VIEWER.zoom(-0.4)" aria-label="کوچک‌نمایی">−</button>
+          <span class="img-viewer-zoom-lbl num" id="imgViewerZoomLbl">۱۰۰٪</span>
+          <button class="img-viewer-btn" data-testid="img_viewer_zoom_in" onclick="IMG_VIEWER.zoom(0.4)" aria-label="بزرگ‌نمایی">＋</button>
+          <button class="img-viewer-btn" onclick="IMG_VIEWER.reset()">بازنشانی</button>
+        </div>
+      </div>`;
+    if (!isValidMediaId(mediaId)) {
+      const st = $('#imgViewerStatus');
+      if (st) st.innerHTML = '⚠ شناسه تصویر معتبر نیست یا فایل حذف شده است.';
+      return;
+    }
+    const reqId = mediaId;
+    const dataUrl = await MEDIA_STORE.get(mediaId, 'full') || await MEDIA_STORE.get(mediaId, 'thumb');
+    if (!this.open || this.mediaId !== reqId) return;
+    const stage = $('#imgViewerStage');
+    if (!stage) return;
+    if (!dataUrl) {
+      stage.innerHTML = `<div class="img-viewer-status">⚠ تصویر در دسترس نیست یا روی این دستگاه ذخیره نشده است.</div>`;
+      return;
+    }
+    stage.innerHTML = `<img id="imgViewerImg" class="img-viewer-img" src="${dataUrl}" alt="${esc(this.title)}" draggable="false">`;
+    this._bindGestures(stage);
+  },
+  _applyTransform() {
+    const img = $('#imgViewerImg');
+    const lbl = $('#imgViewerZoomLbl');
+    if (lbl) lbl.textContent = fa(Math.round(this.scale * 100)) + '٪';
+    if (!img) return;
+    if (this.scale <= 1.01) { this.tx = 0; this.ty = 0; }
+    img.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+  },
+  zoom(delta) {
+    this.scale = Math.max(0.75, Math.min(4.5, Number((this.scale + delta).toFixed(2))));
+    this._applyTransform();
+  },
+  reset() {
+    this.scale = 1; this.tx = 0; this.ty = 0;
+    this._applyTransform();
+  },
+  close() {
+    this.open = false; this.mediaId = ''; this.drag = null;
+    const host = $('#imgViewerHost');
+    if (host) host.innerHTML = '';
+  },
+  _bindGestures(stage) {
+    stage.ondblclick = () => {
+      if (this.scale > 1.2) this.reset();
+      else { this.scale = 2.2; this._applyTransform(); }
+    };
+    stage.onwheel = e => {
+      e.preventDefault();
+      this.zoom(e.deltaY < 0 ? 0.25 : -0.25);
+    };
+    stage.onpointerdown = e => {
+      if (this.scale <= 1.01) return;
+      this.drag = { x: e.clientX - this.tx, y: e.clientY - this.ty };
+      stage.classList.add('dragging');
+      try { stage.setPointerCapture(e.pointerId); } catch(err) {}
+    };
+    stage.onpointermove = e => {
+      if (!this.drag) return;
+      this.tx = e.clientX - this.drag.x;
+      this.ty = e.clientY - this.drag.y;
+      this._applyTransform();
+    };
+    stage.onpointerup = stage.onpointercancel = () => {
+      this.drag = null;
+      stage.classList.remove('dragging');
+    };
+    stage.ontouchstart = e => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        this.pinchDist = Math.hypot(dx, dy);
+        this.pinchScale = this.scale;
+      }
+    };
+    stage.ontouchmove = e => {
+      if (e.touches.length === 2 && this.pinchDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const d = Math.hypot(dx, dy);
+        this.scale = Math.max(0.75, Math.min(4.5, this.pinchScale * (d / this.pinchDist)));
+        this._applyTransform();
+      }
+    };
+    stage.ontouchend = () => { this.pinchDist = 0; };
+  }
+};
+
 function makeDefaultDB() {
   return {
     version: 5,
@@ -3102,6 +3992,7 @@ function makeDefaultDB() {
     exams: [],
     activeExam: makeDefaultExam(true, 0),
     cards: [],
+    notes: [],
     profile: {
       userId: '',
       displayName: '',
@@ -3120,7 +4011,7 @@ function makeDefaultDB() {
       users: []
     },
     ui: { collapsed: {} },
-    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {} }
+    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {}, noteDeletions: {}, cardDeletions: {} }
   };
 }
 
@@ -3211,7 +4102,9 @@ function normalizeLoadedDB(p, def) {
     drafts: {},
     ...(p.meta || {}),
     completedFocusSessions: completedMap,
-    sessionDeletions: (p.meta && p.meta.sessionDeletions && typeof p.meta.sessionDeletions === 'object') ? { ...p.meta.sessionDeletions } : {}
+    sessionDeletions: (p.meta && p.meta.sessionDeletions && typeof p.meta.sessionDeletions === 'object') ? { ...p.meta.sessionDeletions } : {},
+    noteDeletions: (p.meta && p.meta.noteDeletions && typeof p.meta.noteDeletions === 'object') ? { ...p.meta.noteDeletions } : {},
+    cardDeletions: (p.meta && p.meta.cardDeletions && typeof p.meta.cardDeletions === 'object') ? { ...p.meta.cardDeletions } : {}
   };
   return {
     ...def,
@@ -3231,7 +4124,8 @@ function normalizeLoadedDB(p, def) {
     studyAdjustments: normAdjustments,
     focus: normFocus,
     exams: Array.isArray(p.exams) ? p.exams : [],
-    cards: Array.isArray(p.cards) ? p.cards : []
+    cards: Array.isArray(p.cards) ? p.cards.map(normalizeCard).filter(Boolean) : [],
+    notes: Array.isArray(p.notes) ? p.notes.map(normalizeNote).filter(Boolean) : []
   };
 }
 
@@ -5104,8 +5998,17 @@ const UI = {
   usersFetchedOnce: false,
   usersWriteEnabled: COMMUNITY.getConfig().writeEnabled,
   catId: 0,
-  catTab: 'hist',       // hist | hard
+  catTab: 'hist',       // hist | hard | notes
   hardFilter: 'all',    // all | hard | very
+  noteSearch: '',
+  noteFiltersOpen: false,
+  noteFilterImp: 'all',     // all | normal | medium | important | very_important
+  noteFilterDiff: 'all',    // all | easy | medium | hard | very_hard
+  noteFilterAttach: 'all',  // all | text | image | both
+  noteFilterPin: 'all',     // all | pinned | unpinned
+  noteSort: 'newest',       // newest | oldest | importance | difficulty | pinned
+  noteBusy: false,
+  cardBusy: false,
   weekOffset: 0,
   reportOffset: 0,
   planSelectMode: false,
@@ -7150,9 +8053,150 @@ function renderCategoriesView() {
       </div>`).join('') : '<div class="empty-box">هنوز درسی اضافه نکرده‌ای. مثلاً «فیزیک» یا «شیمی» را بساز!</div>');
 }
 
+function renderNotesTabHtml(cat) {
+  const subjectNotes = getSubjectNotes(cat.id);
+  const pinnedTotal = subjectNotes.filter(n => n.isPinned).length;
+  const filtered = filterAndSortNotes(subjectNotes, cat.id, {
+    importance: UI.noteFilterImp,
+    difficulty: UI.noteFilterDiff,
+    attachment: UI.noteFilterAttach,
+    pin: UI.noteFilterPin,
+    sort: UI.noteSort
+  }, UI.noteSearch);
+  const activeFilterCount = countActiveNoteFilters();
+
+  const sortLabels = {
+    newest: 'جدیدترین',
+    oldest: 'قدیمی‌ترین',
+    importance: 'بیشترین اهمیت',
+    difficulty: 'بیشترین سختی',
+    pinned: 'سنجاق‌شده اول'
+  };
+
+  return `
+    <div class="notes-head-bar">
+      <div>
+        <b class="small">نکته‌های ${esc(cat.name)}</b>
+        <div class="xs muted num" data-testid="notes_count_label">
+          ${activeFilterCount ? `نمایش ${fa(filtered.length)} از ${fa(subjectNotes.length)} نکته` : `${fa(subjectNotes.length)} نکته${pinnedTotal ? ` • ${fa(pinnedTotal)} سنجاق‌شده` : ''}`}
+        </div>
+      </div>
+      <button class="btn btn-sm btn-primary" data-testid="add_note_btn" onclick="APP.openNoteModal('')">＋ افزودن نکته</button>
+    </div>
+
+    <div class="notes-quick-row">
+      <button class="chip ${UI.noteFilterPin === 'pinned' ? 'on' : ''}" style="--cc:var(--accent)" data-testid="filter_pinned_notes_btn" onclick="APP.togglePinnedNotesFilter()">
+        📌 نکته‌های سنجاق‌شده (${fa(pinnedTotal)})
+      </button>
+      <button class="chip ${UI.noteFiltersOpen || activeFilterCount > 0 ? 'on' : ''}" style="--cc:var(--accent)" data-testid="toggle_note_filters_btn" onclick="APP.toggleNoteFiltersPanel()">
+        ⚙️ فیلتر و مرتب‌سازی${activeFilterCount ? ` (${fa(activeFilterCount)})` : ''}
+      </button>
+      ${activeFilterCount ? `<button class="chip" style="--cc:var(--bad)" data-testid="clear_note_filters_btn" onclick="APP.clearNoteFilters()">✕ پاک کردن همه فیلترها</button>` : ''}
+    </div>
+
+    <div style="margin-bottom:10px">
+      <input type="search" class="input" dir="auto" data-testid="notes_search_input" placeholder="🔍 جستجو در عنوان، توضیحات و پاسخ..." value="${esc(UI.noteSearch)}" oninput="APP.setNoteSearch(this.value)">
+    </div>
+
+    ${UI.noteFiltersOpen ? `
+      <div class="notes-filter-panel" data-testid="notes_filter_panel">
+        <div class="notes-filter-grid">
+          <div class="field" style="margin:0">
+            <label>درجه اهمیت</label>
+            <select class="input" data-testid="note_filter_importance" onchange="APP.setNoteFilter('importance', this.value)">
+              <option value="all" ${UI.noteFilterImp === 'all' ? 'selected' : ''}>همه</option>
+              ${NOTE_IMPORTANCE.map(x => `<option value="${x.id}" ${UI.noteFilterImp === x.id ? 'selected' : ''}>${x.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="margin:0">
+            <label>درجه سختی</label>
+            <select class="input" data-testid="note_filter_difficulty" onchange="APP.setNoteFilter('difficulty', this.value)">
+              <option value="all" ${UI.noteFilterDiff === 'all' ? 'selected' : ''}>همه</option>
+              ${NOTE_DIFFICULTY.map(x => `<option value="${x.id}" ${UI.noteFilterDiff === x.id ? 'selected' : ''}>${x.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="margin:0">
+            <label>نوع محتوا</label>
+            <select class="input" data-testid="note_filter_attachment" onchange="APP.setNoteFilter('attachment', this.value)">
+              <option value="all" ${UI.noteFilterAttach === 'all' ? 'selected' : ''}>همه</option>
+              <option value="text" ${UI.noteFilterAttach === 'text' ? 'selected' : ''}>فقط متن</option>
+              <option value="image" ${UI.noteFilterAttach === 'image' ? 'selected' : ''}>فقط تصویر</option>
+              <option value="both" ${UI.noteFilterAttach === 'both' ? 'selected' : ''}>متن و تصویر</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0">
+            <label>وضعیت سنجاق</label>
+            <select class="input" data-testid="note_filter_pin" onchange="APP.setNoteFilter('pin', this.value)">
+              <option value="all" ${UI.noteFilterPin === 'all' ? 'selected' : ''}>همه</option>
+              <option value="pinned" ${UI.noteFilterPin === 'pinned' ? 'selected' : ''}>سنجاق‌شده</option>
+              <option value="unpinned" ${UI.noteFilterPin === 'unpinned' ? 'selected' : ''}>عادی (بدون سنجاق)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin:0">
+          <label>مرتب‌سازی بر اساس</label>
+          <select class="input" data-testid="note_sort_select" onchange="APP.setNoteFilter('sort', this.value)">
+            ${Object.keys(sortLabels).map(k => `<option value="${k}" ${UI.noteSort === k ? 'selected' : ''}>${sortLabels[k]}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    ` : ''}
+
+    ${filtered.length ? filtered.map(n => {
+      const imp = NOTE_IMP_MAP[n.importance] || NOTE_IMP_MAP.normal;
+      const diff = NOTE_DIFF_MAP[n.difficulty] || NOTE_DIFF_MAP.easy;
+      const hasImg = noteHasImage(n);
+      const safeId = esc(n.id);
+      const preview = String(n.description || '').trim() || String(n.answer || '').trim();
+      return `
+        <article class="note-card ${n.isPinned ? 'pinned' : ''}" style="--imp-color:${imp.color}" data-testid="note_card_${safeId}">
+          <div class="note-card-head">
+            <div class="note-card-title" dir="auto" onclick="APP.viewNote('${safeId}')">${esc(n.title)}</div>
+            <button type="button" class="note-pin-btn ${n.isPinned ? 'on' : ''}" data-testid="note_pin_btn_${safeId}" onclick="APP.togglePinNote('${safeId}')" title="${n.isPinned ? 'برداشتن سنجاق' : 'سنجاق کردن'}" aria-label="${n.isPinned ? 'برداشتن سنجاق' : 'سنجاق کردن'}">📌</button>
+          </div>
+          <div class="note-badges">
+            ${n.isPinned ? `<span class="note-badge pin-tag">📌 سنجاق‌شده</span>` : ''}
+            <span class="note-badge" style="--bc:${imp.color}">اهمیت: ${imp.label}</span>
+            <span class="note-badge" style="--bc:${diff.color}">سختی: ${diff.label}</span>
+            ${hasImg ? `<span class="note-badge img-tag">🖼 دارای تصویر</span>` : ''}
+          </div>
+          ${preview ? `<div class="note-preview-text" dir="auto" onclick="APP.viewNote('${safeId}')">${esc(preview)}</div>` : ''}
+          ${hasImg ? `
+            <div class="note-thumb-row">
+              <div class="note-thumb-box" data-media-ref="${esc(n.imageReference)}" data-media-kind="thumb" data-media-alt="${esc(n.title)}" data-media-missing="compact">
+                <span class="xs muted">…</span>
+              </div>
+              <div style="flex:1;min-width:0">
+                <div class="xs muted" style="margin-bottom:6px">پیوست تصویری</div>
+                <button type="button" class="btn btn-xs btn-soft" data-testid="note_view_img_btn_${safeId}" onclick="APP.openNoteImage('${safeId}')">🖼 نمایش تصویر</button>
+              </div>
+            </div>
+          ` : ''}
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <span class="xs muted num">${fmtJalali(n.createdAt)}${n.updatedAt && n.updatedAt > n.createdAt + 1000 ? ' • ویرایش‌شده' : ''}</span>
+            <div class="note-card-actions">
+              <button type="button" class="btn btn-xs btn-soft" onclick="APP.viewNote('${safeId}')">مشاهده</button>
+              <button type="button" class="btn btn-xs btn-soft" data-testid="note_edit_btn_${safeId}" onclick="APP.openNoteModal('${safeId}')">✎ ویرایش</button>
+              <button type="button" class="btn btn-xs btn-danger" data-testid="note_delete_btn_${safeId}" onclick="APP.deleteNote('${safeId}')">🗑</button>
+            </div>
+          </div>
+        </article>`;
+    }).join('') : `
+      <div class="empty-box" data-testid="notes_empty_state">
+        ${subjectNotes.length === 0
+          ? `<div style="margin-bottom:10px">هنوز نکته‌ای برای «${esc(cat.name)}» ثبت نکرده‌ای.</div>
+             <button type="button" class="btn btn-sm btn-primary" onclick="APP.openNoteModal('')">＋ افزودن اولین نکته</button>`
+          : `<div style="margin-bottom:10px">هیچ نکته‌ای با فیلترها یا جستجوی فعلی پیدا نشد.</div>
+             <button type="button" class="btn btn-sm btn-soft" onclick="APP.clearNoteFilters()">پاک کردن همه فیلترها</button>`}
+      </div>
+    `}
+  `;
+}
+
 function renderCategoryDetailView() {
   const c = UI.catId ? (getCategory(UI.catId) || { id: UI.catId, name: 'درس', color: '#94a3b8' }) : { id: 0, name: 'بدون دسته', color: '#94a3b8' };
   const s = catStats(UI.catId);
+  const noteCount = getSubjectNotes(UI.catId).length;
   const trendList = s.list.slice().sort((a, b) => a.ts - b.ts).slice(-8);
 
   let tabBody = '';
@@ -7169,6 +8213,8 @@ function renderCategoryDetailView() {
           <button class="btn btn-xs btn-danger" onclick="APP.deleteHistoryExam('${x.id}')">🗑</button>
         </div>
       </div>`).join('') : '<div class="empty-box">هنوز آزمونی در این درس ثبت نشده است.</div>';
+  } else if (UI.catTab === 'notes') {
+    tabBody = renderNotesTabHtml(c);
   } else {
     const hardAll = [];
     s.list.forEach(x => (x.hardMarks || []).filter(h => !h.mastered).forEach(h => hardAll.push({ x, h })));
@@ -7206,9 +8252,10 @@ function renderCategoryDetailView() {
       <div class="stat-box"><strong class="num">${fa(s.todayCount)}</strong><small>آزمون امروز</small></div>
     </div>
     ${trendList.length >= 2 ? `<div class="card"><b class="xs muted" style="display:block;margin-bottom:6px">روند درصد ${esc(c.name)}</b>${svgLineChart(trendList.map(x => Math.max(0, x.percent)), trendList.map(x => fmtJalali(x.ts, { month:'numeric', day:'numeric' })), 100, true, 'lgCat')}</div>` : ''}
-    <div class="chrome-tabs">
-      <button class="${UI.catTab === 'hist' ? 'on' : ''}" onclick="APP.setCatTab('hist')">تاریخچه آزمون‌ها (${fa(s.count)})</button>
-      <button class="${UI.catTab === 'hard' ? 'on' : ''}" onclick="APP.setCatTab('hard')">سوال‌های سخت (${fa(s.hardCount)})</button>
+    <div class="chrome-tabs" role="tablist">
+      <button role="tab" aria-selected="${UI.catTab === 'hist'}" class="${UI.catTab === 'hist' ? 'on' : ''}" data-testid="cat_tab_hist" onclick="APP.setCatTab('hist')">تاریخچه آزمون‌ها (${fa(s.count)})</button>
+      <button role="tab" aria-selected="${UI.catTab === 'hard'}" class="${UI.catTab === 'hard' ? 'on' : ''}" data-testid="cat_tab_hard" onclick="APP.setCatTab('hard')">سوال‌های سخت (${fa(s.hardCount)})</button>
+      <button role="tab" aria-selected="${UI.catTab === 'notes'}" class="${UI.catTab === 'notes' ? 'on' : ''}" data-testid="cat_tab_notes" onclick="APP.setCatTab('notes')">نکته‌ها (${fa(noteCount)})</button>
     </div>
     ${tabBody}
   `;
@@ -7258,8 +8305,11 @@ function renderFlashcardsView() {
   const due = getDueFlashcards(UI.fcFilterCat);
   const cur = due[0] || null;
   const allFiltered = DB.cards.filter(c => !UI.fcFilterCat || c.catId === UI.fcFilterCat);
+  const activeSideText = cur ? (UI.fcRevealed ? cur.back : cur.front) : '';
+  const activeSideImg = cur ? (UI.fcRevealed ? (cur.backImageReference || '') : (cur.frontImageReference || '')) : '';
+  const activeSideLabel = UI.fcRevealed ? 'پاسخ / پشت کارت' : 'سوال / روی کارت';
 
-  return subHeader('🃏 فلش‌کارت (جعبه لایتنر)', `<button class="btn btn-xs btn-primary" onclick="APP.openCardModal(0)">＋ کارت جدید</button>`) + `
+  return subHeader('🃏 فلش‌کارت (جعبه لایتنر)', `<button class="btn btn-xs btn-primary" data-testid="add_flashcard_btn" onclick="APP.openCardModal(0)">＋ کارت جدید</button>`) + `
     <div class="chips" style="margin-bottom:12px">
       <button class="chip ${!UI.fcFilterCat ? 'on' : ''}" onclick="APP.setFcCat(0)">همه (${fa(DB.cards.length)})</button>
       ${DB.categories.map(c => `<button class="chip ${UI.fcFilterCat === c.id ? 'on' : ''}" style="--cc:${c.color}" onclick="APP.setFcCat(${c.id})"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
@@ -7271,9 +8321,17 @@ function renderFlashcardsView() {
           <span>آماده مرور: ${fa(due.length)} کارت</span>
           <span>جعبه ${fa((cur.box || 0) + 1)} از ۵</span>
         </div>
-        <div class="fc-card" onclick="APP.toggleFcReveal()">
+        <div class="fc-card" data-testid="flashcard_review_surface" onclick="APP.toggleFcReveal()">
           <span class="xs muted">${UI.fcRevealed ? 'پاسخ / پشت کارت' : 'سوال / روی کارت (برای نمایش پاسخ لمس کن)'}</span>
-          <b style="font-size:17px;line-height:1.8">${esc(UI.fcRevealed ? cur.back : cur.front)}</b>
+          ${activeSideImg ? `
+            <div class="fc-media-wrap">
+              <div data-media-ref="${esc(activeSideImg)}" data-media-kind="thumb" data-media-cls="fc-media-thumb" data-media-alt="${esc(activeSideLabel)}" data-media-missing="box" data-media-eager="1" data-testid="fc_active_image_${UI.fcRevealed ? 'back' : 'front'}">
+                <span class="xs muted">⏳ در حال بارگذاری تصویر...</span>
+              </div>
+              <button type="button" class="btn btn-xs btn-soft" data-testid="fc_zoom_img_btn" onclick="event.stopPropagation(); APP.openCardImage(${Number(cur.id)}, '${UI.fcRevealed ? 'back' : 'front'}')">🔍 بزرگ‌نمایی تصویر</button>
+            </div>
+          ` : ''}
+          ${activeSideText ? `<b dir="auto" style="font-size:17px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere">${esc(activeSideText)}</b>` : ''}
           <div class="fc-box-dots">${[0,1,2,3,4].map(i => `<span class="${i <= (cur.box || 0) ? 'on' : ''}"></span>`).join('')}</div>
         </div>
         <div style="margin-top:12px">
@@ -7281,7 +8339,7 @@ function renderFlashcardsView() {
             <div class="grid-2">
               <button class="btn btn-ok" onclick="APP.gradeCard(${cur.id}, true)">✓ بلد بودم</button>
               <button class="btn btn-danger-solid" onclick="APP.gradeCard(${cur.id}, false)">✗ فراموش کردم</button>
-            </div>` : `<button class="btn btn-primary btn-full" onclick="APP.toggleFcReveal()">نمایش پاسخ</button>`}
+            </div>` : `<button class="btn btn-primary btn-full" data-testid="fc_reveal_btn" onclick="APP.toggleFcReveal()">نمایش پاسخ</button>`}
         </div>
       </div>` : '<div class="empty-box" style="margin-bottom:12px">🎉 کارتی برای مرور الان نیست!</div>'}
 
@@ -7289,14 +8347,18 @@ function renderFlashcardsView() {
       <div class="card-title"><h3>لیست کارت‌ها (${fa(allFiltered.length)})</h3></div>
       ${allFiltered.length ? allFiltered.map(c => {
         const cat = getCategory(c.catId);
+        const hasF = isValidMediaId(c.frontImageReference);
+        const hasB = isValidMediaId(c.backImageReference);
+        const thumbId = hasF ? c.frontImageReference : (hasB ? c.backImageReference : '');
         return `
-          <div class="task-row">
+          <div class="task-row" data-testid="fc_list_item_${c.id}">
+            ${thumbId ? `<div class="fc-mini-thumb" style="display:flex;align-items:center;justify-content:center;overflow:hidden" data-media-ref="${esc(thumbId)}" data-media-kind="thumb" data-media-cls="fc-mini-thumb" data-media-alt="تصویر کارت"><span class="xs muted">🖼</span></div>` : ''}
             <div class="task-tx">
-              <b>${cat ? `<i class="cat-dot" style="background:${cat.color}"></i>` : ''}${esc(c.front)}</b>
-              <small>${esc(c.back)} • جعبه ${fa((c.box||0)+1)}</small>
+              <b dir="auto">${cat ? `<i class="cat-dot" style="background:${cat.color}"></i>` : ''}${esc(c.front || (hasF ? '🖼 کارت تصویری' : '—'))}</b>
+              <small dir="auto">${esc(c.back || (hasB ? '🖼 پاسخ تصویری' : '—'))} • جعبه ${fa((c.box||0)+1)}${hasF ? ' • 🖼 روی کارت' : ''}${hasB ? ' • 🖼 پشت کارت' : ''}</small>
             </div>
-            <button class="btn btn-xs btn-soft" onclick="APP.openCardModal(${c.id})">✎</button>
-            <button class="btn btn-xs btn-danger" onclick="APP.deleteCard(${c.id})">🗑</button>
+            <button class="btn btn-xs btn-soft" data-testid="fc_edit_btn_${c.id}" onclick="APP.openCardModal(${c.id})">✎</button>
+            <button class="btn btn-xs btn-danger" data-testid="fc_delete_btn_${c.id}" onclick="APP.deleteCard(${c.id})">🗑</button>
           </div>`;
       }).join('') : '<div class="xs muted">هنوز کارتی نساخته‌ای.</div>'}
     </div>
@@ -7963,6 +9025,9 @@ function renderAll(preserveScroll=false) {
 
   manageExamTimer();
   NB.syncWidget();
+  if (typeof MEDIA_STORE !== 'undefined' && MEDIA_STORE.hydrateAll) {
+    MEDIA_STORE.hydrateAll(main);
+  }
 }
 
 function updateTopLivePill() {
@@ -8311,6 +9376,15 @@ window.APP = {
     APP.closeDrawer();
     UI.tab = 'more';
     UI.moreSub = 'catDetail';
+    if (UI.catId !== catId) {
+      UI.noteSearch = '';
+      UI.noteFilterImp = 'all';
+      UI.noteFilterDiff = 'all';
+      UI.noteFilterAttach = 'all';
+      UI.noteFilterPin = 'all';
+      UI.noteSort = 'newest';
+      UI.noteFiltersOpen = false;
+    }
     UI.catId = catId;
     UI.catTab = 'hist';
     UI.hardFilter = 'all';
@@ -9164,10 +10238,11 @@ window.APP = {
   },
   deleteCat(id) {
     closeModal();
-    confirmBox('حذف دسته‌بندی', 'این درس حذف می‌شود و آزمون‌هایش به «بدون دسته» منتقل می‌شوند. ادامه؟', () => {
+    confirmBox('حذف دسته‌بندی', 'این درس حذف می‌شود و آزمون‌ها و نکته‌هایش به «بدون دسته» منتقل می‌شوند. ادامه؟', () => {
       DB.categories = DB.categories.filter(c => c.id !== id);
       DB.exams.forEach(x => { if (x.catId === id) x.catId = 0; });
       DB.tasks.forEach(t => { if (t.catId === id) t.catId = 0; });
+      (DB.notes || []).forEach(n => { if (Number(n.subjectId || 0) === Number(id)) { n.subjectId = 0; n.updatedAt = Date.now(); } });
       if (DB.activeExam.catId === id) DB.activeExam.catId = 0;
       if (UI.moreSub === 'catDetail' && UI.catId === id) UI.moreSub = 'cats';
       saveDB();
@@ -9176,6 +10251,355 @@ window.APP = {
   },
   setCatTab(t) { UI.catTab = t; renderAll(true); },
   setHardFilter(f) { UI.hardFilter = f; renderAll(true); },
+
+  // Smart Notes (Strictly Isolated per Subject)
+  setNoteSearch(v) {
+    UI.noteSearch = String(v || '');
+    renderAll(true);
+    const inp = $('[data-testid="notes_search_input"]');
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch(e) {}
+    }
+  },
+  toggleNoteFiltersPanel() { UI.noteFiltersOpen = !UI.noteFiltersOpen; renderAll(true); },
+  togglePinnedNotesFilter() {
+    UI.noteFilterPin = UI.noteFilterPin === 'pinned' ? 'all' : 'pinned';
+    renderAll(true);
+  },
+  setNoteFilter(key, value) {
+    if (key === 'importance') UI.noteFilterImp = value;
+    else if (key === 'difficulty') UI.noteFilterDiff = value;
+    else if (key === 'attachment') UI.noteFilterAttach = value;
+    else if (key === 'pin') UI.noteFilterPin = value;
+    else if (key === 'sort') UI.noteSort = value;
+    renderAll(true);
+  },
+  clearNoteFilters() {
+    UI.noteSearch = '';
+    UI.noteFilterImp = 'all';
+    UI.noteFilterDiff = 'all';
+    UI.noteFilterAttach = 'all';
+    UI.noteFilterPin = 'all';
+    UI.noteSort = 'newest';
+    renderAll(true);
+  },
+  openNoteImage(noteId) {
+    const n = (DB.notes || []).find(x => x && x.id === noteId);
+    if (!n || !isValidMediaId(n.imageReference)) {
+      toast('تصویری برای این نکته یافت نشد', 'warn');
+      return;
+    }
+    IMG_VIEWER.show(n.imageReference, n.title || 'تصویر نکته');
+  },
+  openCardImage(cardId, side) {
+    const c = (DB.cards || []).find(x => x && Number(x.id) === Number(cardId));
+    if (!c) return;
+    const ref = side === 'back' ? c.backImageReference : c.frontImageReference;
+    if (!isValidMediaId(ref)) {
+      toast('تصویری برای این سمت کارت یافت نشد', 'warn');
+      return;
+    }
+    const label = side === 'back' ? 'تصویر پاسخ / پشت کارت' : 'تصویر سوال / روی کارت';
+    IMG_VIEWER.show(ref, label);
+  },
+  togglePinNote(noteId) {
+    const n = (DB.notes || []).find(x => x && x.id === noteId);
+    if (!n) return;
+    n.isPinned = !n.isPinned;
+    n.updatedAt = Date.now();
+    // Pinning intentionally preserves createdAt, title, description, answer, importance, difficulty, imageReference
+    saveDB();
+    renderAll(true);
+    toast(n.isPinned ? 'نکته سنجاق شد 📌' : 'سنجاق نکته برداشته شد', 'ok');
+  },
+  viewNote(noteId) {
+    const n = (DB.notes || []).find(x => x && x.id === noteId);
+    if (!n) return;
+    const cat = n.subjectId ? getCategory(n.subjectId) : { name: 'بدون دسته', color: '#94a3b8' };
+    const imp = NOTE_IMP_MAP[n.importance] || NOTE_IMP_MAP.normal;
+    const diff = NOTE_DIFF_MAP[n.difficulty] || NOTE_DIFF_MAP.easy;
+    const safeId = esc(n.id);
+    const hasImg = noteHasImage(n);
+    openModal(`
+      <h3 dir="auto">${esc(n.title)}</h3>
+      <div class="note-badges" style="margin-bottom:10px">
+        <span class="note-badge" style="--bc:${(cat && cat.color) || '#94a3b8'}">${esc((cat && cat.name) || 'درس')}</span>
+        ${n.isPinned ? `<span class="note-badge pin-tag">📌 سنجاق‌شده</span>` : ''}
+        <span class="note-badge" style="--bc:${imp.color}">اهمیت: ${imp.label}</span>
+        <span class="note-badge" style="--bc:${diff.color}">سختی: ${diff.label}</span>
+      </div>
+      <div class="xs muted num" style="margin-bottom:10px">ثبت: ${fmtJalali(n.createdAt)}${n.updatedAt && n.updatedAt > n.createdAt + 1000 ? ` • آخرین ویرایش: ${fmtJalali(n.updatedAt)}` : ''}</div>
+      ${String(n.description || '').trim() ? `
+        <div class="field">
+          <label>توضیحات</label>
+          <div class="note-detail-box" dir="auto">${esc(n.description)}</div>
+        </div>
+      ` : ''}
+      ${String(n.answer || '').trim() ? `
+        <div class="field">
+          <label>پاسخ و نکات تکمیلی</label>
+          <div class="note-detail-box answer" dir="auto">${esc(n.answer)}</div>
+        </div>
+      ` : ''}
+      ${hasImg ? `
+        <div class="field">
+          <label>تصویر پیوست‌شده</label>
+          <div data-media-ref="${esc(n.imageReference)}" data-media-kind="thumb" data-media-cls="note-detail-img" data-media-alt="${esc(n.title)}" data-media-missing="box" data-media-eager="1" style="margin-bottom:8px">
+            <span class="xs muted">⏳ در حال بارگذاری تصویر...</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-soft btn-full" onclick="APP.openNoteImage('${safeId}')">🔍 نمایش تصویر با بزرگ‌نمایی</button>
+        </div>
+      ` : ''}
+      <div class="grid-3" style="margin-top:12px">
+        <button type="button" class="btn btn-sm btn-soft" onclick="APP.togglePinNote('${safeId}'); APP.viewNote('${safeId}');">${n.isPinned ? 'برداشتن سنجاق' : '📌 سنجاق'}</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="APP.openNoteModal('${safeId}')">✎ ویرایش</button>
+        <button type="button" class="btn btn-sm btn-danger" onclick="APP.deleteNote('${safeId}')">🗑 حذف</button>
+      </div>
+    `);
+    MEDIA_STORE.hydrateAll($('#modalBg'));
+  },
+  openNoteModal(editId) {
+    const existing = editId ? (DB.notes || []).find(x => x && x.id === editId) : null;
+    window._noteDraft = {
+      id: existing ? existing.id : '',
+      subjectId: existing ? existing.subjectId : Number(UI.catId || 0),
+      importance: existing ? existing.importance : 'normal',
+      difficulty: existing ? existing.difficulty : 'easy',
+      existingImageRef: existing ? (existing.imageReference || '') : '',
+      removeExistingImage: false,
+      newProcessedImage: null,
+      imageError: ''
+    };
+    const tVal = existing ? existing.title : '';
+    const dVal = existing ? existing.description : '';
+    const aVal = existing ? existing.answer : '';
+    const draft = window._noteDraft;
+    // Exact 6-field order: 1. Title, 2. Description, 3. Answer, 4. Importance, 5. Difficulty, 6. Image
+    openModal(`
+      <h3>${existing ? 'ویرایش نکته' : 'افزودن نکته'}</h3>
+      <div class="field">
+        <label>عنوان نکته <span style="color:var(--bad)">*</span> <span class="xs muted num" id="noteTitleCount">${fa(tVal.length)}/${fa(NOTE_TITLE_MAX)}</span></label>
+        <input id="noteTitleIn" class="input" dir="auto" maxlength="${NOTE_TITLE_MAX}" data-testid="note_title_input" placeholder="مثلاً: فرمول انرژی جنبشی نسبیتی" value="${esc(tVal)}" oninput="APP.onNoteTitleInput(this)">
+        <div id="noteTitleErr" class="media-err-msg" style="display:none;margin-top:6px"></div>
+      </div>
+      <div class="field">
+        <label>توضیحات (اختیاری)</label>
+        <textarea id="noteDescIn" class="textarea" dir="auto" rows="3" maxlength="${NOTE_TEXT_MAX}" data-testid="note_desc_input" placeholder="شرح نکته، صورت سوال یا توضیح درس...">${esc(dVal)}</textarea>
+      </div>
+      <div class="field">
+        <label>پاسخ و نکات تکمیلی (اختیاری)</label>
+        <textarea id="noteAnswerIn" class="textarea" dir="auto" rows="3" maxlength="${NOTE_TEXT_MAX}" data-testid="note_answer_input" placeholder="پاسخ تشریحی، فرمول، استثناها یا روش حل سریع...">${esc(aVal)}</textarea>
+      </div>
+      <div class="field">
+        <label>درجه اهمیت</label>
+        <div class="seg-choice-grid" data-testid="note_importance_group">
+          ${NOTE_IMPORTANCE.map(x => `<button type="button" class="seg-choice ${draft.importance === x.id ? 'on' : ''}" style="--sc:${x.color}" data-testid="note_imp_${x.id}" onclick="APP.pickNoteImportance('${x.id}', this)"><i class="sdot"></i>${x.label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field">
+        <label>درجه سختی</label>
+        <div class="seg-choice-grid" data-testid="note_difficulty_group">
+          ${NOTE_DIFFICULTY.map(x => `<button type="button" class="seg-choice ${draft.difficulty === x.id ? 'on' : ''}" style="--sc:${x.color}" data-testid="note_diff_${x.id}" onclick="APP.pickNoteDifficulty('${x.id}', this)"><i class="sdot"></i>${x.label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field">
+        <label>تصویر (اختیاری)</label>
+        <div class="media-picker-box">
+          <div id="noteImgPreviewHost"></div>
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            <input id="noteImgFileIn" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleNoteImagePick(this)">
+            <button type="button" class="btn btn-xs btn-soft" data-testid="note_pick_img_btn" onclick="$('#noteImgFileIn').click()">📷 انتخاب تصویر</button>
+          </div>
+          <div class="xs muted">JPG / PNG / WebP / GIF • حداکثر ۱۲ مگابایت (بهینه‌سازی خودکار و ذخیره آفلاین)</div>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:12px">
+        <button type="button" class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>
+        <button type="button" class="btn btn-primary" id="noteSaveBtn" data-testid="note_save_btn" onclick="APP.saveNote()">${existing ? 'ذخیره تغییرات' : 'ذخیره نکته'}</button>
+      </div>
+    `);
+    APP.refreshNoteImagePreview();
+  },
+  onNoteTitleInput(inp) {
+    const cnt = $('#noteTitleCount');
+    const err = $('#noteTitleErr');
+    if (cnt && inp) cnt.textContent = `${fa(inp.value.length)}/${fa(NOTE_TITLE_MAX)}`;
+    if (err && inp && inp.value.trim()) err.style.display = 'none';
+  },
+  pickNoteImportance(id, btn) {
+    if (!window._noteDraft || !NOTE_IMP_MAP[id]) return;
+    window._noteDraft.importance = id;
+    btn.parentNode.querySelectorAll('.seg-choice').forEach(x => x.classList.remove('on'));
+    btn.classList.add('on');
+  },
+  pickNoteDifficulty(id, btn) {
+    if (!window._noteDraft || !NOTE_DIFF_MAP[id]) return;
+    window._noteDraft.difficulty = id;
+    btn.parentNode.querySelectorAll('.seg-choice').forEach(x => x.classList.remove('on'));
+    btn.classList.add('on');
+  },
+  refreshNoteImagePreview() {
+    const host = $('#noteImgPreviewHost');
+    const d = window._noteDraft;
+    if (!host || !d) return;
+    let html = '';
+    if (d.imageError) {
+      html += `<div class="media-err-msg">⚠ ${esc(d.imageError)}</div>`;
+    }
+    if (d.newProcessedImage) {
+      html += `
+        <div class="media-preview-wrap">
+          <img class="media-preview-img" src="${d.newProcessedImage.thumb.dataUrl}" alt="پیش‌نمایش تصویر جدید">
+          <div style="flex:1;min-width:120px">
+            <div class="xs" style="font-weight:800;margin-bottom:4px">تصویر جدید آماده ذخیره</div>
+            <div class="xs muted num" style="margin-bottom:6px">${fa(Math.max(1, Math.round(d.newProcessedImage.full.bytes / 1024)))} کیلوبایت</div>
+            <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeNoteDraftImage()">🗑 حذف تصویر</button>
+          </div>
+        </div>`;
+    } else if (d.existingImageRef && !d.removeExistingImage) {
+      html += `
+        <div class="media-preview-wrap">
+          <div class="media-preview-img" style="overflow:hidden;display:flex;align-items:center;justify-content:center" data-media-ref="${esc(d.existingImageRef)}" data-media-kind="thumb" data-media-cls="media-preview-img" data-media-alt="تصویر فعلی" data-media-missing="compact" data-media-eager="1">
+            <span class="xs muted">…</span>
+          </div>
+          <div style="flex:1;min-width:120px">
+            <div class="xs" style="font-weight:800;margin-bottom:6px">تصویر فعلی نکته</div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-xs btn-soft" onclick="IMG_VIEWER.show('${esc(d.existingImageRef)}', 'تصویر فعلی')">🔍 نمایش</button>
+              <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeNoteDraftImage()">🗑 حذف تصویر</button>
+            </div>
+          </div>
+        </div>`;
+    } else {
+      html += `<div class="xs muted">تصویری انتخاب نشده است.</div>`;
+    }
+    host.innerHTML = html;
+    MEDIA_STORE.hydrateAll(host);
+  },
+  async handleNoteImagePick(input) {
+    const file = input && input.files && input.files[0];
+    if (input) input.value = '';
+    if (!file || !window._noteDraft) return;
+    window._noteDraft.imageError = '';
+    const host = $('#noteImgPreviewHost');
+    if (host) host.innerHTML = `<div class="xs muted">⏳ در حال بررسی و بهینه‌سازی تصویر...</div>`;
+    try {
+      const processed = await MEDIA_STORE.processFile(file);
+      window._noteDraft.newProcessedImage = processed;
+      window._noteDraft.removeExistingImage = false;
+      APP.refreshNoteImagePreview();
+    } catch(err) {
+      window._noteDraft.imageError = (err && err.message) || 'خطا در پردازش تصویر';
+      APP.refreshNoteImagePreview();
+      toast(window._noteDraft.imageError, 'err');
+    }
+  },
+  removeNoteDraftImage() {
+    if (!window._noteDraft) return;
+    window._noteDraft.newProcessedImage = null;
+    window._noteDraft.removeExistingImage = true;
+    window._noteDraft.imageError = '';
+    APP.refreshNoteImagePreview();
+  },
+  async saveNote() {
+    if (UI.noteBusy) return;
+    const d = window._noteDraft;
+    if (!d) return;
+    const titleEl = $('#noteTitleIn');
+    const descEl = $('#noteDescIn');
+    const ansEl = $('#noteAnswerIn');
+    const errEl = $('#noteTitleErr');
+    const title = String((titleEl && titleEl.value) || '').trim();
+    if (!title) {
+      if (errEl) { errEl.textContent = 'وارد کردن عنوان نکته الزامی است.'; errEl.style.display = 'block'; }
+      if (titleEl) titleEl.focus();
+      toast('عنوان نکته الزامی است', 'warn');
+      return;
+    }
+    if (title.length > NOTE_TITLE_MAX) {
+      toast(`عنوان نکته نباید بیش از ${fa(NOTE_TITLE_MAX)} کاراکتر باشد`, 'warn');
+      return;
+    }
+    const description = String((descEl && descEl.value) || '').slice(0, NOTE_TEXT_MAX);
+    const answer = String((ansEl && ansEl.value) || '').slice(0, NOTE_TEXT_MAX);
+    const saveBtn = $('#noteSaveBtn');
+    UI.noteBusy = true;
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'در حال ذخیره...'; }
+    try {
+      let finalImgRef = d.removeExistingImage ? '' : (d.existingImageRef || '');
+      let oldRefToCleanup = '';
+      if (d.newProcessedImage) {
+        const savedId = await MEDIA_STORE.saveProcessed(d.newProcessedImage);
+        if (d.existingImageRef && d.existingImageRef !== savedId) oldRefToCleanup = d.existingImageRef;
+        finalImgRef = savedId;
+      } else if (d.removeExistingImage && d.existingImageRef) {
+        oldRefToCleanup = d.existingImageRef;
+      }
+
+      const now = Date.now();
+      DB.notes = Array.isArray(DB.notes) ? DB.notes : [];
+      if (d.id) {
+        const target = DB.notes.find(x => x && x.id === d.id);
+        if (target) {
+          // Preserve id, subjectId, createdAt, isPinned on edit
+          target.title = title;
+          target.description = description;
+          target.answer = answer;
+          target.importance = normalizeNoteImportance(d.importance);
+          target.difficulty = normalizeNoteDifficulty(d.difficulty);
+          target.imageReference = finalImgRef;
+          target.updatedAt = now;
+        }
+      } else {
+        DB.notes.unshift({
+          id: newNoteId(),
+          subjectId: Number(d.subjectId || 0),
+          title,
+          description,
+          answer,
+          importance: normalizeNoteImportance(d.importance),
+          difficulty: normalizeNoteDifficulty(d.difficulty),
+          isPinned: false,
+          imageReference: finalImgRef,
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+      window._noteDraft = null;
+      saveDB();
+      if (oldRefToCleanup) {
+        MEDIA_STORE.deleteIfUnreferenced(oldRefToCleanup);
+      }
+      closeModal();
+      UI.catTab = 'notes';
+      renderAll(true);
+      toast(d.id ? 'نکته ویرایش شد ✓' : 'نکته ذخیره شد ✓', 'ok');
+    } catch(err) {
+      toast((err && err.message) || 'خطا در ذخیره نکته', 'err');
+    } finally {
+      UI.noteBusy = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = d && d.id ? 'ذخیره تغییرات' : 'ذخیره نکته'; }
+    }
+  },
+  deleteNote(noteId) {
+    const n = (DB.notes || []).find(x => x && x.id === noteId);
+    if (!n) return;
+    closeModal();
+    confirmBox('حذف نکته', `نکته «${n.title}» حذف شود؟${n.imageReference ? '\nتصویر اختصاصی این نکته نیز پاک می‌شود.' : ''}`, () => {
+      const removedRef = n.imageReference || '';
+      DB.notes = (DB.notes || []).filter(x => x && x.id !== noteId);
+      DB.meta = DB.meta || {};
+      DB.meta.noteDeletions = DB.meta.noteDeletions || {};
+      DB.meta.noteDeletions[noteId] = Date.now();
+      saveDB();
+      if (removedRef) {
+        MEDIA_STORE.deleteIfUnreferenced(removedRef);
+      }
+      renderAll(true);
+      toast('نکته حذف شد', 'ok');
+    });
+  },
   deleteHistoryExam(id) {
     confirmBox('حذف آزمون از تاریخچه', 'این آزمون از تاریخچه حذف شود؟', () => {
       DB.exams = DB.exams.filter(x => x.id !== id);
@@ -9240,14 +10664,19 @@ window.APP = {
     if (!c) return;
     c.box = ok ? Math.min(4, (c.box || 0) + 1) : 0;
     c.nextTs = Date.now() + LEITNER_INTERVALS[c.box] * 86400000;
+    c.updatedAt = Date.now();
     DB.meta.fcDone = (DB.meta.fcDone || 0) + 1;
     UI.fcRevealed = false;
     saveDB();
     renderAll(true);
   },
   openCardModal(editId) {
-    const c = editId ? DB.cards.find(x => x.id === editId) : { front: '', back: '', catId: UI.fcFilterCat || 0 };
+    const c = editId ? DB.cards.find(x => x.id === editId) : { front: '', back: '', catId: UI.fcFilterCat || 0, frontImageReference: '', backImageReference: '' };
     window._fcCat = c.catId || 0;
+    window._fcMediaDraft = {
+      front: { existingRef: c.frontImageReference || '', remove: false, processed: null, error: '' },
+      back:  { existingRef: c.backImageReference || '',  remove: false, processed: null, error: '' }
+    };
     openModal(`
       <h3>${editId ? 'ویرایش فلش‌کارت' : 'فلش‌کارت جدید'}</h3>
       <div class="field">
@@ -9257,33 +10686,179 @@ window.APP = {
           ${DB.categories.map(x => `<button type="button" class="chip ${window._fcCat === x.id ? 'on' : ''}" style="--cc:${x.color}" onclick="APP.pickFcCat(${x.id}, this)"><i class="dot"></i>${esc(x.name)}</button>`).join('')}
         </div>
       </div>
-      <div class="field"><label>روی کارت (سوال یا نکته)</label><textarea id="fcFrontIn" class="textarea" rows="2">${esc(c.front)}</textarea></div>
-      <div class="field"><label>پشت کارت (پاسخ)</label><textarea id="fcBackIn" class="textarea" rows="2">${esc(c.back)}</textarea></div>
+      <div class="field">
+        <label>روی کارت (سوال یا نکته)</label>
+        <textarea id="fcFrontIn" class="textarea" dir="auto" rows="2" data-testid="fc_front_input" placeholder="متن سوال (در صورت داشتن تصویر، اختیاری)">${esc(c.front)}</textarea>
+        <div class="media-picker-box" style="margin-top:7px">
+          <div id="fcImgPreview_front"></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <input id="fcImgIn_front" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleFcImagePick('front', this)">
+            <button type="button" class="btn btn-xs btn-soft" data-testid="fc_pick_front_img_btn" onclick="$('#fcImgIn_front').click()">📷 تصویر روی کارت</button>
+          </div>
+        </div>
+      </div>
+      <div class="field">
+        <label>پشت کارت (پاسخ)</label>
+        <textarea id="fcBackIn" class="textarea" dir="auto" rows="2" data-testid="fc_back_input" placeholder="متن پاسخ (در صورت داشتن تصویر، اختیاری)">${esc(c.back)}</textarea>
+        <div class="media-picker-box" style="margin-top:7px">
+          <div id="fcImgPreview_back"></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <input id="fcImgIn_back" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleFcImagePick('back', this)">
+            <button type="button" class="btn btn-xs btn-soft" data-testid="fc_pick_back_img_btn" onclick="$('#fcImgIn_back').click()">📷 تصویر پشت کارت</button>
+          </div>
+        </div>
+      </div>
       <div class="grid-2">
-        <button class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>
-        <button class="btn btn-primary" onclick="APP.saveCard(${editId || 0})">ذخیره</button>
+        <button type="button" class="btn btn-soft" onclick="APP.closeModal()">انصراف</button>
+        <button type="button" class="btn btn-primary" id="fcSaveBtn" data-testid="fc_save_btn" onclick="APP.saveCard(${editId || 0})">ذخیره</button>
       </div>
     `);
+    APP.refreshFcImagePreview('front');
+    APP.refreshFcImagePreview('back');
+  },
+  refreshFcImagePreview(side) {
+    const host = $('#fcImgPreview_' + side);
+    const d = window._fcMediaDraft && window._fcMediaDraft[side];
+    if (!host || !d) return;
+    let html = '';
+    if (d.error) html += `<div class="media-err-msg">⚠ ${esc(d.error)}</div>`;
+    if (d.processed) {
+      html += `
+        <div class="media-preview-wrap">
+          <img class="media-preview-img" src="${d.processed.thumb.dataUrl}" alt="پیش‌نمایش تصویر">
+          <div style="flex:1;min-width:110px">
+            <div class="xs" style="font-weight:800;margin-bottom:5px">تصویر جدید آماده ذخیره</div>
+            <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeFcDraftImage('${side}')">🗑 حذف</button>
+          </div>
+        </div>`;
+    } else if (d.existingRef && !d.remove) {
+      html += `
+        <div class="media-preview-wrap">
+          <div class="media-preview-img" style="overflow:hidden;display:flex;align-items:center;justify-content:center" data-media-ref="${esc(d.existingRef)}" data-media-kind="thumb" data-media-cls="media-preview-img" data-media-alt="تصویر فعلی" data-media-missing="compact" data-media-eager="1">
+            <span class="xs muted">…</span>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-xs btn-soft" onclick="IMG_VIEWER.show('${esc(d.existingRef)}', 'تصویر کارت')">🔍 نمایش</button>
+            <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeFcDraftImage('${side}')">🗑 حذف</button>
+          </div>
+        </div>`;
+    } else {
+      html += `<div class="xs muted">بدون تصویر (${side === 'front' ? 'روی کارت' : 'پشت کارت'})</div>`;
+    }
+    host.innerHTML = html;
+    MEDIA_STORE.hydrateAll(host);
+  },
+  async handleFcImagePick(side, input) {
+    const file = input && input.files && input.files[0];
+    if (input) input.value = '';
+    if (!file || !window._fcMediaDraft || !window._fcMediaDraft[side]) return;
+    const d = window._fcMediaDraft[side];
+    d.error = '';
+    const host = $('#fcImgPreview_' + side);
+    if (host) host.innerHTML = `<div class="xs muted">⏳ در حال پردازش تصویر...</div>`;
+    try {
+      d.processed = await MEDIA_STORE.processFile(file);
+      d.remove = false;
+      APP.refreshFcImagePreview(side);
+    } catch(err) {
+      d.error = (err && err.message) || 'خطا در پردازش تصویر';
+      APP.refreshFcImagePreview(side);
+      toast(d.error, 'err');
+    }
+  },
+  removeFcDraftImage(side) {
+    if (!window._fcMediaDraft || !window._fcMediaDraft[side]) return;
+    window._fcMediaDraft[side].processed = null;
+    window._fcMediaDraft[side].remove = true;
+    window._fcMediaDraft[side].error = '';
+    APP.refreshFcImagePreview(side);
   },
   pickFcCat(id, btn) { window._fcCat = id; btn.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); btn.classList.add('on'); },
-  saveCard(editId) {
+  async saveCard(editId) {
+    if (UI.cardBusy) return;
     const front = ($('#fcFrontIn').value || '').trim();
     const back = ($('#fcBackIn').value || '').trim();
-    if (!front || !back) { toast('هر دو سمت کارت را پر کن', 'warn'); return; }
-    if (editId) {
-      const c = DB.cards.find(x => x.id === editId);
-      if (c) { c.front = front; c.back = back; c.catId = window._fcCat || 0; }
-    } else {
-      DB.cards.unshift({ id: uid(), catId: window._fcCat || 0, front, back, box: 0, nextTs: Date.now(), createdTs: Date.now() });
+    const dm = window._fcMediaDraft || { front: {}, back: {} };
+    const willHaveFrontImg = !!(dm.front.processed || (dm.front.existingRef && !dm.front.remove));
+    const willHaveBackImg = !!(dm.back.processed || (dm.back.existingRef && !dm.back.remove));
+    if ((!front && !willHaveFrontImg) || (!back && !willHaveBackImg)) {
+      toast('برای هر سمت کارت حداقل متن یا تصویر وارد کن', 'warn');
+      return;
     }
-    closeModal();
-    saveDB();
-    renderAll(true);
-    toast('کارت ذخیره شد ✓', 'ok');
+    const saveBtn = $('#fcSaveBtn');
+    UI.cardBusy = true;
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'در حال ذخیره...'; }
+    try {
+      const cleanupIds = [];
+      let frontRef = dm.front.remove ? '' : (dm.front.existingRef || '');
+      let backRef = dm.back.remove ? '' : (dm.back.existingRef || '');
+      if (dm.front.processed) {
+        const newId = await MEDIA_STORE.saveProcessed(dm.front.processed);
+        if (dm.front.existingRef && dm.front.existingRef !== newId) cleanupIds.push(dm.front.existingRef);
+        frontRef = newId;
+      } else if (dm.front.remove && dm.front.existingRef) {
+        cleanupIds.push(dm.front.existingRef);
+      }
+      if (dm.back.processed) {
+        const newId = await MEDIA_STORE.saveProcessed(dm.back.processed);
+        if (dm.back.existingRef && dm.back.existingRef !== newId) cleanupIds.push(dm.back.existingRef);
+        backRef = newId;
+      } else if (dm.back.remove && dm.back.existingRef) {
+        cleanupIds.push(dm.back.existingRef);
+      }
+
+      const now = Date.now();
+      if (editId) {
+        const c = DB.cards.find(x => x.id === editId);
+        if (c) {
+          c.front = front;
+          c.back = back;
+          c.catId = window._fcCat || 0;
+          c.frontImageReference = frontRef;
+          c.backImageReference = backRef;
+          c.updatedAt = now;
+        }
+      } else {
+        DB.cards.unshift({
+          id: uid(),
+          catId: window._fcCat || 0,
+          front,
+          back,
+          frontImageReference: frontRef,
+          backImageReference: backRef,
+          box: 0,
+          nextTs: now,
+          createdTs: now,
+          updatedAt: now
+        });
+      }
+      window._fcMediaDraft = null;
+      saveDB();
+      cleanupIds.forEach(refId => MEDIA_STORE.deleteIfUnreferenced(refId));
+      closeModal();
+      renderAll(true);
+      toast('کارت ذخیره شد ✓', 'ok');
+    } catch(err) {
+      toast((err && err.message) || 'خطا در ذخیره کارت', 'err');
+    } finally {
+      UI.cardBusy = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'ذخیره'; }
+    }
   },
   deleteCard(id) {
-    DB.cards = DB.cards.filter(x => x.id !== id);
-    saveDB(); renderAll(true);
+    const target = DB.cards.find(x => x.id === id);
+    if (!target) return;
+    const refs = [target.frontImageReference, target.backImageReference].filter(isValidMediaId);
+    confirmBox('حذف فلش‌کارت', 'این فلش‌کارت حذف شود؟', () => {
+      DB.cards = DB.cards.filter(x => x.id !== id);
+      DB.meta = DB.meta || {};
+      DB.meta.cardDeletions = DB.meta.cardDeletions || {};
+      DB.meta.cardDeletions[String(id)] = Date.now();
+      saveDB();
+      refs.forEach(refId => MEDIA_STORE.deleteIfUnreferenced(refId));
+      renderAll(true);
+      toast('کارت حذف شد', 'ok');
+    });
   },
 
   // Weekly Report
@@ -9439,8 +11014,24 @@ window.APP = {
     saveDB();
     NB.applyReminders();
   },
-  exportBackup() {
-    const json = JSON.stringify({ app: 'PAGSmartSheet', legacyApp: 'SmartTestSheet', version: 5, exportedAt: Date.now(), db: DB }, null, 2);
+  async exportBackup() {
+    const media = {};
+    const refIds = new Set();
+    (DB.notes || []).forEach(n => { if (n && isValidMediaId(n.imageReference)) refIds.add(n.imageReference); });
+    (DB.cards || []).forEach(c => {
+      if (c && isValidMediaId(c.frontImageReference)) refIds.add(c.frontImageReference);
+      if (c && isValidMediaId(c.backImageReference)) refIds.add(c.backImageReference);
+    });
+    for (const id of refIds) {
+      try {
+        const full = await MEDIA_STORE.get(id, 'full');
+        const thumb = await MEDIA_STORE.get(id, 'thumb');
+        if (full || thumb) media[id] = { full: full || '', thumb: thumb || '' };
+      } catch(e) {}
+    }
+    const payload = { app: 'PAGSmartSheet', legacyApp: 'SmartTestSheet', version: 5, exportedAt: Date.now(), db: DB };
+    if (Object.keys(media).length > 0) payload.media = media;
+    const json = JSON.stringify(payload, null, 2);
     NB.saveFile(`PAGSmartSheet-Backup-${dateKey()}.json`, json);
     toast('فایل پشتیبان آماده ذخیره شد ✓', 'ok');
   },
@@ -9504,10 +11095,10 @@ window.APP = {
       if (parsed.db && typeof parsed.db === 'object') {
         mode = 'v5_wrapped';
         const d = parsed.db;
-        preview = `آزمون: ${fa((d.exams || []).length)} • کارها: ${fa((d.tasks || []).length)} • جلسات مطالعه: ${fa((d.sessions || []).length)} • فلش‌کارت: ${fa((d.cards || []).length)}`;
-      } else if (Array.isArray(parsed.exams) || Array.isArray(parsed.tasks) || Array.isArray(parsed.sessions) || Array.isArray(parsed.categories) || (parsed.settings && typeof parsed.settings === 'object')) {
+        preview = `آزمون: ${fa((d.exams || []).length)} • کارها: ${fa((d.tasks || []).length)} • جلسات مطالعه: ${fa((d.sessions || []).length)} • فلش‌کارت: ${fa((d.cards || []).length)} • نکته‌ها: ${fa((d.notes || []).length)}`;
+      } else if (Array.isArray(parsed.exams) || Array.isArray(parsed.tasks) || Array.isArray(parsed.sessions) || Array.isArray(parsed.categories) || Array.isArray(parsed.notes) || (parsed.settings && typeof parsed.settings === 'object')) {
         mode = 'v5_direct';
-        preview = `آزمون: ${fa((parsed.exams || []).length)} • کارها: ${fa((parsed.tasks || []).length)} • جلسات مطالعه: ${fa((parsed.sessions || []).length)} • فلش‌کارت: ${fa((parsed.cards || []).length)}`;
+        preview = `آزمون: ${fa((parsed.exams || []).length)} • کارها: ${fa((parsed.tasks || []).length)} • جلسات مطالعه: ${fa((parsed.sessions || []).length)} • فلش‌کارت: ${fa((parsed.cards || []).length)} • نکته‌ها: ${fa((parsed.notes || []).length)}`;
       } else if (parsed.sts_pl_v1 || parsed.sts_hist_v1 || parsed.sts_cat_v1 || parsed.sts_m3_v1 || parsed.sts_set_v1 || parsed.smart_answer_sheet_pro_v1) {
         mode = 'legacy';
         preview = 'فایل پشتیبان نسخه قبلی شناسایی شد و به نسخه جدید تبدیل می‌شود.';
@@ -9520,7 +11111,7 @@ window.APP = {
       confirmBox(
         'بازیابی فایل پشتیبان',
         `اطلاعات فعلی برنامه با داده‌های فایل پشتیبان جایگزین می‌شوند.\n(${preview})\nادامه می‌دهید؟`,
-        () => {
+        async () => {
           const item = window._pendingImport;
           if (!item) return;
           _isRestoringBackup = true;
@@ -9530,6 +11121,23 @@ window.APP = {
               const rawDb = JSON.stringify(targetDb);
               abCall('dbPut', DB_KEY, rawDb);
               try { localStorage.setItem(DB_KEY, rawDb); } catch(e) {}
+              // Restore bundled media blobs outside sts_v5_db safely
+              if (item.parsed.media && typeof item.parsed.media === 'object') {
+                const entries = Object.entries(item.parsed.media);
+                for (const [mid, blobObj] of entries) {
+                  if (!isValidMediaId(mid) || !blobObj || typeof blobObj !== 'object') continue;
+                  const fullUrl = typeof blobObj.full === 'string' && blobObj.full.startsWith('data:image/') ? blobObj.full : '';
+                  const thumbUrl = typeof blobObj.thumb === 'string' && blobObj.thumb.startsWith('data:image/') ? blobObj.thumb : '';
+                  if (fullUrl) {
+                    const m = (fullUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,/i) || [])[1] || 'image/jpeg';
+                    await MEDIA_STORE.putPart(mid, 'full', m, fullUrl.split(',')[1] || '', fullUrl);
+                  }
+                  if (thumbUrl) {
+                    const m = (thumbUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,/i) || [])[1] || 'image/jpeg';
+                    await MEDIA_STORE.putPart(mid, 'thumb', m, thumbUrl.split(',')[1] || '', thumbUrl);
+                  }
+                }
+              }
             } else if (item.mode === 'legacy') {
               Object.keys(item.parsed).forEach(k => {
                 const v = typeof item.parsed[k] === 'string' ? item.parsed[k] : JSON.stringify(item.parsed[k]);
@@ -9710,6 +11318,7 @@ document.addEventListener('keydown', e => {
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
   if (e.key === 'Escape') {
+    if (IMG_VIEWER && IMG_VIEWER.open) { IMG_VIEWER.close(); return; }
     if ($('#diffPop')) { closePopMenu(); return; }
     if ($('#modalBg').classList.contains('on')) { closeModal(); return; }
     if ($('#drawer').classList.contains('on')) { APP.closeDrawer(); return; }

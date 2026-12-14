@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class SmartTestDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "smart_test_sheet.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
     private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
     static final String PRIMARY_DB_KEY = "sts_v5_db";
     static final String LAST_GOOD_DB_KEY = "sts_v5_db_last_good";
@@ -144,7 +144,25 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         "back_text TEXT NOT NULL, " +
                         "category_id INTEGER NOT NULL DEFAULT 0, " +
                         "box INTEGER NOT NULL DEFAULT 0, " +
-                        "next_review INTEGER NOT NULL DEFAULT 0)"
+                        "next_review INTEGER NOT NULL DEFAULT 0, " +
+                        "front_image_ref TEXT NOT NULL DEFAULT '', " +
+                        "back_image_ref TEXT NOT NULL DEFAULT '', " +
+                        "updated_at INTEGER NOT NULL DEFAULT 0)"
+        );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS notes (" +
+                        "id TEXT PRIMARY KEY, " +
+                        "subject_id INTEGER NOT NULL DEFAULT 0, " +
+                        "title TEXT NOT NULL, " +
+                        "description TEXT NOT NULL DEFAULT '', " +
+                        "answer TEXT NOT NULL DEFAULT '', " +
+                        "importance TEXT NOT NULL DEFAULT 'normal', " +
+                        "difficulty TEXT NOT NULL DEFAULT 'easy', " +
+                        "is_pinned INTEGER NOT NULL DEFAULT 0, " +
+                        "image_ref TEXT NOT NULL DEFAULT '', " +
+                        "created_at INTEGER NOT NULL DEFAULT 0, " +
+                        "updated_at INTEGER NOT NULL DEFAULT 0)"
         );
     }
 
@@ -160,6 +178,11 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         if (oldVersion < 4) {
             ensureColumnExists(db, "tasks", "exclude_from_stats", "INTEGER NOT NULL DEFAULT 0");
             ensureColumnExists(db, "tasks", "exclude_from_study_time", "INTEGER NOT NULL DEFAULT 0");
+        }
+        if (oldVersion < 5) {
+            ensureColumnExists(db, "flashcards", "front_image_ref", "TEXT NOT NULL DEFAULT ''");
+            ensureColumnExists(db, "flashcards", "back_image_ref", "TEXT NOT NULL DEFAULT ''");
+            ensureColumnExists(db, "flashcards", "updated_at", "INTEGER NOT NULL DEFAULT 0");
         }
     }
 
@@ -627,7 +650,34 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         cv.put("category_id", c.optLong("catId", 0));
                         cv.put("box", c.optInt("box", 0));
                         cv.put("next_review", c.optLong("nextTs", 0));
+                        cv.put("front_image_ref", c.optString("frontImageReference", ""));
+                        cv.put("back_image_ref", c.optString("backImageReference", ""));
+                        cv.put("updated_at", c.optLong("updatedAt", c.optLong("createdTs", 0)));
                         db.insertWithOnConflict("flashcards", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+
+                db.delete("notes", null, null);
+                JSONArray notes = root.optJSONArray("notes");
+                if (notes != null) {
+                    for (int i = 0; i < notes.length(); i++) {
+                        JSONObject n = notes.optJSONObject(i);
+                        if (n == null) continue;
+                        String nid = n.optString("id", "").trim();
+                        if (nid.isEmpty()) continue;
+                        ContentValues cv = new ContentValues();
+                        cv.put("id", nid);
+                        cv.put("subject_id", n.optLong("subjectId", 0));
+                        cv.put("title", n.optString("title", ""));
+                        cv.put("description", n.optString("description", ""));
+                        cv.put("answer", n.optString("answer", ""));
+                        cv.put("importance", n.optString("importance", "normal"));
+                        cv.put("difficulty", n.optString("difficulty", "easy"));
+                        cv.put("is_pinned", n.optBoolean("isPinned", false) ? 1 : 0);
+                        cv.put("image_ref", n.optString("imageReference", ""));
+                        cv.put("created_at", n.optLong("createdAt", 0));
+                        cv.put("updated_at", n.optLong("updatedAt", n.optLong("createdAt", 0)));
+                        db.insertWithOnConflict("notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                     }
                 }
 

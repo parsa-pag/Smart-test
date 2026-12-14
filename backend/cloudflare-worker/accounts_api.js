@@ -8,6 +8,7 @@ export const ADMIN_USERNAME_LOWER = 'parsa_pag';
 export const SAFE_USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
 export const SAFE_ID_RE = /^[A-Za-z0-9_:-]{6,80}$/;
 export const SAFE_DOC_ID_RE = /^(main|backup_pre_merge)$/;
+export const SAFE_MEDIA_ID_RE = /^img_[A-Za-z0-9_-]{4,64}$/;
 export const MIN_KDF_ITERATIONS = 50000;
 export const MAX_KDF_ITERATIONS = 600000;
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -1444,6 +1445,76 @@ export async function handleAccountRequest(request, env, url) {
     }
   }
 
+  // ==================== ENCRYPTED E2EE SYNC MEDIA BLOBS (PRIVATE PER ACCOUNT) ====================
+  const mediaMatch = path.match(/^\/v1\/sync\/media\/([A-Za-z0-9_-]{4,70})$/);
+  if (mediaMatch) {
+    const mediaId = mediaMatch[1];
+    if (!SAFE_MEDIA_ID_RE.test(mediaId)) {
+      return apiJson(request, env, 400, { ok: false, code: 'INVALID_MEDIA_ID', error: 'شناسه تصویر نامعتبر است' });
+    }
+
+    if (method === 'GET') {
+      const row = await db
+        .prepare(
+          `SELECT media_id, ciphertext, nonce, payload_hash, updated_by_device, updated_at
+           FROM sync_media
+           WHERE account_id = ? AND media_id = ?`
+        )
+        .bind(auth.accountId, mediaId)
+        .first();
+      if (!row) {
+        return apiJson(request, env, 404, { ok: false, code: 'MEDIA_NOT_FOUND', error: 'تصویر یافت نشد' });
+      }
+      return apiJson(request, env, 200, {
+        ok: true,
+        mediaId: row.media_id,
+        ciphertext: row.ciphertext,
+        nonce: row.nonce,
+        payloadHash: row.payload_hash || '',
+        updatedByDevice: row.updated_by_device || '',
+        updatedAt: epochMs(row.updated_at)
+      });
+    }
+
+    if (method === 'PUT') {
+      const lim = checkBucket(syncAccountBuckets, `media:${auth.accountId}`, 40, now);
+      if (!lim.allowed) {
+        return apiJson(request, env, 429, { ok: false, code: 'RATE_LIMIT', error: 'تعداد درخواست بارگذاری تصویر زیاد است' }, { 'Retry-After': String(lim.retryAfterSec) });
+      }
+      const parsed = await readJsonBody(request, MAX_SYNC_BODY_BYTES);
+      if (parsed.error) return apiJson(request, env, parsed.status || 400, { ok: false, code: parsed.error, error: parsed.message });
+
+      const ciphertext = String(parsed.data.ciphertext || '').trim();
+      const nonce = cleanText(parsed.data.nonce, 128);
+      const payloadHash = cleanText(parsed.data.payloadHash, 128);
+      if (ciphertext.length < 16 || nonce.length < 12) {
+        return apiJson(request, env, 400, { ok: false, code: 'INVALID_CIPHERTEXT', error: 'داده رمزنگاری‌شده تصویر نامعتبر است' });
+      }
+      await db
+        .prepare(
+          `INSERT INTO sync_media (account_id, media_id, ciphertext, nonce, payload_hash, updated_by_device, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, media_id) DO UPDATE SET
+             ciphertext = excluded.ciphertext,
+             nonce = excluded.nonce,
+             payload_hash = excluded.payload_hash,
+             updated_by_device = excluded.updated_by_device,
+             updated_at = excluded.updated_at`
+        )
+        .bind(auth.accountId, mediaId, ciphertext, nonce, payloadHash, auth.deviceId, now)
+        .run();
+      return apiJson(request, env, 200, { ok: true, mediaId, updatedAt: now });
+    }
+
+    if (method === 'DELETE') {
+      await db
+        .prepare(`DELETE FROM sync_media WHERE account_id = ? AND media_id = ?`)
+        .bind(auth.accountId, mediaId)
+        .run();
+      return apiJson(request, env, 200, { ok: true, mediaId, deleted: true });
+    }
+  }
+
   // ==================== PRIMARY ADMIN PANEL ROUTES (parsa_pag ONLY) ====================
   if (path.startsWith('/v1/admin/')) {
     if (!isPrimaryAdminSession(auth)) {
@@ -1525,6 +1596,7 @@ export async function handleAccountRequest(request, env, url) {
       await db.prepare(`DELETE FROM device_pair_codes WHERE account_id = ?`).bind(targetId).run();
       await db.prepare(`DELETE FROM recovery_tickets WHERE account_id = ?`).bind(targetId).run();
       await db.prepare(`DELETE FROM sync_documents WHERE account_id = ?`).bind(targetId).run();
+      await db.prepare(`DELETE FROM sync_media WHERE account_id = ?`).bind(targetId).run();
       await db.prepare(`DELETE FROM sync_backup_snapshots WHERE account_id = ?`).bind(targetId).run();
       await db
         .prepare(
