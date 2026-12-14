@@ -2001,6 +2001,58 @@ body.no-theme-anim .bg-pattern-layer {
   background: var(--bad-soft);
   border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
   padding: 7px 10px; border-radius: 10px;
+  line-height: 1.55;
+}
+.media-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.media-action-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px; font-weight: 800; font-family: inherit;
+  cursor: pointer; text-align: center; line-height: 1.3;
+  transition: transform .12s ease, border-color .15s ease, background .15s ease, opacity .15s ease;
+}
+.media-action-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.media-action-btn:active:not(:disabled) { transform: scale(0.98); }
+.media-action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.media-action-btn.primary {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.media-progress-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 700; color: var(--text);
+  padding: 8px 10px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border);
+}
+.media-spinner {
+  width: 15px; height: 15px; flex-shrink: 0;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: mediaSpin .75s linear infinite;
+}
+@keyframes mediaSpin { to { transform: rotate(360deg); } }
+.media-meta-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 700;
+  color: var(--text-dim, var(--muted));
+  background: var(--surface); border: 1px solid var(--border);
+  padding: 2px 7px; border-radius: 999px;
+}
+@media (max-width: 360px) {
+  .media-action-grid { grid-template-columns: 1fr; }
 }
 .fc-media-wrap {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -2298,11 +2350,17 @@ const NOTE_IMP_MAP = Object.fromEntries(NOTE_IMPORTANCE.map(x => [x.id, x]));
 const NOTE_DIFF_MAP = Object.fromEntries(NOTE_DIFFICULTY.map(x => [x.id, x]));
 const NOTE_TITLE_MAX = 120;
 const NOTE_TEXT_MAX = 12000;
-const MEDIA_MAX_INPUT_BYTES = 12 * 1024 * 1024;
+const MEDIA_MAX_INPUT_BYTES = 25 * 1024 * 1024;
 const MEDIA_MAX_STORED_BYTES = 1200 * 1024;
 const MEDIA_MAX_FULL_DIM = 1920;
 const MEDIA_MAX_THUMB_DIM = 360;
-const MEDIA_ALLOWED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+const MEDIA_FILE_ACCEPT = 'image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif';
+const MEDIA_ALLOWED_MIMES = new Set([
+  'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif',
+  'image/heic', 'image/heif', 'image/x-heic', 'image/x-heif',
+  'image/heic-sequence', 'image/heif-sequence',
+  'application/octet-stream'
+]);
 const SAFE_MEDIA_ID_RE = /^img_[A-Za-z0-9_-]{4,64}$/;
 
 const DEFAULT_THEME_ID = 'midnight';
@@ -3556,21 +3614,170 @@ const MEDIA_STORE = {
     }
     this._cache.set(key, val);
   },
-  detectMimeFromBytes(bytes) {
-    if (!bytes || bytes.length < 12) return '';
-    if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
-    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
-        bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) return 'image/png';
-    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
-        (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
-    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
-    return '';
+  _fourCC(bytes, off) {
+    return String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
   },
-  async _dataUrlToCanvasBlob(imgEl, maxDim, mime, quality) {
-    let w = imgEl.naturalWidth || imgEl.width || 0;
-    let h = imgEl.naturalHeight || imgEl.height || 0;
-    if (!w || !h) throw new Error('ابعاد تصویر معتبر نیست');
+  detectImageFormat(bytes) {
+    const empty = { mime: '', isHeif: false, isSequence: false, isAvif: false, brand: '' };
+    if (!bytes || bytes.length < 12) return empty;
+    // JPEG: FF D8 FF
+    if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+      return { mime: 'image/jpeg', isHeif: false, isSequence: false, isAvif: false, brand: 'jpeg' };
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
+        bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) {
+      return { mime: 'image/png', isHeif: false, isSequence: false, isAvif: false, brand: 'png' };
+    }
+    // GIF: GIF87a / GIF89a
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+        (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+      return { mime: 'image/gif', isHeif: false, isSequence: false, isAvif: false, brand: 'gif' };
+    }
+    // WEBP: RIFF....WEBP
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+      return { mime: 'image/webp', isHeif: false, isSequence: false, isAvif: false, brand: 'webp' };
+    }
+    // ISO Base Media File Format (ftyp box)
+    if (bytes.length >= 16 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+      let boxSize = ((bytes[0] << 24) >>> 0) + (bytes[1] << 16) + (bytes[2] << 8) + bytes[3];
+      let compatStart = 16;
+      if (boxSize === 1) {
+        if (bytes.length < 24) return empty;
+        const hi = ((bytes[8] << 24) >>> 0) + (bytes[9] << 16) + (bytes[10] << 8) + bytes[11];
+        const lo = ((bytes[12] << 24) >>> 0) + (bytes[13] << 16) + (bytes[14] << 8) + bytes[15];
+        if (hi !== 0) return empty;
+        boxSize = lo;
+        if (boxSize < 24 || boxSize > 1024 * 1024) return empty;
+        compatStart = 24;
+      } else if (boxSize === 0) {
+        boxSize = bytes.length;
+      } else if (boxSize < 16 || boxSize > 1024 * 1024) {
+        return empty;
+      }
+      const brandLimit = Math.min(boxSize, bytes.length);
+      const majorOff = compatStart === 24 ? 16 : 8;
+      if (majorOff + 4 > brandLimit) return empty;
+      const major = this._fourCC(bytes, majorOff);
+      const heicStillSet = new Set(['heic', 'heix', 'heim', 'heis']);
+      const heifStillSet = new Set(['mif1', 'miaf']);
+      const heicSeqSet = new Set(['hevc', 'hevx', 'hevm', 'hevs']);
+      const heifSeqSet = new Set(['msf1']);
+      const avifSet = new Set(['avif', 'avis']);
+      const isVideoBrand = b => (
+        b === 'isom' || b === 'iso2' || b === 'mp41' || b === 'mp42' ||
+        b === 'M4A ' || b === 'M4V ' || b === 'M4B ' || b === 'qt  ' ||
+        b === 'dash' || b === 'avc1' || b === 'f4v ' || b.startsWith('3gp')
+      );
+      let hasHeicStill = heicStillSet.has(major);
+      let hasHeifStill = heifStillSet.has(major);
+      let hasHeicSeq = heicSeqSet.has(major);
+      let hasHeifSeq = heifSeqSet.has(major);
+      let hasAvif = avifSet.has(major);
+      const hasVideoMajor = isVideoBrand(major);
+
+      for (let off = compatStart; off + 4 <= brandLimit; off += 4) {
+        const b = this._fourCC(bytes, off);
+        if (heicStillSet.has(b)) hasHeicStill = true;
+        else if (heifStillSet.has(b)) hasHeifStill = true;
+        else if (heicSeqSet.has(b)) hasHeicSeq = true;
+        else if (heifSeqSet.has(b)) hasHeifSeq = true;
+        else if (avifSet.has(b)) hasAvif = true;
+      }
+      if (hasVideoMajor && !hasHeicStill && !hasHeifStill) return empty;
+      if (heicSeqSet.has(major) && !hasHeicStill) {
+        return { mime: 'image/heic-sequence', isHeif: true, isSequence: true, isAvif: false, brand: major };
+      }
+      if (heifSeqSet.has(major) && !hasHeicStill && !hasHeifStill) {
+        return { mime: 'image/heif-sequence', isHeif: true, isSequence: true, isAvif: false, brand: major };
+      }
+      if (hasAvif && !hasHeicStill) {
+        return { mime: 'image/avif', isHeif: false, isSequence: false, isAvif: true, brand: major };
+      }
+      if (hasHeicStill) {
+        return { mime: 'image/heic', isHeif: true, isSequence: false, isAvif: false, brand: major };
+      }
+      if (hasHeifStill) {
+        return { mime: 'image/heif', isHeif: true, isSequence: false, isAvif: false, brand: major };
+      }
+      if (hasHeicSeq) {
+        return { mime: 'image/heic-sequence', isHeif: true, isSequence: true, isAvif: false, brand: major };
+      }
+      if (hasHeifSeq) {
+        return { mime: 'image/heif-sequence', isHeif: true, isSequence: true, isAvif: false, brand: major };
+      }
+    }
+    return empty;
+  },
+  detectMimeFromBytes(bytes) {
+    return this.detectImageFormat(bytes).mime || '';
+  },
+  readExifOrientation(bytes) {
+    if (!bytes || bytes.length < 14 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return 1;
+    const u16 = (off, le) => le ? (bytes[off] | (bytes[off + 1] << 8)) : ((bytes[off] << 8) | bytes[off + 1]);
+    const u32 = (off, le) => le
+      ? (((bytes[off]) | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0)
+      : (((bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3]) >>> 0);
+    let pos = 2;
+    while (pos + 4 <= bytes.length) {
+      if (bytes[pos] !== 0xFF) return 1;
+      const marker = bytes[pos + 1];
+      pos += 2;
+      if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+      if (marker === 0xDA || marker === 0xD9) break;
+      if (pos + 2 > bytes.length) break;
+      const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+      if (segLen < 2 || pos + segLen > bytes.length) break;
+      if (marker === 0xE1 && segLen >= 14 &&
+          bytes[pos + 2] === 0x45 && bytes[pos + 3] === 0x78 &&
+          bytes[pos + 4] === 0x69 && bytes[pos + 5] === 0x66 &&
+          bytes[pos + 6] === 0x00 && bytes[pos + 7] === 0x00) {
+        const tiff = pos + 8;
+        const tiffEnd = pos + segLen;
+        if (tiff + 8 > tiffEnd) return 1;
+        let le;
+        if (bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49) le = true;
+        else if (bytes[tiff] === 0x4D && bytes[tiff + 1] === 0x4D) le = false;
+        else return 1;
+        if (u16(tiff + 2, le) !== 0x002A) return 1;
+        const ifd = tiff + u32(tiff + 4, le);
+        if (ifd < tiff || ifd + 2 > tiffEnd) return 1;
+        const count = u16(ifd, le);
+        for (let i = 0; i < count; i++) {
+          const ent = ifd + 2 + i * 12;
+          if (ent + 12 > tiffEnd) break;
+          if (u16(ent, le) === 0x0112) {
+            const val = u16(ent + 8, le);
+            return (val >= 1 && val <= 8) ? val : 1;
+          }
+        }
+        return 1;
+      }
+      pos += segLen;
+    }
+    return 1;
+  },
+  _drawWithOrientation(ctx, src, drawW, drawH, orientation) {
+    switch (orientation) {
+      case 2: ctx.transform(-1, 0, 0, 1, drawW, 0); ctx.drawImage(src, 0, 0, drawW, drawH); break;
+      case 3: ctx.transform(-1, 0, 0, -1, drawW, drawH); ctx.drawImage(src, 0, 0, drawW, drawH); break;
+      case 4: ctx.transform(1, 0, 0, -1, 0, drawH); ctx.drawImage(src, 0, 0, drawW, drawH); break;
+      case 5: ctx.transform(0, 1, 1, 0, 0, 0); ctx.drawImage(src, 0, 0, drawH, drawW); break;
+      case 6: ctx.transform(0, 1, -1, 0, drawW, 0); ctx.drawImage(src, 0, 0, drawH, drawW); break;
+      case 7: ctx.transform(0, -1, -1, 0, drawW, drawH); ctx.drawImage(src, 0, 0, drawH, drawW); break;
+      case 8: ctx.transform(0, -1, 1, 0, 0, drawH); ctx.drawImage(src, 0, 0, drawH, drawW); break;
+      default: ctx.drawImage(src, 0, 0, drawW, drawH); break;
+    }
+  },
+  async _dataUrlToCanvasBlob(imgEl, maxDim, mime, quality, orientation) {
+    const ori = (orientation >= 1 && orientation <= 8) ? orientation : 1;
+    const rawW = imgEl.naturalWidth || imgEl.width || 0;
+    const rawH = imgEl.naturalHeight || imgEl.height || 0;
+    if (!rawW || !rawH) throw new Error('ابعاد تصویر معتبر نیست');
+    const swapped = (ori >= 5 && ori <= 8);
+    let w = swapped ? rawH : rawW;
+    let h = swapped ? rawW : rawH;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     w = Math.max(1, Math.round(w * scale));
     h = Math.max(1, Math.round(h * scale));
@@ -3581,7 +3788,7 @@ const MEDIA_STORE = {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
     }
-    ctx.drawImage(imgEl, 0, 0, w, h);
+    this._drawWithOrientation(ctx, imgEl, w, h, ori);
     const dataUrl = cv.toDataURL(mime, quality);
     const b64 = dataUrl.split(',')[1] || '';
     const estBytes = Math.floor(b64.length * 0.75);
@@ -3598,42 +3805,108 @@ const MEDIA_STORE = {
       img.src = url;
     });
   },
-  async processFile(file) {
+  _isNormalizedImageSource(mime) {
+    return mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp' || mime === 'image/gif';
+  },
+  async _decodeFileToDrawable(buf, fmtInfo) {
+    const bytes = new Uint8Array(buf);
+    // 1. Optional locally-bundled offline HEIC/HEIF decoder (zero CDN/network dependency)
+    if (fmtInfo.isHeif && window.HEIC_DECODER && typeof window.HEIC_DECODER.decode === 'function') {
+      try {
+        const decoded = await window.HEIC_DECODER.decode(bytes, fmtInfo.mime);
+        if (decoded && (decoded.width > 0 || decoded.naturalWidth > 0)) {
+          return { drawable: decoded, orientation: 1, close: () => { try { decoded.close && decoded.close(); } catch(e){} } };
+        }
+        if (decoded instanceof Blob) {
+          const url = URL.createObjectURL(decoded);
+          try {
+            const img = await this._loadImageFromDataUrl(url);
+            return { drawable: img, orientation: 1, close: () => URL.revokeObjectURL(url) };
+          } catch (e) { URL.revokeObjectURL(url); throw e; }
+        }
+      } catch (decErr) {
+        // Fall through to browser-native decoding (e.g. Safari/Android WebView)
+      }
+    }
+    const rawBlob = new Blob([buf], { type: fmtInfo.mime });
+    // 2. Prefer createImageBitmap with EXIF orientation applied by browser
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(rawBlob, { imageOrientation: 'from-image' });
+        if (bmp && bmp.width > 0 && bmp.height > 0) {
+          return { drawable: bmp, orientation: 1, close: () => { try { bmp.close && bmp.close(); } catch(e){} } };
+        }
+      } catch (e) {
+        // Fall back to <img> decoding
+      }
+    }
+    // 3. Fallback to <img> (handles iOS Safari HEIC & older browsers) + pure-JS EXIF rotation
+    const rawUrl = URL.createObjectURL(rawBlob);
+    try {
+      const imgEl = await this._loadImageFromDataUrl(rawUrl);
+      const exifOri = fmtInfo.mime === 'image/jpeg' ? this.readExifOrientation(bytes) : 1;
+      return { drawable: imgEl, orientation: exifOri, close: () => URL.revokeObjectURL(rawUrl) };
+    } catch (imgErr) {
+      URL.revokeObjectURL(rawUrl);
+      if (fmtInfo.isHeif) {
+        throw new Error('این مرورگر/دستگاه نمی‌تواند فایل HEIC/HEIF را به‌صورت آفلاین رمزگشایی کند. در اپلیکیشن اندروید (نسخه ۹ به بالا) یا سافاری به‌طور خودکار تبدیل می‌شود؛ در اینجا لطفاً عکس را با دوربین بگیرید یا با فرمت JPG/PNG انتخاب کنید.');
+      }
+      throw imgErr;
+    }
+  },
+  async processFile(file, onProgress) {
+    const notify = msg => { if (typeof onProgress === 'function') { try { onProgress(msg); } catch(e){} } };
     if (!file) throw new Error('هیچ فایلی انتخاب نشده است');
     if (!file.size || file.size <= 0) throw new Error('فایل انتخاب‌شده خالی است');
-    if (file.size > MEDIA_MAX_INPUT_BYTES) throw new Error('حجم تصویر بیش از حد مجاز (۱۲ مگابایت) است');
-    const declaredType = String(file.type || '').toLowerCase().trim();
-    if (declaredType && !MEDIA_ALLOWED_MIMES.has(declaredType)) {
-      throw new Error('فرمت فایل پشتیبانی نمی‌شود. فقط JPG، PNG، WebP یا GIF مجاز است.');
+    if (file.size > MEDIA_MAX_INPUT_BYTES) {
+      throw new Error('حجم تصویر بیش از حد مجاز (۲۵ مگابایت) است');
     }
+    notify('در حال بررسی فرمت و امضای فایل...');
     const buf = await file.arrayBuffer();
-    const head = new Uint8Array(buf.slice(0, 16));
-    const detectedMime = this.detectMimeFromBytes(head);
-    if (!detectedMime) {
-      throw new Error('محتوای فایل یک تصویر معتبر (JPG / PNG / WebP / GIF) نیست.');
+    const head = new Uint8Array(buf.slice(0, Math.min(buf.byteLength, 4096)));
+    const fmtInfo = this.detectImageFormat(head);
+    const declaredType = String(file.type || '').toLowerCase().trim();
+    if (!fmtInfo.mime) {
+      if (declaredType && !MEDIA_ALLOWED_MIMES.has(declaredType)) {
+        throw new Error('فرمت فایل پشتیبانی نمی‌شود. فقط JPG، PNG، WebP، GIF، HEIC یا HEIF مجاز است.');
+      }
+      throw new Error('محتوای فایل یک تصویر معتبر (JPG / PNG / WebP / GIF / HEIC / HEIF) نیست.');
     }
-    const rawBlob = new Blob([buf], { type: detectedMime });
-    const rawUrl = URL.createObjectURL(rawBlob);
-    let imgEl;
+    if (fmtInfo.isSequence) {
+      throw new Error('تصاویر متحرک یا توالی HEIC/HEIF پشتیبانی نمی‌شوند. لطفاً یک عکس ثابت انتخاب کنید.');
+    }
+    if (fmtInfo.isAvif) {
+      throw new Error('فرمت AVIF در حال حاضر پشتیبانی نمی‌شود. لطفاً تصویر JPG، PNG، WebP، GIF یا HEIC انتخاب کنید.');
+    }
+    notify(fmtInfo.isHeif ? 'در حال رمزگشایی و تبدیل تصویر HEIC/HEIF به JPEG...' : 'در حال خواندن و اصلاح جهت تصویر...');
+    const decoded = await this._decodeFileToDrawable(buf, fmtInfo);
     try {
-      imgEl = await this._loadImageFromDataUrl(rawUrl);
+      notify('در حال بهینه‌سازی و ساخت پیش‌نمایش...');
+      const outMime = 'image/jpeg';
+      let full = await this._dataUrlToCanvasBlob(decoded.drawable, MEDIA_MAX_FULL_DIM, outMime, 0.84, decoded.orientation);
+      const tries = [
+        [1600, 0.78], [1280, 0.74], [1024, 0.68], [800, 0.62], [640, 0.56]
+      ];
+      for (let i = 0; i < tries.length && full.bytes > MEDIA_MAX_STORED_BYTES; i++) {
+        full = await this._dataUrlToCanvasBlob(decoded.drawable, tries[i][0], outMime, tries[i][1], decoded.orientation);
+      }
+      if (full.bytes > MEDIA_MAX_STORED_BYTES) {
+        throw new Error('حتی پس از فشرده‌سازی، حجم تصویر بیش از حد مجاز است');
+      }
+      const thumb = await this._dataUrlToCanvasBlob(decoded.drawable, MEDIA_MAX_THUMB_DIM, outMime, 0.76, decoded.orientation);
+      return {
+        full,
+        thumb,
+        mime: outMime,
+        sourceMime: fmtInfo.mime,
+        normalized: fmtInfo.mime !== outMime,
+        origBytes: file.size,
+        w: full.w,
+        h: full.h
+      };
     } finally {
-      URL.revokeObjectURL(rawUrl);
+      try { decoded.close && decoded.close(); } catch(e) {}
     }
-    // Resize & compress safely so offline storage and E2EE sync stay fast and compact
-    const outMime = 'image/jpeg';
-    let full = await this._dataUrlToCanvasBlob(imgEl, MEDIA_MAX_FULL_DIM, outMime, 0.84);
-    let tries = [
-      [1600, 0.78], [1280, 0.74], [1024, 0.68], [800, 0.62]
-    ];
-    for (let i = 0; i < tries.length && full.bytes > MEDIA_MAX_STORED_BYTES; i++) {
-      full = await this._dataUrlToCanvasBlob(imgEl, tries[i][0], outMime, tries[i][1]);
-    }
-    if (full.bytes > MEDIA_MAX_STORED_BYTES) {
-      throw new Error('حتی پس از فشرده‌سازی، حجم تصویر بیش از حد مجاز است');
-    }
-    const thumb = await this._dataUrlToCanvasBlob(imgEl, MEDIA_MAX_THUMB_DIM, outMime, 0.76);
-    return { full, thumb, mime: outMime };
   },
   async putPart(id, kind, mime, b64, dataUrl) {
     if (!isValidMediaId(id) || (kind !== 'full' && kind !== 'thumb')) {
@@ -3692,7 +3965,7 @@ const MEDIA_STORE = {
     }
     return id;
   },
-  async get(id, kind='thumb') {
+  async get(id, kind='thumb', opts) {
     if (!isValidMediaId(id)) return null;
     const k = kind === 'full' ? 'full' : 'thumb';
     const cacheKey = `${id}:${k}`;
@@ -3723,6 +3996,7 @@ const MEDIA_STORE = {
       this._cacheSet(cacheKey, val);
       return val;
     }
+    if (opts && opts.skipRemote) return null;
     // Attempt one-time background fetch from E2EE cloud media store when missing locally
     if (!this._inflightRemote.has(id) && window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.downloadMediaBlob === 'function') {
       this._inflightRemote.add(id);
@@ -3836,6 +4110,98 @@ const MEDIA_STORE = {
     }
   }
 };
+
+const NATIVE_IMAGE = {
+  _pending: new Map(),
+  _seq: 0,
+  isAvailable() {
+    return !!(AB && typeof AB.pickImageFromCamera === 'function' && typeof AB.pickImageFromGallery === 'function');
+  },
+  _buildProcessed(res) {
+    const fullUrl = String(res.fullDataUrl || '');
+    const thumbUrl = String(res.thumbDataUrl || '');
+    const fullB64 = fullUrl.split(',')[1] || '';
+    const thumbB64 = thumbUrl.split(',')[1] || '';
+    if (!fullUrl.startsWith('data:image/') || !thumbUrl.startsWith('data:image/') || !fullB64 || !thumbB64) {
+      throw new Error('داده تصویر دریافت‌شده از دستگاه ناقص است');
+    }
+    return {
+      mime: res.mime || 'image/jpeg',
+      sourceMime: res.sourceMime || 'image/jpeg',
+      normalized: !!res.normalized,
+      origBytes: Number(res.origBytes || res.bytes || 0),
+      w: Number(res.w || 0),
+      h: Number(res.h || 0),
+      full: {
+        dataUrl: fullUrl,
+        mime: res.mime || 'image/jpeg',
+        b64: fullB64,
+        bytes: Number(res.bytes || Math.floor(fullB64.length * 0.75)),
+        w: Number(res.w || 0),
+        h: Number(res.h || 0)
+      },
+      thumb: {
+        dataUrl: thumbUrl,
+        mime: res.mime || 'image/jpeg',
+        b64: thumbB64,
+        bytes: Number(res.thumbBytes || Math.floor(thumbB64.length * 0.75)),
+        w: Number(res.thumbW || 0),
+        h: Number(res.thumbH || 0)
+      }
+    };
+  },
+  pick(source, target, handlers) {
+    if (!this.isAvailable()) return false;
+    const reqId = 'imgreq_' + Date.now() + '_' + (++this._seq);
+    this._pending.set(reqId, handlers || {});
+    try {
+      if (source === 'camera') AB.pickImageFromCamera(reqId, target || 'note');
+      else AB.pickImageFromGallery(reqId, target || 'note');
+      return true;
+    } catch(e) {
+      this._pending.delete(reqId);
+      if (handlers && handlers.onError) handlers.onError('امکان باز کردن انتخاب‌گر تصویر وجود ندارد');
+      return false;
+    }
+  },
+  handleResult(reqId, jsonStr) {
+    const h = this._pending.get(reqId);
+    if (!h) return;
+    let res;
+    try { res = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : (jsonStr || {}); }
+    catch(e) { res = { ok: false, error: 'پاسخ نامعتبر از حافظه دستگاه' }; }
+    if (res.stage === 'processing') {
+      if (h.onProgress) h.onProgress(res.source === 'camera' ? 'در حال پردازش و اصلاح جهت عکس دوربین...' : 'در حال رمزگشایی و بهینه‌سازی تصویر...');
+      return;
+    }
+    this._pending.delete(reqId);
+    if (res.canceled) {
+      if (h.onCancel) h.onCancel();
+      return;
+    }
+    if (!res.ok) {
+      if (h.onError) h.onError(res.error || 'خطا در دریافت یا پردازش تصویر');
+      return;
+    }
+    try {
+      const processed = this._buildProcessed(res);
+      if (h.onSuccess) h.onSuccess(processed);
+    } catch(err) {
+      if (h.onError) h.onError((err && err.message) || 'خطا در پردازش تصویر');
+    }
+  }
+};
+window.MEDIA_STORE = MEDIA_STORE;
+window.NATIVE_IMAGE = NATIVE_IMAGE;
+window.__onNativeImagePicked = (reqId, jsonStr) => NATIVE_IMAGE.handleResult(reqId, jsonStr);
+
+function formatMediaSourceBadge(processed) {
+  if (!processed) return '';
+  const src = String(processed.sourceMime || '').replace('image/', '').toUpperCase();
+  if (!src) return 'JPEG';
+  if (processed.normalized && src !== 'JPEG') return `${src} → JPEG`;
+  return src;
+}
 
 const IMG_VIEWER = {
   open: false,
@@ -10400,13 +10766,15 @@ window.APP = {
       </div>
       <div class="field">
         <label>تصویر (اختیاری)</label>
-        <div class="media-picker-box">
+        <div class="media-picker-box" id="noteImgPickerBox">
           <div id="noteImgPreviewHost"></div>
-          <div class="row" style="flex-wrap:wrap;gap:6px">
-            <input id="noteImgFileIn" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleNoteImagePick(this)">
-            <button type="button" class="btn btn-xs btn-soft" data-testid="note_pick_img_btn" onclick="$('#noteImgFileIn').click()">📷 انتخاب تصویر</button>
+          <input id="noteImgCamIn" type="file" accept="${MEDIA_FILE_ACCEPT}" capture="environment" hidden onchange="APP.handleNoteImagePick(this, 'camera')">
+          <input id="noteImgFileIn" type="file" accept="${MEDIA_FILE_ACCEPT}" hidden onchange="APP.handleNoteImagePick(this, 'gallery')">
+          <div class="media-action-grid">
+            <button type="button" class="media-action-btn primary" id="noteCamImgBtn" data-testid="note_camera_img_btn" onclick="APP.pickNoteImage('camera')">📷 گرفتن عکس با دوربین</button>
+            <button type="button" class="media-action-btn" id="noteGalImgBtn" data-testid="note_pick_img_btn" onclick="APP.pickNoteImage('gallery')">🖼 انتخاب از گالری</button>
           </div>
-          <div class="xs muted">JPG / PNG / WebP / GIF • حداکثر ۱۲ مگابایت (بهینه‌سازی خودکار و ذخیره آفلاین)</div>
+          <div class="xs muted">JPG / PNG / WebP / GIF / HEIC / HEIF • حداکثر ۲۵ مگابایت (تبدیل خودکار و ذخیره آفلاین)</div>
         </div>
       </div>
       <div class="grid-2" style="margin-top:12px">
@@ -10434,22 +10802,85 @@ window.APP = {
     btn.parentNode.querySelectorAll('.seg-choice').forEach(x => x.classList.remove('on'));
     btn.classList.add('on');
   },
+  _setNoteImgBusy(busy, msg) {
+    if (window._noteDraft) {
+      window._noteDraft.imgBusy = !!busy;
+      window._noteDraft.progressText = msg || '';
+    }
+    const camBtn = $('#noteCamImgBtn');
+    const galBtn = $('#noteGalImgBtn');
+    const saveBtn = $('#noteSaveBtn');
+    if (camBtn) camBtn.disabled = !!busy;
+    if (galBtn) galBtn.disabled = !!busy;
+    if (saveBtn && !UI.noteBusy) saveBtn.disabled = !!busy;
+  },
+  pickNoteImage(source) {
+    const d = window._noteDraft;
+    if (!d || d.imgBusy) return;
+    d.imageError = '';
+    if (NATIVE_IMAGE.isAvailable()) {
+      this._setNoteImgBusy(true, source === 'camera' ? 'در حال باز کردن دوربین...' : 'در حال باز کردن گالری...');
+      this.refreshNoteImagePreview();
+      NATIVE_IMAGE.pick(source, 'note', {
+        onProgress: msg => {
+          this._setNoteImgBusy(true, msg);
+          this.refreshNoteImagePreview();
+        },
+        onCancel: () => {
+          this._setNoteImgBusy(false, '');
+          this.refreshNoteImagePreview();
+        },
+        onError: errMsg => {
+          this._setNoteImgBusy(false, '');
+          if (window._noteDraft) window._noteDraft.imageError = errMsg || 'خطا در دریافت تصویر';
+          this.refreshNoteImagePreview();
+          if (errMsg) toast(errMsg, 'err');
+        },
+        onSuccess: processed => {
+          this._setNoteImgBusy(false, '');
+          if (!window._noteDraft) return;
+          window._noteDraft.newProcessedImage = processed;
+          window._noteDraft.removeExistingImage = false;
+          window._noteDraft.imageError = '';
+          this.refreshNoteImagePreview();
+          toast('تصویر آماده ذخیره است ✓', 'ok');
+        }
+      });
+      return;
+    }
+    const inp = source === 'camera' ? $('#noteImgCamIn') : $('#noteImgFileIn');
+    if (inp) inp.click();
+  },
   refreshNoteImagePreview() {
     const host = $('#noteImgPreviewHost');
     const d = window._noteDraft;
     if (!host || !d) return;
     let html = '';
+    if (d.imgBusy) {
+      html += `<div class="media-progress-row" data-testid="note_img_progress"><span class="media-spinner"></span><span>${esc(d.progressText || 'در حال پردازش تصویر...')}</span></div>`;
+    }
     if (d.imageError) {
-      html += `<div class="media-err-msg">⚠ ${esc(d.imageError)}</div>`;
+      html += `<div class="media-err-msg" data-testid="note_img_error">⚠ ${esc(d.imageError)}</div>`;
     }
     if (d.newProcessedImage) {
+      const p = d.newProcessedImage;
+      const kb = fa(Math.max(1, Math.round((p.full.bytes || 0) / 1024)));
+      const dimTxt = (p.w && p.h) ? `${fa(p.w)}×${fa(p.h)}` : '';
+      const badge = formatMediaSourceBadge(p);
       html += `
-        <div class="media-preview-wrap">
-          <img class="media-preview-img" src="${d.newProcessedImage.thumb.dataUrl}" alt="پیش‌نمایش تصویر جدید">
-          <div style="flex:1;min-width:120px">
-            <div class="xs" style="font-weight:800;margin-bottom:4px">تصویر جدید آماده ذخیره</div>
-            <div class="xs muted num" style="margin-bottom:6px">${fa(Math.max(1, Math.round(d.newProcessedImage.full.bytes / 1024)))} کیلوبایت</div>
-            <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeNoteDraftImage()">🗑 حذف تصویر</button>
+        <div class="media-preview-wrap" data-testid="note_img_preview_new">
+          <img class="media-preview-img" src="${p.thumb.dataUrl}" alt="پیش‌نمایش تصویر جدید">
+          <div style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:5px">
+            <div class="xs" style="font-weight:800">تصویر جدید آماده ذخیره</div>
+            <div class="row" style="flex-wrap:wrap;gap:4px">
+              <span class="media-meta-chip num">${kb} کیلوبایت</span>
+              ${dimTxt ? `<span class="media-meta-chip num">${dimTxt}</span>` : ''}
+              <span class="media-meta-chip">${esc(badge)}</span>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-xs btn-soft" onclick="APP.pickNoteImage('camera')">🔄 عکاسی مجدد</button>
+              <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeNoteDraftImage()">🗑 حذف تصویر</button>
+            </div>
           </div>
         </div>`;
     } else if (d.existingImageRef && !d.removeExistingImage) {
@@ -10466,25 +10897,34 @@ window.APP = {
             </div>
           </div>
         </div>`;
-    } else {
+    } else if (!d.imgBusy) {
       html += `<div class="xs muted">تصویری انتخاب نشده است.</div>`;
     }
     host.innerHTML = html;
     MEDIA_STORE.hydrateAll(host);
   },
-  async handleNoteImagePick(input) {
+  async handleNoteImagePick(input, source) {
     const file = input && input.files && input.files[0];
     if (input) input.value = '';
-    if (!file || !window._noteDraft) return;
+    if (!file || !window._noteDraft || window._noteDraft.imgBusy) return;
     window._noteDraft.imageError = '';
-    const host = $('#noteImgPreviewHost');
-    if (host) host.innerHTML = `<div class="xs muted">⏳ در حال بررسی و بهینه‌سازی تصویر...</div>`;
+    this._setNoteImgBusy(true, source === 'camera' ? 'در حال پردازش عکس دوربین...' : 'در حال بررسی و بهینه‌سازی تصویر...');
+    this.refreshNoteImagePreview();
     try {
-      const processed = await MEDIA_STORE.processFile(file);
+      const processed = await MEDIA_STORE.processFile(file, msg => {
+        if (window._noteDraft && window._noteDraft.imgBusy) {
+          this._setNoteImgBusy(true, msg);
+          this.refreshNoteImagePreview();
+        }
+      });
+      this._setNoteImgBusy(false, '');
+      if (!window._noteDraft) return;
       window._noteDraft.newProcessedImage = processed;
       window._noteDraft.removeExistingImage = false;
       APP.refreshNoteImagePreview();
     } catch(err) {
+      this._setNoteImgBusy(false, '');
+      if (!window._noteDraft) return;
       window._noteDraft.imageError = (err && err.message) || 'خطا در پردازش تصویر';
       APP.refreshNoteImagePreview();
       toast(window._noteDraft.imageError, 'err');
@@ -10686,10 +11126,13 @@ window.APP = {
         <textarea id="fcFrontIn" class="textarea" dir="auto" rows="2" data-testid="fc_front_input" placeholder="متن سوال (در صورت داشتن تصویر، اختیاری)">${esc(c.front)}</textarea>
         <div class="media-picker-box" style="margin-top:7px">
           <div id="fcImgPreview_front"></div>
-          <div class="row" style="gap:6px;flex-wrap:wrap">
-            <input id="fcImgIn_front" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleFcImagePick('front', this)">
-            <button type="button" class="btn btn-xs btn-soft" data-testid="fc_pick_front_img_btn" onclick="$('#fcImgIn_front').click()">📷 تصویر روی کارت</button>
+          <input id="fcCamIn_front" type="file" accept="${MEDIA_FILE_ACCEPT}" capture="environment" hidden onchange="APP.handleFcImagePick('front', this, 'camera')">
+          <input id="fcImgIn_front" type="file" accept="${MEDIA_FILE_ACCEPT}" hidden onchange="APP.handleFcImagePick('front', this, 'gallery')">
+          <div class="media-action-grid">
+            <button type="button" class="media-action-btn primary" id="fcCamBtn_front" data-testid="fc_camera_front_img_btn" onclick="APP.pickFcImage('front', 'camera')">📷 گرفتن عکس با دوربین</button>
+            <button type="button" class="media-action-btn" id="fcGalBtn_front" data-testid="fc_pick_front_img_btn" onclick="APP.pickFcImage('front', 'gallery')">🖼 انتخاب از گالری</button>
           </div>
+          <div class="xs muted">JPG / PNG / WebP / GIF / HEIC / HEIF • حداکثر ۲۵ مگابایت</div>
         </div>
       </div>
       <div class="field">
@@ -10697,10 +11140,13 @@ window.APP = {
         <textarea id="fcBackIn" class="textarea" dir="auto" rows="2" data-testid="fc_back_input" placeholder="متن پاسخ (در صورت داشتن تصویر، اختیاری)">${esc(c.back)}</textarea>
         <div class="media-picker-box" style="margin-top:7px">
           <div id="fcImgPreview_back"></div>
-          <div class="row" style="gap:6px;flex-wrap:wrap">
-            <input id="fcImgIn_back" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="APP.handleFcImagePick('back', this)">
-            <button type="button" class="btn btn-xs btn-soft" data-testid="fc_pick_back_img_btn" onclick="$('#fcImgIn_back').click()">📷 تصویر پشت کارت</button>
+          <input id="fcCamIn_back" type="file" accept="${MEDIA_FILE_ACCEPT}" capture="environment" hidden onchange="APP.handleFcImagePick('back', this, 'camera')">
+          <input id="fcImgIn_back" type="file" accept="${MEDIA_FILE_ACCEPT}" hidden onchange="APP.handleFcImagePick('back', this, 'gallery')">
+          <div class="media-action-grid">
+            <button type="button" class="media-action-btn primary" id="fcCamBtn_back" data-testid="fc_camera_back_img_btn" onclick="APP.pickFcImage('back', 'camera')">📷 گرفتن عکس با دوربین</button>
+            <button type="button" class="media-action-btn" id="fcGalBtn_back" data-testid="fc_pick_back_img_btn" onclick="APP.pickFcImage('back', 'gallery')">🖼 انتخاب از گالری</button>
           </div>
+          <div class="xs muted">JPG / PNG / WebP / GIF / HEIC / HEIF • حداکثر ۲۵ مگابایت</div>
         </div>
       </div>
       <div class="grid-2">
@@ -10711,19 +11157,84 @@ window.APP = {
     APP.refreshFcImagePreview('front');
     APP.refreshFcImagePreview('back');
   },
+  _setFcImgBusy(side, busy, msg) {
+    const d = window._fcMediaDraft && window._fcMediaDraft[side];
+    if (d) { d.busy = !!busy; d.progressText = msg || ''; }
+    const camBtn = $('#fcCamBtn_' + side);
+    const galBtn = $('#fcGalBtn_' + side);
+    const saveBtn = $('#fcSaveBtn');
+    if (camBtn) camBtn.disabled = !!busy;
+    if (galBtn) galBtn.disabled = !!busy;
+    const anyBusy = !!(window._fcMediaDraft && ((window._fcMediaDraft.front && window._fcMediaDraft.front.busy) || (window._fcMediaDraft.back && window._fcMediaDraft.back.busy)));
+    if (saveBtn && !UI.cardBusy) saveBtn.disabled = anyBusy;
+  },
+  pickFcImage(side, source) {
+    const d = window._fcMediaDraft && window._fcMediaDraft[side];
+    if (!d || d.busy) return;
+    d.error = '';
+    if (NATIVE_IMAGE.isAvailable()) {
+      this._setFcImgBusy(side, true, source === 'camera' ? 'در حال باز کردن دوربین...' : 'در حال باز کردن گالری...');
+      this.refreshFcImagePreview(side);
+      NATIVE_IMAGE.pick(source, 'fc_' + side, {
+        onProgress: msg => {
+          this._setFcImgBusy(side, true, msg);
+          this.refreshFcImagePreview(side);
+        },
+        onCancel: () => {
+          this._setFcImgBusy(side, false, '');
+          this.refreshFcImagePreview(side);
+        },
+        onError: errMsg => {
+          this._setFcImgBusy(side, false, '');
+          const cur = window._fcMediaDraft && window._fcMediaDraft[side];
+          if (cur) cur.error = errMsg || 'خطا در دریافت تصویر';
+          this.refreshFcImagePreview(side);
+          if (errMsg) toast(errMsg, 'err');
+        },
+        onSuccess: processed => {
+          this._setFcImgBusy(side, false, '');
+          const cur = window._fcMediaDraft && window._fcMediaDraft[side];
+          if (!cur) return;
+          cur.processed = processed;
+          cur.remove = false;
+          cur.error = '';
+          this.refreshFcImagePreview(side);
+          toast('تصویر کارت آماده ذخیره است ✓', 'ok');
+        }
+      });
+      return;
+    }
+    const inp = source === 'camera' ? $('#fcCamIn_' + side) : $('#fcImgIn_' + side);
+    if (inp) inp.click();
+  },
   refreshFcImagePreview(side) {
     const host = $('#fcImgPreview_' + side);
     const d = window._fcMediaDraft && window._fcMediaDraft[side];
     if (!host || !d) return;
     let html = '';
-    if (d.error) html += `<div class="media-err-msg">⚠ ${esc(d.error)}</div>`;
+    if (d.busy) {
+      html += `<div class="media-progress-row" data-testid="fc_img_progress_${side}"><span class="media-spinner"></span><span>${esc(d.progressText || 'در حال پردازش تصویر...')}</span></div>`;
+    }
+    if (d.error) html += `<div class="media-err-msg" data-testid="fc_img_error_${side}">⚠ ${esc(d.error)}</div>`;
     if (d.processed) {
+      const p = d.processed;
+      const kb = fa(Math.max(1, Math.round((p.full.bytes || 0) / 1024)));
+      const dimTxt = (p.w && p.h) ? `${fa(p.w)}×${fa(p.h)}` : '';
+      const badge = formatMediaSourceBadge(p);
       html += `
-        <div class="media-preview-wrap">
-          <img class="media-preview-img" src="${d.processed.thumb.dataUrl}" alt="پیش‌نمایش تصویر">
-          <div style="flex:1;min-width:110px">
-            <div class="xs" style="font-weight:800;margin-bottom:5px">تصویر جدید آماده ذخیره</div>
-            <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeFcDraftImage('${side}')">🗑 حذف</button>
+        <div class="media-preview-wrap" data-testid="fc_img_preview_new_${side}">
+          <img class="media-preview-img" src="${p.thumb.dataUrl}" alt="پیش‌نمایش تصویر">
+          <div style="flex:1;min-width:120px;display:flex;flex-direction:column;gap:5px">
+            <div class="xs" style="font-weight:800">تصویر جدید آماده ذخیره</div>
+            <div class="row" style="flex-wrap:wrap;gap:4px">
+              <span class="media-meta-chip num">${kb} کیلوبایت</span>
+              ${dimTxt ? `<span class="media-meta-chip num">${dimTxt}</span>` : ''}
+              <span class="media-meta-chip">${esc(badge)}</span>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-xs btn-soft" onclick="APP.pickFcImage('${side}', 'camera')">🔄 عکاسی مجدد</button>
+              <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeFcDraftImage('${side}')">🗑 حذف</button>
+            </div>
           </div>
         </div>`;
     } else if (d.existingRef && !d.remove) {
@@ -10737,28 +11248,41 @@ window.APP = {
             <button type="button" class="btn btn-xs btn-danger" onclick="APP.removeFcDraftImage('${side}')">🗑 حذف</button>
           </div>
         </div>`;
-    } else {
+    } else if (!d.busy) {
       html += `<div class="xs muted">بدون تصویر (${side === 'front' ? 'روی کارت' : 'پشت کارت'})</div>`;
     }
     host.innerHTML = html;
     MEDIA_STORE.hydrateAll(host);
   },
-  async handleFcImagePick(side, input) {
+  async handleFcImagePick(side, input, source) {
     const file = input && input.files && input.files[0];
     if (input) input.value = '';
     if (!file || !window._fcMediaDraft || !window._fcMediaDraft[side]) return;
     const d = window._fcMediaDraft[side];
+    if (d.busy) return;
     d.error = '';
-    const host = $('#fcImgPreview_' + side);
-    if (host) host.innerHTML = `<div class="xs muted">⏳ در حال پردازش تصویر...</div>`;
+    this._setFcImgBusy(side, true, source === 'camera' ? 'در حال پردازش عکس دوربین...' : 'در حال پردازش تصویر...');
+    this.refreshFcImagePreview(side);
     try {
-      d.processed = await MEDIA_STORE.processFile(file);
-      d.remove = false;
+      const processed = await MEDIA_STORE.processFile(file, msg => {
+        if (window._fcMediaDraft && window._fcMediaDraft[side] && window._fcMediaDraft[side].busy) {
+          this._setFcImgBusy(side, true, msg);
+          this.refreshFcImagePreview(side);
+        }
+      });
+      this._setFcImgBusy(side, false, '');
+      const cur = window._fcMediaDraft && window._fcMediaDraft[side];
+      if (!cur) return;
+      cur.processed = processed;
+      cur.remove = false;
       APP.refreshFcImagePreview(side);
     } catch(err) {
-      d.error = (err && err.message) || 'خطا در پردازش تصویر';
+      this._setFcImgBusy(side, false, '');
+      const cur = window._fcMediaDraft && window._fcMediaDraft[side];
+      if (!cur) return;
+      cur.error = (err && err.message) || 'خطا در پردازش تصویر';
       APP.refreshFcImagePreview(side);
-      toast(d.error, 'err');
+      toast(cur.error, 'err');
     }
   },
   removeFcDraftImage(side) {

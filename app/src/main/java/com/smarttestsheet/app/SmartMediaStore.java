@@ -45,6 +45,7 @@ public class SmartMediaStore {
             canonical = this.mediaDir.getAbsolutePath();
         }
         this.mediaDirCanonical = canonical;
+        cleanupStaleTemps();
     }
 
     public static boolean isValidMediaId(String id) {
@@ -57,7 +58,30 @@ public class SmartMediaStore {
         return null;
     }
 
-    private static String detectMimeFromBytes(byte[] data) {
+    private void cleanupStaleTemps() {
+        try {
+            File[] files = mediaDir.listFiles();
+            if (files == null) return;
+            long cutoff = System.currentTimeMillis() - (30L * 60L * 1000L);
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                String name = f.getName();
+                if ((name.startsWith(".") && (name.endsWith(".tmp") || name.endsWith(".bak")))
+                        && f.lastModified() < cutoff) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Parses actual file signatures including ISO Base Media File Format (ftyp) boxes
+     * to identify JPEG, PNG, GIF, WebP, HEIC, HEIF, HEIC/HEIF sequences, and AVIF while
+     * rejecting unrelated containers (MP4, MOV, M4A, 3GP, PDF, HTML, etc.).
+     */
+    public static String detectImageFormat(byte[] data) {
         if (data == null || data.length < 12) return null;
         // JPEG: FF D8 FF
         if ((data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF) {
@@ -78,6 +102,115 @@ public class SmartMediaStore {
                 && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P') {
             return "image/webp";
         }
+        // ISO BMFF ftyp box: [4-byte size]['ftyp'][4-byte major][4-byte minor][4-byte compat...]
+        if (data.length >= 16 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p') {
+            return detectIsoBmffImageBrand(data);
+        }
+        return null;
+    }
+
+    private static String detectIsoBmffImageBrand(byte[] data) {
+        long boxSize = ((data[0] & 0xFFL) << 24)
+                | ((data[1] & 0xFFL) << 16)
+                | ((data[2] & 0xFFL) << 8)
+                | (data[3] & 0xFFL);
+        int compatStart = 16;
+        if (boxSize == 1L) {
+            // 64-bit extended box size
+            if (data.length < 24) return null;
+            boxSize = 0L;
+            for (int i = 8; i < 16; i++) {
+                boxSize = (boxSize << 8) | (data[i] & 0xFFL);
+            }
+            if (boxSize < 24L || boxSize > 1024L * 1024L) return null;
+            compatStart = 24;
+        } else if (boxSize == 0L) {
+            boxSize = data.length;
+        } else if (boxSize < 16L || boxSize > 1024L * 1024L) {
+            return null;
+        }
+        int brandLimit = (int) Math.min(boxSize, (long) data.length);
+        int majorOffset = (compatStart == 24) ? 16 : 8;
+        if (majorOffset + 4 > brandLimit) return null;
+        String major = readFourCC(data, majorOffset);
+
+        boolean hasHeicStill = isHeicStillBrand(major);
+        boolean hasHeifStill = isHeifStillBrand(major);
+        boolean hasHeicSeq = isHeicSeqBrand(major);
+        boolean hasHeifSeq = isHeifSeqBrand(major);
+        boolean hasAvif = isAvifBrand(major);
+        boolean hasVideoMajor = isVideoBrand(major);
+
+        for (int off = compatStart; off + 4 <= brandLimit; off += 4) {
+            String b = readFourCC(data, off);
+            if (isHeicStillBrand(b)) hasHeicStill = true;
+            else if (isHeifStillBrand(b)) hasHeifStill = true;
+            else if (isHeicSeqBrand(b)) hasHeicSeq = true;
+            else if (isHeifSeqBrand(b)) hasHeifSeq = true;
+            else if (isAvifBrand(b)) hasAvif = true;
+        }
+
+        // Reject video/audio ISO BMFF containers unless explicitly tagged as still HEIC/HEIF
+        if (hasVideoMajor && !hasHeicStill && !hasHeifStill) {
+            return null;
+        }
+        // Distinguish explicit sequence/animated HEIC/HEIF brands when no still image brand is declared
+        if (isHeicSeqBrand(major) && !hasHeicStill) return "image/heic-sequence";
+        if (isHeifSeqBrand(major) && !hasHeicStill && !hasHeifStill) return "image/heif-sequence";
+        if ((hasAvif || isAvifBrand(major)) && !hasHeicStill) return "image/avif";
+        if (hasHeicStill) return "image/heic";
+        if (hasHeifStill) return "image/heif";
+        if (hasHeicSeq) return "image/heic-sequence";
+        if (hasHeifSeq) return "image/heif-sequence";
+        return null;
+    }
+
+    private static String readFourCC(byte[] data, int off) {
+        return new String(new char[]{
+                (char) (data[off] & 0xFF),
+                (char) (data[off + 1] & 0xFF),
+                (char) (data[off + 2] & 0xFF),
+                (char) (data[off + 3] & 0xFF)
+        });
+    }
+
+    private static boolean isHeicStillBrand(String b) {
+        return "heic".equals(b) || "heix".equals(b) || "heim".equals(b) || "heis".equals(b);
+    }
+
+    private static boolean isHeifStillBrand(String b) {
+        return "mif1".equals(b) || "miaf".equals(b);
+    }
+
+    private static boolean isHeicSeqBrand(String b) {
+        return "hevc".equals(b) || "hevx".equals(b) || "hevm".equals(b) || "hevs".equals(b);
+    }
+
+    private static boolean isHeifSeqBrand(String b) {
+        return "msf1".equals(b);
+    }
+
+    private static boolean isAvifBrand(String b) {
+        return "avif".equals(b) || "avis".equals(b);
+    }
+
+    private static boolean isVideoBrand(String b) {
+        return "isom".equals(b) || "iso2".equals(b) || "mp41".equals(b) || "mp42".equals(b)
+                || "M4A ".equals(b) || "M4V ".equals(b) || "M4B ".equals(b) || "qt  ".equals(b)
+                || "dash".equals(b) || "avc1".equals(b) || "f4v ".equals(b)
+                || (b.length() == 4 && b.startsWith("3gp"));
+    }
+
+    /**
+     * Strict allowlist of normalized image formats permitted in on-device storage.
+     * Raw HEIC/HEIF bytes must always be decoded and normalized before storage.
+     */
+    static String detectMimeFromBytes(byte[] data) {
+        String fmt = detectImageFormat(data);
+        if ("image/jpeg".equals(fmt) || "image/png".equals(fmt)
+                || "image/gif".equals(fmt) || "image/webp".equals(fmt)) {
+            return fmt;
+        }
         return null;
     }
 
@@ -97,17 +230,78 @@ public class SmartMediaStore {
         return target;
     }
 
-    private long computeTotalBytesLocked(File excludeFile) {
+    private long computeTotalBytesLocked(File excludeA, File excludeB) {
         File[] files = mediaDir.listFiles();
         if (files == null) return 0L;
         long total = 0L;
-        String exclName = excludeFile != null ? excludeFile.getName() : null;
+        String exclA = excludeA != null ? excludeA.getName() : null;
+        String exclB = excludeB != null ? excludeB.getName() : null;
         for (File f : files) {
             if (!f.isFile()) continue;
-            if (exclName != null && exclName.equals(f.getName())) continue;
+            String n = f.getName();
+            if (exclA != null && exclA.equals(n)) continue;
+            if (exclB != null && exclB.equals(n)) continue;
             total += Math.max(0L, f.length());
         }
         return total;
+    }
+
+    public String putNormalizedPair(String id, byte[] fullBytes, byte[] thumbBytes) {
+        JSONObject out = new JSONObject();
+        try {
+            if (!isValidMediaId(id)) {
+                return out.put("ok", false).put("error", "INVALID_ID").toString();
+            }
+            if (fullBytes == null || fullBytes.length == 0 || thumbBytes == null || thumbBytes.length == 0) {
+                return out.put("ok", false).put("error", "EMPTY_PAYLOAD").toString();
+            }
+            if (fullBytes.length > MAX_FULL_BYTES || thumbBytes.length > MAX_THUMB_BYTES) {
+                return out.put("ok", false).put("error", "TOO_LARGE").toString();
+            }
+            String fullMime = detectMimeFromBytes(fullBytes);
+            String thumbMime = detectMimeFromBytes(thumbBytes);
+            if (fullMime == null || thumbMime == null) {
+                return out.put("ok", false).put("error", "UNSUPPORTED_FORMAT").toString();
+            }
+            synchronized (ioLock) {
+                File fullTarget = resolveSafeFile(id + ".full.bin");
+                File thumbTarget = resolveSafeFile(id + ".thumb.bin");
+                long used = computeTotalBytesLocked(fullTarget, thumbTarget);
+                if (used + fullBytes.length + thumbBytes.length > MAX_TOTAL_BYTES) {
+                    return out.put("ok", false).put("error", "QUOTA_EXCEEDED").toString();
+                }
+                boolean hadPrevFull = fullTarget.isFile();
+                byte[] prevFullBackup = hadPrevFull ? readAllBytes(fullTarget) : null;
+                writeAtomic(fullTarget, fullBytes);
+                try {
+                    writeAtomic(thumbTarget, thumbBytes);
+                } catch (IOException e) {
+                    // Roll back full file so we never leave half-written orphaned pairs
+                    if (hadPrevFull && prevFullBackup != null) {
+                        try {
+                            writeAtomic(fullTarget, prevFullBackup);
+                        } catch (IOException ignored) {
+                        }
+                    } else {
+                        //noinspection ResultOfMethodCallIgnored
+                        fullTarget.delete();
+                    }
+                    throw e;
+                }
+                return out.put("ok", true)
+                        .put("id", id)
+                        .put("mime", fullMime)
+                        .put("bytes", fullBytes.length)
+                        .put("thumbBytes", thumbBytes.length)
+                        .toString();
+            }
+        } catch (Exception e) {
+            try {
+                out.put("ok", false).put("error", "IO_ERROR");
+            } catch (Exception ignored) {
+            }
+            return out.toString();
+        }
     }
 
     public String putBase64(String id, String kind, String declaredMime, String base64Payload) {
@@ -144,6 +338,16 @@ public class SmartMediaStore {
                 out.put("ok", false).put("error", decoded.length == 0 ? "EMPTY_PAYLOAD" : "TOO_LARGE");
                 return out.toString();
             }
+            String realFormat = detectImageFormat(decoded);
+            if ("image/heic-sequence".equals(realFormat) || "image/heif-sequence".equals(realFormat)) {
+                out.put("ok", false).put("error", "HEIC_SEQUENCE_UNSUPPORTED");
+                return out.toString();
+            }
+            if ("image/heic".equals(realFormat) || "image/heif".equals(realFormat)) {
+                // Never store raw un-decoded HEIC bytes disguised as JPEG
+                out.put("ok", false).put("error", "HEIC_NEEDS_DECODE");
+                return out.toString();
+            }
             String detectedMime = detectMimeFromBytes(decoded);
             if (detectedMime == null) {
                 out.put("ok", false).put("error", "UNSUPPORTED_FORMAT");
@@ -158,7 +362,7 @@ public class SmartMediaStore {
 
             synchronized (ioLock) {
                 File target = resolveSafeFile(id + "." + normKind + ".bin");
-                long used = computeTotalBytesLocked(target);
+                long used = computeTotalBytesLocked(target, null);
                 if (used + decoded.length > MAX_TOTAL_BYTES) {
                     out.put("ok", false).put("error", "QUOTA_EXCEEDED");
                     return out.toString();

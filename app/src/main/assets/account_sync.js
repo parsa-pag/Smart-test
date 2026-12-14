@@ -1854,6 +1854,7 @@
     if (now - _lastResumeSyncAt < 3000) return;
     _lastResumeSyncAt = now;
     syncNow(true);
+    try { flushMediaSyncQueue(); } catch (e) {}
   }
 
   function exportPreMigrationBackup() {
@@ -2324,56 +2325,173 @@
   }
 
   var SAFE_MEDIA_ID_RE = /^img_[A-Za-z0-9_-]{4,64}$/;
+  var MEDIA_SYNC_QUEUE_KEY = 'sts_media_sync_queue_v1';
+  var _inflightMediaOps = new Map();
+  var _flushingMediaQueue = false;
+
+  function loadMediaSyncQueue() {
+    try {
+      var raw = global.localStorage ? global.localStorage.getItem(MEDIA_SYNC_QUEUE_KEY) : '';
+      if (!raw) return { uploads: [], deletes: [] };
+      var parsed = JSON.parse(raw);
+      return {
+        uploads: Array.isArray(parsed.uploads) ? parsed.uploads.filter(function (id) { return SAFE_MEDIA_ID_RE.test(String(id || '')); }) : [],
+        deletes: Array.isArray(parsed.deletes) ? parsed.deletes.filter(function (id) { return SAFE_MEDIA_ID_RE.test(String(id || '')); }) : []
+      };
+    } catch (e) {
+      return { uploads: [], deletes: [] };
+    }
+  }
+
+  function saveMediaSyncQueue(q) {
+    try {
+      if (!global.localStorage) return;
+      global.localStorage.setItem(MEDIA_SYNC_QUEUE_KEY, JSON.stringify({
+        uploads: Array.from(new Set(q.uploads || [])).slice(-200),
+        deletes: Array.from(new Set(q.deletes || [])).slice(-200)
+      }));
+    } catch (e) {}
+  }
+
+  function queueMediaUpload(mediaId) {
+    if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return;
+    var q = loadMediaSyncQueue();
+    q.deletes = q.deletes.filter(function (x) { return x !== mediaId; });
+    if (q.uploads.indexOf(mediaId) < 0) q.uploads.push(mediaId);
+    saveMediaSyncQueue(q);
+  }
+
+  function dequeueMediaUpload(mediaId) {
+    var q = loadMediaSyncQueue();
+    var next = q.uploads.filter(function (x) { return x !== mediaId; });
+    if (next.length !== q.uploads.length) { q.uploads = next; saveMediaSyncQueue(q); }
+  }
+
+  function queueMediaDelete(mediaId) {
+    if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return;
+    var q = loadMediaSyncQueue();
+    q.uploads = q.uploads.filter(function (x) { return x !== mediaId; });
+    if (q.deletes.indexOf(mediaId) < 0) q.deletes.push(mediaId);
+    saveMediaSyncQueue(q);
+  }
+
+  function dequeueMediaDelete(mediaId) {
+    var q = loadMediaSyncQueue();
+    var next = q.deletes.filter(function (x) { return x !== mediaId; });
+    if (next.length !== q.deletes.length) { q.deletes = next; saveMediaSyncQueue(q); }
+  }
 
   async function uploadMediaBlob(mediaId, fullDataUrl, thumbDataUrl, mime) {
     if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return { ok: false, code: 'INVALID_ID' };
-    if (!state.sessionToken || !state.account || !state.dekKey) return { ok: false, code: 'SIGNED_OUT' };
-    try {
-      var enc = await encryptDocument(
-        state.dekKey,
-        state.account.accountId,
-        'media_' + mediaId,
-        1,
-        { mime: mime || 'image/jpeg', fullDataUrl: fullDataUrl || '', thumbDataUrl: thumbDataUrl || '' }
-      );
-      var res = await apiCall('PUT', '/v1/sync/media/' + encodeURIComponent(mediaId), {
-        ciphertext: enc.ciphertext,
-        nonce: enc.nonce,
-        payloadHash: enc.payloadHash
-      });
-      return { ok: Boolean(res.ok && res.data && res.data.ok), status: res.status };
-    } catch (e) {
-      return { ok: false, offline: true };
+    if (!state.sessionToken || !state.account || !state.dekKey) {
+      queueMediaUpload(mediaId);
+      return { ok: false, code: 'SIGNED_OUT', queued: true };
     }
+    var inflightKey = 'up:' + mediaId;
+    if (_inflightMediaOps.has(inflightKey)) {
+      return _inflightMediaOps.get(inflightKey);
+    }
+    var p = (async function () {
+      try {
+        var enc = await encryptDocument(
+          state.dekKey,
+          state.account.accountId,
+          'media_' + mediaId,
+          1,
+          { mime: mime || 'image/jpeg', fullDataUrl: fullDataUrl || '', thumbDataUrl: thumbDataUrl || '' }
+        );
+        var res = await apiCall('PUT', '/v1/sync/media/' + encodeURIComponent(mediaId), {
+          ciphertext: enc.ciphertext,
+          nonce: enc.nonce,
+          payloadHash: enc.payloadHash
+        });
+        var ok = Boolean(res.ok && res.data && res.data.ok);
+        if (ok) dequeueMediaUpload(mediaId);
+        else if (!res.status || res.status >= 500 || res.status === 429) queueMediaUpload(mediaId);
+        return { ok: ok, status: res.status };
+      } catch (e) {
+        queueMediaUpload(mediaId);
+        return { ok: false, offline: true, queued: true };
+      } finally {
+        _inflightMediaOps.delete(inflightKey);
+      }
+    })();
+    _inflightMediaOps.set(inflightKey, p);
+    return p;
   }
 
   async function downloadMediaBlob(mediaId) {
     if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return null;
     if (!state.sessionToken || !state.account || !state.dekKey) return null;
-    try {
-      var res = await apiCall('GET', '/v1/sync/media/' + encodeURIComponent(mediaId));
-      if (!res.ok || !res.data || !res.data.ok || !res.data.ciphertext || !res.data.nonce) return null;
-      return await decryptDocument(
-        state.dekKey,
-        state.account.accountId,
-        'media_' + mediaId,
-        1,
-        res.data.ciphertext,
-        res.data.nonce
-      );
-    } catch (e) {
-      return null;
-    }
+    var inflightKey = 'dl:' + mediaId;
+    if (_inflightMediaOps.has(inflightKey)) return _inflightMediaOps.get(inflightKey);
+    var p = (async function () {
+      try {
+        var res = await apiCall('GET', '/v1/sync/media/' + encodeURIComponent(mediaId));
+        if (!res.ok || !res.data || !res.data.ok || !res.data.ciphertext || !res.data.nonce) return null;
+        return await decryptDocument(
+          state.dekKey,
+          state.account.accountId,
+          'media_' + mediaId,
+          1,
+          res.data.ciphertext,
+          res.data.nonce
+        );
+      } catch (e) {
+        return null;
+      } finally {
+        _inflightMediaOps.delete(inflightKey);
+      }
+    })();
+    _inflightMediaOps.set(inflightKey, p);
+    return p;
   }
 
   async function deleteMediaBlob(mediaId) {
     if (!SAFE_MEDIA_ID_RE.test(String(mediaId || ''))) return { ok: false };
-    if (!state.sessionToken || !state.account) return { ok: false, code: 'SIGNED_OUT' };
+    // Cancel any stale pending upload for the deleted image immediately
+    dequeueMediaUpload(mediaId);
+    if (!state.sessionToken || !state.account) {
+      queueMediaDelete(mediaId);
+      return { ok: false, code: 'SIGNED_OUT', queued: true };
+    }
     try {
       var res = await apiCall('DELETE', '/v1/sync/media/' + encodeURIComponent(mediaId));
-      return { ok: Boolean(res.ok && res.data && res.data.ok) };
+      var ok = Boolean(res.ok && res.data && res.data.ok);
+      if (ok) dequeueMediaDelete(mediaId);
+      else if (!res.status || res.status >= 500 || res.status === 429) queueMediaDelete(mediaId);
+      return { ok: ok };
     } catch (e) {
-      return { ok: false, offline: true };
+      queueMediaDelete(mediaId);
+      return { ok: false, offline: true, queued: true };
+    }
+  }
+
+  async function flushMediaSyncQueue() {
+    if (_flushingMediaQueue) return;
+    if (!state.sessionToken || !state.account || !state.dekKey) return;
+    var q = loadMediaSyncQueue();
+    if (!q.uploads.length && !q.deletes.length) return;
+    _flushingMediaQueue = true;
+    try {
+      for (var i = 0; i < q.deletes.length; i++) {
+        var delId = q.deletes[i];
+        var delRes = await deleteMediaBlob(delId);
+        if (delRes && delRes.offline) break;
+      }
+      var store = (typeof window !== 'undefined' && window.MEDIA_STORE) ? window.MEDIA_STORE : null;
+      if (store && typeof store.get === 'function') {
+        for (var j = 0; j < q.uploads.length; j++) {
+          var upId = q.uploads[j];
+          var full = await store.get(upId, 'full', { skipRemote: true });
+          if (!full) { dequeueMediaUpload(upId); continue; }
+          var thumb = await store.get(upId, 'thumb', { skipRemote: true });
+          var upRes = await uploadMediaBlob(upId, full, thumb || full, 'image/jpeg');
+          if (upRes && upRes.offline) break;
+        }
+      }
+    } finally {
+      _flushingMediaQueue = false;
     }
   }
 
@@ -2386,6 +2504,7 @@
     uploadMediaBlob: uploadMediaBlob,
     downloadMediaBlob: downloadMediaBlob,
     deleteMediaBlob: deleteMediaBlob,
+    flushMediaSyncQueue: flushMediaSyncQueue,
     setPrivacy: setPrivacy,
     register: register,
     login: login,

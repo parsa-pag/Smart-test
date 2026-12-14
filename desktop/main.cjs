@@ -76,6 +76,16 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Allow camera capture strictly for the app's own HTTPS origin; deny all other permissions/origins.
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    try {
+      const origin = new URL(webContents.getURL()).origin;
+      callback(origin === APP_ORIGIN && permission === 'media');
+    } catch {
+      callback(false);
+    }
+  });
+
   // Save downloads through a native Save As dialog instead of silently choosing a path.
   session.defaultSession.on('will-download', async (event, item, webContents) => {
     const suggested = path.basename(item.getFilename() || 'PAG-Smart-Sheet-download');

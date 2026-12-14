@@ -2,8 +2,10 @@ package com.smarttestsheet.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -12,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
+import android.provider.MediaStore;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,20 +38,31 @@ import android.window.OnBackInvokedDispatcher;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1;
     private static final int REQ_CREATE_BACKUP = 2;
     private static final int REQ_OPEN_BACKUP = 3;
+    private static final int REQ_NATIVE_CAMERA = 4;
+    private static final int REQ_NATIVE_GALLERY = 5;
     private static final int REQ_POST_NOTIF = 100;
     private static final int MAX_BACKUP_IMPORT_BYTES = 25 * 1024 * 1024;
     private static final int MAX_KV_VALUE_BYTES = 16 * 1024 * 1024;
+
+    private static final String STATE_PENDING_CAM_PATH = "sts_pending_cam_path";
+    private static final String STATE_PENDING_IMG_REQ = "sts_pending_img_req";
+    private static final String STATE_PENDING_IMG_TARGET = "sts_pending_img_target";
+    private static final String STATE_PENDING_FC_CAM_PATH = "sts_pending_fc_cam_path";
 
     static final String VIRTUAL_APP_HOST = "appassets.androidplatform.net";
     static final String VIRTUAL_APP_URL = "https://" + VIRTUAL_APP_HOST + "/assets/index.html";
@@ -65,6 +79,11 @@ public class MainActivity extends Activity {
     private FrameLayout rootContainer;
     private WebView web;
     private ValueCallback<Uri[]> fileCb;
+    private File pendingFileChooserCameraFile;
+    private File pendingNativeCameraFile;
+    private String pendingNativeImageReqId;
+    private String pendingNativeImageTarget;
+    private ExecutorService imageExecutor;
     private String pendingBackupContent;
     private SmartTestDatabase db;
     private SmartMediaStore mediaStore;
@@ -404,6 +423,32 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void pickImageFromCamera(String reqId, String target) {
+            if (reqId == null || !SAFE_CALLBACK_ID.matcher(reqId).matches()) return;
+            final String safeTarget = target != null && target.length() <= 40 ? target : "note";
+            runSafeUi(() -> launchNativeCameraPicker(reqId, safeTarget));
+        }
+
+        @JavascriptInterface
+        public void pickImageFromGallery(String reqId, String target) {
+            if (reqId == null || !SAFE_CALLBACK_ID.matcher(reqId).matches()) return;
+            final String safeTarget = target != null && target.length() <= 40 ? target : "note";
+            runSafeUi(() -> launchNativeGalleryPicker(reqId, safeTarget));
+        }
+
+        @JavascriptInterface
+        public String mediaDetectFormat(String base64Header) {
+            if (base64Header == null || base64Header.isEmpty() || base64Header.length() > 16384) return "";
+            try {
+                byte[] header = android.util.Base64.decode(base64Header, android.util.Base64.DEFAULT);
+                String fmt = SmartMediaStore.detectImageFormat(header);
+                return fmt != null ? fmt : "";
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
         public void setSystemBars(String hexColor, boolean isLight) {
             if (hexColor == null || !SAFE_HEX_COLOR.matcher(hexColor.trim()).matches()) return;
             final String safeHex = hexColor.trim();
@@ -546,7 +591,26 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         db = SmartTestDatabase.getInstance(this);
         mediaStore = new SmartMediaStore(this);
+        imageExecutor = Executors.newSingleThreadExecutor();
         NotificationHelper.ensureChannels(this);
+        if (savedInstanceState != null) {
+            String camPath = savedInstanceState.getString(STATE_PENDING_CAM_PATH);
+            if (camPath != null && !camPath.isEmpty()) {
+                File f = new File(camPath);
+                if (CameraCaptureProvider.isOwnedCaptureFile(this, f)) {
+                    pendingNativeCameraFile = f;
+                }
+            }
+            String fcCamPath = savedInstanceState.getString(STATE_PENDING_FC_CAM_PATH);
+            if (fcCamPath != null && !fcCamPath.isEmpty()) {
+                File f = new File(fcCamPath);
+                if (CameraCaptureProvider.isOwnedCaptureFile(this, f)) {
+                    pendingFileChooserCameraFile = f;
+                }
+            }
+            pendingNativeImageReqId = savedInstanceState.getString(STATE_PENDING_IMG_REQ);
+            pendingNativeImageTarget = savedInstanceState.getString(STATE_PENDING_IMG_TARGET);
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -654,25 +718,53 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (fileCb != null) fileCb.onReceiveValue(null);
+                completeFileChooser(null);
+                CameraCaptureProvider.deleteQuietly(pendingFileChooserCameraFile);
+                pendingFileChooserCameraFile = null;
+                if (cb == null) return false;
                 fileCb = cb;
                 try {
-                    Intent intent = p.createIntent();
-                    String[] accepts = p.getAcceptTypes();
+                    String[] accepts = p != null ? p.getAcceptTypes() : null;
+                    boolean wantsImage = false;
+                    boolean wantsAnyOrJson = false;
                     if (accepts != null) {
                         for (String a : accepts) {
-                            if (a != null && (a.contains("json") || a.equals("*/*") || a.isEmpty())) {
-                                intent.setType("*/*");
-                                break;
+                            if (a == null) continue;
+                            String low = a.toLowerCase(java.util.Locale.US).trim();
+                            if (low.startsWith("image/") || low.endsWith(".heic") || low.endsWith(".heif")
+                                    || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png")
+                                    || low.endsWith(".webp") || low.endsWith(".gif")) {
+                                wantsImage = true;
+                            } else if (low.contains("json") || low.equals("*/*") || low.isEmpty()) {
+                                wantsAnyOrJson = true;
                             }
                         }
                     }
+                    if (p != null && p.isCaptureEnabled() && wantsImage) {
+                        Intent camIntent = createRearCameraCaptureIntent(true);
+                        if (camIntent == null) {
+                            completeFileChooser(null);
+                            evalToast("برنامه دوربین روی این دستگاه یافت نشد", "warn");
+                            return true;
+                        }
+                        startActivityForResult(camIntent, REQ_FILE_CHOOSER);
+                        return true;
+                    }
+                    if (wantsImage && !wantsAnyOrJson) {
+                        Intent galleryIntent = createGalleryPickerIntent();
+                        startActivityForResult(galleryIntent, REQ_FILE_CHOOSER);
+                        return true;
+                    }
+                    Intent intent = createDocumentPickerIntent();
                     startActivityForResult(intent, REQ_FILE_CHOOSER);
+                    return true;
                 } catch (Exception e) {
-                    fileCb = null;
-                    return false;
+                    CameraCaptureProvider.deleteQuietly(pendingFileChooserCameraFile);
+                    pendingFileChooserCameraFile = null;
+                    completeFileChooser(null);
+                    evalToast("امکان باز کردن انتخاب‌گر فایل یا دوربین وجود ندارد", "warn");
+                    return true;
                 }
-                return true;
             }
         });
 
@@ -797,13 +889,37 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingNativeCameraFile != null) {
+            outState.putString(STATE_PENDING_CAM_PATH, pendingNativeCameraFile.getAbsolutePath());
+        }
+        if (pendingFileChooserCameraFile != null) {
+            outState.putString(STATE_PENDING_FC_CAM_PATH, pendingFileChooserCameraFile.getAbsolutePath());
+        }
+        if (pendingNativeImageReqId != null) {
+            outState.putString(STATE_PENDING_IMG_REQ, pendingNativeImageReqId);
+        }
+        if (pendingNativeImageTarget != null) {
+            outState.putString(STATE_PENDING_IMG_TARGET, pendingNativeImageTarget);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         unregisterPredictiveBack();
-        if (fileCb != null) {
-            fileCb.onReceiveValue(null);
-            fileCb = null;
+        completeFileChooser(null);
+        if (!isChangingConfigurations()) {
+            CameraCaptureProvider.deleteQuietly(pendingFileChooserCameraFile);
+            CameraCaptureProvider.deleteQuietly(pendingNativeCameraFile);
         }
+        pendingFileChooserCameraFile = null;
+        pendingNativeCameraFile = null;
         pendingBackupContent = null;
+        if (imageExecutor != null) {
+            imageExecutor.shutdownNow();
+            imageExecutor = null;
+        }
         if (activeInstance.get() == this) {
             activeInstance.clear();
         }
@@ -825,11 +941,285 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void completeFileChooser(Uri[] result) {
+        ValueCallback<Uri[]> cb = fileCb;
+        fileCb = null;
+        if (cb != null) {
+            try {
+                cb.onReceiveValue(result);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void deliverNativeImageResult(String reqId, JSONObject payload) {
+        if (reqId == null || !SAFE_CALLBACK_ID.matcher(reqId).matches()) return;
+        final String encoded = JSONObject.quote(payload != null ? payload.toString() : "{\"ok\":false}");
+        runSafeUi(() -> {
+            if (web == null) return;
+            web.evaluateJavascript(
+                    "window.__onNativeImagePicked && window.__onNativeImagePicked('" + reqId + "', " + encoded + ")",
+                    null
+            );
+        });
+    }
+
+    private void deliverNativeImageError(String reqId, String code, String message) {
+        JSONObject err = new JSONObject();
+        try {
+            err.put("ok", false).put("code", code).put("error", message);
+        } catch (Exception ignored) {
+        }
+        deliverNativeImageResult(reqId, err);
+    }
+
+    private Intent createRearCameraCaptureIntent(boolean forFileChooser) {
+        try {
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            // Prefer rear camera across stock Android, Samsung One UI, and Xiaomi MIUI/HyperOS
+            intent.putExtra("android.intent.extras.CAMERA_FACING", 0);
+            intent.putExtra("android.intent.extras.LENS_FACING_FRONT", 0);
+            intent.putExtra("android.intent.extra.USE_FRONT_CAMERA", false);
+            PackageManager pm = getPackageManager();
+            if (pm != null && intent.resolveActivity(pm) == null) {
+                return null;
+            }
+            File outFile = CameraCaptureProvider.createTempCameraFile(this);
+            Uri outUri = CameraCaptureProvider.uriForFile(this, outFile);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, outUri);
+            intent.setClipData(ClipData.newRawUri("camera_output", outUri));
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (pm != null) {
+                List<ResolveInfo> resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+                if (resolved != null) {
+                    for (ResolveInfo info : resolved) {
+                        if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                            grantUriPermission(info.activityInfo.packageName, outUri,
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        }
+                    }
+                }
+            }
+            if (forFileChooser) {
+                CameraCaptureProvider.deleteQuietly(pendingFileChooserCameraFile);
+                pendingFileChooserCameraFile = outFile;
+            } else {
+                CameraCaptureProvider.deleteQuietly(pendingNativeCameraFile);
+                pendingNativeCameraFile = outFile;
+            }
+            return intent;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Intent createGalleryPickerIntent() {
+        PackageManager pm = getPackageManager();
+        // Prefer zero-permission Android Photo Picker on Android 13+ (full HEIC/HEIF support)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            pick.setType("image/*");
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (pm == null || pick.resolveActivity(pm) != null) {
+                return pick;
+            }
+        }
+        // Zero-permission Document Provider picker supporting Samsung/Xiaomi HEIC, HEIF, and generic octet-stream providers
+        Intent openDoc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        openDoc.addCategory(Intent.CATEGORY_OPENABLE);
+        openDoc.setType("image/*");
+        openDoc.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "image/jpeg", "image/png", "image/webp", "image/gif",
+                "image/heic", "image/heif", "image/x-heic", "image/x-heif",
+                "application/octet-stream", "image/*"
+        });
+        openDoc.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (pm == null || openDoc.resolveActivity(pm) != null) {
+            return openDoc;
+        }
+        Intent getContent = new Intent(Intent.ACTION_GET_CONTENT);
+        getContent.addCategory(Intent.CATEGORY_OPENABLE);
+        getContent.setType("image/*");
+        getContent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return Intent.createChooser(getContent, "انتخاب تصویر از گالری");
+    }
+
+    private Intent createDocumentPickerIntent() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return intent;
+    }
+
+    private void launchNativeCameraPicker(String reqId, String target) {
+        if (pendingNativeImageReqId != null) {
+            deliverNativeImageError(pendingNativeImageReqId, "CANCELED", "");
+        }
+        pendingNativeImageReqId = reqId;
+        pendingNativeImageTarget = target;
+        Intent camIntent = createRearCameraCaptureIntent(false);
+        if (camIntent == null) {
+            pendingNativeImageReqId = null;
+            pendingNativeImageTarget = null;
+            deliverNativeImageError(reqId, "CAMERA_UNAVAILABLE", "برنامه دوربین روی این دستگاه یافت نشد یا در دسترس نیست.");
+            return;
+        }
+        try {
+            startActivityForResult(camIntent, REQ_NATIVE_CAMERA);
+        } catch (Exception e) {
+            CameraCaptureProvider.deleteQuietly(pendingNativeCameraFile);
+            pendingNativeCameraFile = null;
+            pendingNativeImageReqId = null;
+            pendingNativeImageTarget = null;
+            deliverNativeImageError(reqId, "CAMERA_LAUNCH_FAILED", "امکان باز کردن دوربین وجود ندارد.");
+        }
+    }
+
+    private void launchNativeGalleryPicker(String reqId, String target) {
+        if (pendingNativeImageReqId != null) {
+            deliverNativeImageError(pendingNativeImageReqId, "CANCELED", "");
+        }
+        pendingNativeImageReqId = reqId;
+        pendingNativeImageTarget = target;
+        try {
+            Intent galleryIntent = createGalleryPickerIntent();
+            startActivityForResult(galleryIntent, REQ_NATIVE_GALLERY);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                fallback.setType("image/*");
+                fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(Intent.createChooser(fallback, "انتخاب تصویر از گالری"), REQ_NATIVE_GALLERY);
+            } catch (Exception ex) {
+                pendingNativeImageReqId = null;
+                pendingNativeImageTarget = null;
+                deliverNativeImageError(reqId, "GALLERY_LAUNCH_FAILED", "امکان باز کردن گالری وجود ندارد.");
+            }
+        }
+    }
+
+    private Uri[] extractChooserUris(int res, Intent data, File cameraFallbackFile) {
+        if (res != RESULT_OK) return null;
+        if (cameraFallbackFile != null && cameraFallbackFile.isFile() && cameraFallbackFile.length() > 0) {
+            try {
+                return new Uri[]{CameraCaptureProvider.uriForFile(this, cameraFallbackFile)};
+            } catch (Exception ignored) {
+            }
+        }
+        if (data != null) {
+            if (data.getData() != null) {
+                return new Uri[]{data.getData()};
+            }
+            if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                ClipData clip = data.getClipData();
+                int count = clip.getItemCount();
+                Uri[] uris = new Uri[count];
+                int valid = 0;
+                for (int i = 0; i < count; i++) {
+                    Uri u = clip.getItemAt(i) != null ? clip.getItemAt(i).getUri() : null;
+                    if (u != null) uris[valid++] = u;
+                }
+                if (valid > 0) {
+                    if (valid == count) return uris;
+                    Uri[] trimmed = new Uri[valid];
+                    System.arraycopy(uris, 0, trimmed, 0, valid);
+                    return trimmed;
+                }
+            }
+        }
+        return WebChromeClient.FileChooserParams.parseResult(res, data);
+    }
+
+    private void processNativePickedImageAsync(final String reqId, final String source,
+                                               final Uri uri, final File tempCameraFile) {
+        JSONObject processing = new JSONObject();
+        try {
+            processing.put("ok", false).put("stage", "processing").put("source", source);
+        } catch (Exception ignored) {
+        }
+        deliverNativeImageResult(reqId, processing);
+
+        if (imageExecutor == null || imageExecutor.isShutdown()) {
+            CameraCaptureProvider.deleteQuietly(tempCameraFile);
+            deliverNativeImageError(reqId, "UNAVAILABLE", "پردازشگر تصویر در دسترس نیست.");
+            return;
+        }
+
+        imageExecutor.execute(() -> {
+            try {
+                SmartImageProcessor.ProcessedImage img = (tempCameraFile != null && tempCameraFile.isFile() && tempCameraFile.length() > 0)
+                        ? SmartImageProcessor.decodeAndNormalizeFile(tempCameraFile, tempCameraFile.length())
+                        : SmartImageProcessor.processUri(MainActivity.this, uri);
+                deliverNativeImageResult(reqId, img.toResultJson(source));
+            } catch (SmartImageProcessor.ProcessException pe) {
+                deliverNativeImageError(reqId, pe.code, pe.getMessage());
+            } catch (Exception e) {
+                deliverNativeImageError(reqId, "DECODE_FAILED", "خطا در پردازش یا رمزگشایی تصویر.");
+            } finally {
+                CameraCaptureProvider.deleteQuietly(tempCameraFile);
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
-        if (req == REQ_FILE_CHOOSER && fileCb != null) {
-            fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
-            fileCb = null;
+        if (req == REQ_FILE_CHOOSER) {
+            File camFile = pendingFileChooserCameraFile;
+            pendingFileChooserCameraFile = null;
+            Uri[] result = extractChooserUris(res, data, camFile);
+            if (result == null) {
+                CameraCaptureProvider.deleteQuietly(camFile);
+            }
+            completeFileChooser(result);
+        } else if (req == REQ_NATIVE_CAMERA) {
+            String reqId = pendingNativeImageReqId;
+            pendingNativeImageReqId = null;
+            pendingNativeImageTarget = null;
+            File camFile = pendingNativeCameraFile;
+            pendingNativeCameraFile = null;
+            if (res != RESULT_OK) {
+                CameraCaptureProvider.deleteQuietly(camFile);
+                if (reqId != null) {
+                    JSONObject canceled = new JSONObject();
+                    try { canceled.put("ok", false).put("canceled", true); } catch (Exception ignored) {}
+                    deliverNativeImageResult(reqId, canceled);
+                }
+                return;
+            }
+            Uri fallbackUri = data != null ? data.getData() : null;
+            if ((camFile == null || !camFile.isFile() || camFile.length() == 0) && fallbackUri == null) {
+                CameraCaptureProvider.deleteQuietly(camFile);
+                deliverNativeImageError(reqId, "EMPTY_CAPTURE", "عکسی از دوربین دریافت نشد. لطفاً دوباره امتحان کنید.");
+                return;
+            }
+            processNativePickedImageAsync(reqId, "camera", fallbackUri, camFile);
+        } else if (req == REQ_NATIVE_GALLERY) {
+            String reqId = pendingNativeImageReqId;
+            pendingNativeImageReqId = null;
+            pendingNativeImageTarget = null;
+            if (res != RESULT_OK) {
+                if (reqId != null) {
+                    JSONObject canceled = new JSONObject();
+                    try { canceled.put("ok", false).put("canceled", true); } catch (Exception ignored) {}
+                    deliverNativeImageResult(reqId, canceled);
+                }
+                return;
+            }
+            Uri uri = null;
+            if (data != null) {
+                if (data.getData() != null) {
+                    uri = data.getData();
+                } else if (data.getClipData() != null && data.getClipData().getItemCount() > 0 && data.getClipData().getItemAt(0) != null) {
+                    uri = data.getClipData().getItemAt(0).getUri();
+                }
+            }
+            if (uri == null) {
+                deliverNativeImageError(reqId, "INVALID_URI", "آدرس تصویر انتخاب‌شده نامعتبر است.");
+                return;
+            }
+            processNativePickedImageAsync(reqId, "gallery", uri, null);
         } else if (req == REQ_CREATE_BACKUP) {
             String content = pendingBackupContent;
             pendingBackupContent = null;
