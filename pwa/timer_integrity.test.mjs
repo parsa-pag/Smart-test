@@ -926,3 +926,31 @@ test('27. NotificationHelper supersedes queued break with stop for the same sess
   assert.ok(nh.includes('"brk".equals(action) && "stop".equals(exAction)'));
   assert.ok(nh.includes('"stop".equals(action) && "brk".equals(exAction)'));
 });
+
+test('quick total study-time correction action is available from every Today timer state', () => {
+  const h = createAppHarness();
+  const assertQuickAction = (state) => {
+    const html = h.api.renderTodayTab();
+    assert.match(html, /data-testid="quick_total_adjust_btn"/, state);
+    assert.match(html, /APP\.openTotalAdjustModal\(\)/, state);
+    assert.match(html, /کم کردن زمان از مجموع مطالعه/, state);
+  };
+
+  assertQuickAction('idle timer');
+  h.api.startFocusSession(0);
+  assertQuickAction('running global timer');
+
+  h.api.getDB().focus = {
+    phase: 'break', state: 'idle', sessionId: '', taskId: 0,
+    startedAt: h.clock.getNow(), endAt: h.clock.getNow() + 300000,
+    isPaused: false, segments: []
+  };
+  assertQuickAction('break timer');
+
+  h.api.getDB().focus = {
+    phase: 'breakDone', state: 'idle', sessionId: '', taskId: 0,
+    startedAt: h.clock.getNow(), endAt: h.clock.getNow(),
+    isPaused: false, segments: []
+  };
+  assertQuickAction('completed break timer');
+});
