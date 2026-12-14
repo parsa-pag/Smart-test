@@ -13,7 +13,7 @@
   <a href="https://github.com/parsa-pag/Smart-test/actions/workflows/deploy-pwa.yml"><img src="https://github.com/parsa-pag/Smart-test/actions/workflows/deploy-pwa.yml/badge.svg" alt="PWA deployment"></a>
   <a href="https://github.com/parsa-pag/Smart-test/actions/workflows/windows-release.yml"><img src="https://github.com/parsa-pag/Smart-test/actions/workflows/windows-release.yml/badge.svg" alt="Windows desktop release"></a>
   <img src="https://img.shields.io/badge/Language-Kotlin%20%7C%20Java%20%7C%20JavaScript-blue" alt="Languages">
-  <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Web%20PWA-brightgreen" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20Web%20PWA-brightgreen" alt="Platforms">
   <img src="https://img.shields.io/badge/Interface-Persian%20%7C%20RTL-purple" alt="Persian RTL">
 </p>
 
@@ -173,7 +173,7 @@
 - Git
 
 برای توسعه PWA و سرویس Worker:
-- Node.js 20 یا جدیدتر
+- Node.js 22 یا جدیدتر (برای پشتیبانی از `node:sqlite` در تست‌های یکپارچه)
 - npm / npx
 - حساب Cloudflare و Wrangler (برای استقرار Backend)
 
@@ -212,8 +212,10 @@ app/build/outputs/apk/debug/
 
 ### تست نسخه PWA
 ```bash
-node --test pwa/pwa.test.mjs
+node --test pwa/*.test.mjs backend/cloudflare-worker/*.test.mjs desktop/*.test.cjs
 ```
+
+این دستور مجموعه تست‌های JavaScript مربوط به تایمر و اصلاح زمان مطالعه، قالب‌بندی مدت‌زمان، رتبه‌بندی روزانه، حریم خصوصی و آمار فعالیت‌ها، موتور تم‌ها، PWA، سرویس Cloudflare Worker و نسخه دسکتاپ را اجرا می‌کند. گردش‌کار CI همین مجموعه را با Node.js 22 اجرا می‌کند. تست‌های Android نیز جداگانه با دستور Gradle زیر اجرا می‌شوند:
 
 گردش‌کار انتشار PWA فایل‌های اصلی را بررسی می‌کند و دارایی‌های نسخه اصلی اندروید را با نسخه PWA همگام می‌سازد.
 
