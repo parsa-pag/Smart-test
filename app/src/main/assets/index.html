@@ -5603,6 +5603,7 @@ function renderTodayTab() {
           </select>
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.startFocus()">▶ شروع جلسه مطالعه</button>
+        <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
   } else if (f.phase === 'work') {
@@ -5623,6 +5624,7 @@ function renderTodayTab() {
             <button class="btn btn-soft" data-testid="focus_break_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
             <button class="btn btn-danger-solid" data-testid="focus_stop_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.stopFocus()">${UI.timerBusy || f.state === 'stopping' ? '⏳ ثبت...' : '⏹ پایان'}</button>
           </div>
+          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -5639,6 +5641,7 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">لغو استراحت</button>
           </div>
+          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -5659,6 +5662,7 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">بعداً می‌خوانم</button>
           </div>
+          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
         </div>
       </div>`;
   }
