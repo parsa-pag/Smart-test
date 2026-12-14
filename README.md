@@ -38,8 +38,6 @@
   </a>
 </p>
 
-| فایل | توضیحات |
-|---|---|
 <!-- AUTO-RELEASE-INFO:START -->
 
 ### آخرین نسخه منتشرشده: v5.3.41
@@ -162,9 +160,9 @@
 | `gradle/` | تنظیمات و نسخه‌بندی وابستگی‌های Gradle |
 
 ### فناوری‌های اصلی
-- **Android:** Android Gradle Plugin، Kotlin و Java، Android SDK.
-- **رابط برنامه:** HTML، CSS و JavaScript در دارایی‌های اپلیکیشن و نسخه PWA.
-- **داده محلی:** SQLite/Room در بخش‌های مربوط به داده‌های اندروید.
+- **Android:** Android Gradle Plugin، Java و Android WebView برای اجرای رابط اصلی؛ فایل‌های Kotlin تکمیلی نیز در درخت سورس وجود دارند.
+- **رابط برنامه:** HTML، CSS و JavaScript؛ منطق و رابط اصلی بین Android WebView و PWA از دارایی‌های مشترک استفاده می‌کنند.
+- **داده محلی:** پایگاه داده اصلی برنامه با `SQLiteOpenHelper` و SQLite مدیریت می‌شود؛ سورس‌های Room در بخش تکمیلی پاسخ‌برگ/آزمون قرار دارند.
 - **PWA:** Web App Manifest و Service Worker.
 - **Backend:** Cloudflare Workers و Cloudflare D1.
 - **همگام‌سازی:** GitHub Contents API و سرویس واسط Worker.
@@ -293,6 +291,32 @@ Secretهای مورد نیاز Worker طبق راهنمای Backend شامل م�
 | [Sync Community Users Leaderboard](.github/workflows/sync-leaderboard.yml) | اعتبارسنجی داده‌های کاربران و بازسازی `community_users/_index.json` |
 
 برای مشاهده وضعیت ساخت‌ها و خطاهای احتمالی به [صفحه GitHub Actions](https://github.com/parsa-pag/Smart-test/actions) بروید.
+
+---
+
+## 🧪 وضعیت آزمون و کنترل کیفیت
+
+وضعیت زیر بر اساس اجرای ثبت‌شده GitHub Actions در **۱۴ دسامبر ۲۰۲۶** است. کدهای اصلی برنامه در Commit انتشار `b3187ed` آزمایش شده‌اند؛ تغییرات بعدی تا زمان این ممیزی فقط شامل README، گردش‌کار رتبه‌بندی جامعه و داده‌های جامعه کاربران بوده‌اند.
+
+| بخش | نتیجه آخرین اجرای قابل‌مشاهده |
+|---|---|
+| مجموعه آزمون‌های JavaScript (PWA، زمان‌سنج، همگام‌سازی، Worker و دسکتاپ) | **۷۴ موفق، ۰ ناموفق** |
+| آزمون‌های واحد Android با Gradle | موفق |
+| ساخت Debug APK | موفق |
+| ساخت Release APK و AAB و بررسی امضا | موفق |
+| ساخت Windows Installer و Portable | موفق |
+| استقرار GitHub Pages برای PWA | موفق |
+| بازسازی ایندکس رتبه‌بندی کاربران پس از اصلاح Workflow | موفق |
+
+گزارش‌های اجرا:
+- [آزمون‌ها و استقرار PWA](https://github.com/parsa-pag/Smart-test/actions/runs/49297838005)
+- [ساخت و انتشار Android](https://github.com/parsa-pag/Smart-test/actions/runs/49297838157)
+- [ساخت نسخه Windows](https://github.com/parsa-pag/Smart-test/actions/runs/49298152960)
+- [آخرین اجرای موفق رتبه‌بندی کاربران](https://github.com/parsa-pag/Smart-test/actions/runs/49299264343)
+
+**محدودیت مهم آزمون‌ها:** تست‌های CI شامل آزمون واحد و یکپارچه و ساخت خودکار هستند؛ این نتایج جایگزین تست دستی روی گوشی‌ها و نسخه‌های مختلف Android، بررسی رفتار سازندگان مختلف گوشی در حالت ذخیره باتری، یا آزمون واقعی چنددستگاهی و شبکه ناپایدار نیستند. بنابراین موفقیت CI به معنی تضمین نبود هرگونه باگ در همه دستگاه‌ها نیست.
+
+در خروجی CI چند هشدار غیرمسدودکننده درباره تشخیص خودکار ES Module، نسخه Runtime بعضی GitHub Actions و API آزمایشی `node:sqlite` دیده شده است. این هشدارها باعث شکست آزمون‌های ثبت‌شده نشده‌اند، اما بهتر است در به‌روزرسانی‌های فنی بعدی بررسی شوند.
 
 ---
 
