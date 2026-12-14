@@ -40,7 +40,7 @@ jobs:
           TODAY_KEY = datetime.now(ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d')
 
           def git_blob_sha(raw_bytes: bytes) -> str:
-              header = f'blob {len(raw_bytes)}\\0'.encode('utf-8')
+              header = ('blob ' + str(len(raw_bytes)) + chr(0)).encode('utf-8')
               return hashlib.sha1(header + raw_bytes).hexdigest()
 
           def clamp_num(v, lo, hi, default=0.0):
