@@ -34,13 +34,14 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Sync canonical Android assets into PWA
         run: node scripts/sync-pwa.mjs
 
-      - name: Run PWA tests
-        run: node --test pwa/pwa.test.mjs
+      - name: Run complete JavaScript regression suite
+        run: |
+          node --test pwa/*.test.mjs backend/cloudflare-worker/*.test.mjs desktop/*.test.cjs
 
       - name: Validate required PWA files
         run: |
