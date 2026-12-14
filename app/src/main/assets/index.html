@@ -3125,13 +3125,33 @@ function makeDefaultDB() {
 }
 
 function readRawKV(key) {
+  let fromNative = null;
+  let fromLocal = null;
   try {
-    const fromNative = abCall('dbGet', key);
-    if (fromNative && typeof fromNative === 'string' && fromNative.length > 0) return fromNative;
+    const n = abCall('dbGet', key);
+    if (n && typeof n === 'string' && n.length > 0) fromNative = n;
   } catch(e) {}
   try {
-    return localStorage.getItem(key);
-  } catch(e) { return null; }
+    const l = localStorage.getItem(key);
+    if (l && typeof l === 'string' && l.length > 0) fromLocal = l;
+  } catch(e) {}
+  if (key === DB_KEY && fromNative && fromLocal) {
+    let nObj = null;
+    let lObj = null;
+    try { nObj = JSON.parse(fromNative); } catch(e) {}
+    try { lObj = JSON.parse(fromLocal); } catch(e) {}
+    const nValid = nObj && typeof nObj === 'object' && !Array.isArray(nObj);
+    const lValid = lObj && typeof lObj === 'object' && !Array.isArray(lObj);
+    if (nValid && lValid) {
+      const nTs = Number((nObj.meta && nObj.meta.updatedAt) || nObj.updatedAt || 0);
+      const lTs = Number((lObj.meta && lObj.meta.updatedAt) || lObj.updatedAt || 0);
+      if (lTs > nTs) return fromLocal;
+      return fromNative;
+    }
+    if (lValid && !nValid) return fromLocal;
+    if (nValid && !lValid) return fromNative;
+  }
+  return fromNative || fromLocal || null;
 }
 
 function loadLegacy(key, fallback) {
@@ -3347,6 +3367,7 @@ function loadDB() {
 
 let DB = loadDB();
 let _isRestoringBackup = false;
+let _lastPersistedRaw = '';
 function saveDB() {
   if (_isRestoringBackup) return;
   try {
@@ -3355,9 +3376,20 @@ function saveDB() {
     const raw = JSON.stringify(DB);
     abCall('dbPut', DB_KEY, raw);
     localStorage.setItem(DB_KEY, raw);
+    _lastPersistedRaw = raw;
     if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.onLocalDbChanged === 'function') {
       window.ACCOUNT_SYNC.onLocalDbChanged();
     }
+  } catch(e) {}
+}
+function flushDB() {
+  if (_isRestoringBackup) return;
+  try {
+    const raw = JSON.stringify(DB);
+    if (raw === _lastPersistedRaw) return;
+    abCall('dbPut', DB_KEY, raw);
+    localStorage.setItem(DB_KEY, raw);
+    _lastPersistedRaw = raw;
   } catch(e) {}
 }
 
@@ -5583,6 +5615,7 @@ function renderTodayTab() {
 
   // Focus card
   const f = DB.focus;
+  const quickTotalAdjustBtn = `<button type="button" class="btn btn-xs btn-soft btn-full" data-testid="quick_total_adjust_btn" style="margin-top:8px" onclick="APP.openTotalAdjustModal()">✂ کم کردن زمان از مجموع مطالعه</button>`;
   let focusHtml = '';
   if (!f) {
     const pendingToday = tList.filter(t => !t.done);
@@ -5603,7 +5636,7 @@ function renderTodayTab() {
           </select>
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.startFocus()">▶ شروع جلسه مطالعه</button>
-        <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
+        ${quickTotalAdjustBtn}
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
   } else if (f.phase === 'work') {
@@ -5624,7 +5657,7 @@ function renderTodayTab() {
             <button class="btn btn-soft" data-testid="focus_break_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
             <button class="btn btn-danger-solid" data-testid="focus_stop_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.stopFocus()">${UI.timerBusy || f.state === 'stopping' ? '⏳ ثبت...' : '⏹ پایان'}</button>
           </div>
-          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
+          ${quickTotalAdjustBtn}
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -5641,7 +5674,7 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">لغو استراحت</button>
           </div>
-          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
+          ${quickTotalAdjustBtn}
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -5662,7 +5695,7 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">بعداً می‌خوانم</button>
           </div>
-          <button class="btn btn-soft btn-full" style="margin-top:8px" data-testid="quick_total_adjust_btn" onclick="APP.openTotalAdjustModal()">✂️ کم کردن زمان از مجموع مطالعه</button>
+          ${quickTotalAdjustBtn}
         </div>
       </div>`;
   }
@@ -8125,7 +8158,7 @@ function saveTaskDraft() {
 
 /* ==================== PUBLIC APP API ==================== */
 window.APP = {
-  flushDB: saveDB,
+  flushDB,
   goTab(tab) {
     closePopMenu();
     APP.closeDrawer();
@@ -9661,7 +9694,7 @@ window.COMMUNITY_CHECK_SYNC = () => COMMUNITY.checkPeriodicSync();
 /* ==================== GLOBAL EVENTS & KEYBOARD SHORTCUTS ==================== */
 document.addEventListener('click', closePopMenu);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) saveDB();
+  if (document.hidden) flushDB();
   else {
     NATIVE.poll();
     COMMUNITY.checkPeriodicSync();
@@ -9670,7 +9703,7 @@ document.addEventListener('visibilitychange', () => {
     }
   }
 });
-window.addEventListener('pagehide', saveDB);
+window.addEventListener('pagehide', flushDB);
 
 document.addEventListener('keydown', e => {
   const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();

@@ -969,5 +969,82 @@ public class SmartTestAuditTest {
         assertTrue(latchExcl.await(5, TimeUnit.SECONDS));
         assertEquals(0, bgCalls.get());
     }
+
+    @Test
+    public void testNotificationHelperQueueDedupAndSupersedeAtRuntime() throws Exception {
+        NotificationHelper.drainPendingEvents(context);
+
+        // Enqueue break then duplicate break -> only 1 break
+        NotificationHelper.enqueuePendingEvent(context, "brk", 1000L, 5, "ses_rt_1");
+        NotificationHelper.enqueuePendingEvent(context, "brk", 1001L, 5, "ses_rt_1");
+        JSONArray afterDupBrk = new JSONArray(NotificationHelper.drainPendingEvents(context));
+        assertEquals(1, afterDupBrk.length());
+        assertEquals("brk", afterDupBrk.getJSONObject(0).getString("a"));
+
+        // Enqueue break then stop for same sessionId -> stop supersedes break
+        NotificationHelper.enqueuePendingEvent(context, "brk", 2000L, 5, "ses_rt_2");
+        NotificationHelper.enqueuePendingEvent(context, "stop", 2050L, 0, "ses_rt_2");
+        // Duplicate stop and late break after stop must be ignored
+        NotificationHelper.enqueuePendingEvent(context, "stop", 2060L, 0, "ses_rt_2");
+        NotificationHelper.enqueuePendingEvent(context, "brk", 2070L, 5, "ses_rt_2");
+
+        JSONArray drained = new JSONArray(NotificationHelper.drainPendingEvents(context));
+        assertEquals(1, drained.length());
+        assertEquals("stop", drained.getJSONObject(0).getString("a"));
+        assertEquals("ses_rt_2", drained.getJSONObject(0).getString("sid"));
+    }
+
+    @Test
+    public void testSmartTestDatabaseTimestampHelperAndDuplicateStartTsMirror() throws Exception {
+        JSONObject older = new JSONObject().put("meta", new JSONObject().put("updatedAt", 1000L));
+        JSONObject newer = new JSONObject().put("meta", new JSONObject().put("updatedAt", 5000L));
+        assertEquals(1000L, SmartTestDatabase.extractDbUpdatedAt(older.toString()));
+        assertEquals(5000L, SmartTestDatabase.extractDbUpdatedAt(newer.toString()));
+        assertEquals(0L, SmartTestDatabase.extractDbUpdatedAt("{invalid"));
+
+        SmartTestDatabase dbHelper = SmartTestDatabase.getInstance(context);
+        long sameStart = 1700000000000L;
+        JSONArray sessions = new JSONArray()
+                .put(new JSONObject().put("id", "s_dup_1").put("startTs", sameStart).put("durationSec", 1200).put("catId", 1).put("taskId", 10))
+                .put(new JSONObject().put("id", "s_dup_2").put("startTs", sameStart).put("durationSec", 1800).put("catId", 1).put("taskId", 11));
+        JSONObject v5 = new JSONObject()
+                .put("meta", new JSONObject().put("updatedAt", 9000L))
+                .put("tasks", new JSONArray())
+                .put("sessions", sessions)
+                .put("exams", new JSONArray())
+                .put("categories", new JSONArray())
+                .put("cards", new JSONArray());
+
+        dbHelper.putKv("sts_v5_db", v5.toString());
+        dbHelper.flush();
+
+        SQLiteDatabase readable = dbHelper.getReadableDatabase();
+        try (Cursor c = readable.rawQuery("SELECT COUNT(*), SUM(duration_seconds) FROM study_sessions", null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(2, c.getInt(0));
+            assertEquals(3000L, c.getLong(1));
+        }
+    }
+
+    @Test
+    public void testBackgroundTimerTickIgnoresStoppingState() throws Exception {
+        GitHubCommunitySync.setConfigOverridesForTests("https://smart-test-sync-proxy.parsagharib0.workers.dev", "", false);
+        AtomicInteger bgCalls = new AtomicInteger(0);
+        GitHubCommunitySync.setTransportForTests((m, u, h, b) -> {
+            bgCalls.incrementAndGet();
+            return new GitHubCommunitySync.HttpResp(200, "{\"ok\":true}", null);
+        });
+
+        JSONObject dbJson = new JSONObject();
+        dbJson.put("profile", new JSONObject().put("registered", true).put("userId", "u_stop_1").put("displayName", "امیر").put("isPrivate", false));
+        dbJson.put("focus", new JSONObject().put("phase", "work").put("state", "stopping").put("isPaused", false).put("startedAt", System.currentTimeMillis() - 600_000L).put("taskId", 0L));
+        SmartTestDatabase.getInstance(context).putKv("sts_v5_db", dbJson.toString());
+
+        CountDownLatch latch = new CountDownLatch(1);
+        GitHubCommunitySync.syncBackgroundTimerTick(context, latch::countDown);
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertEquals(0, bgCalls.get());
+    }
 }
+
 

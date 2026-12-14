@@ -24,4 +24,10 @@ debug.keystore
 release-keystore*
 upload-keystore*
 my-upload-key*
+node_modules/
+dist/
+release-artifacts/
+app/build/
+.build-outputs/
+
 

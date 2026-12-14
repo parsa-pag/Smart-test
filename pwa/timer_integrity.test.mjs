@@ -52,7 +52,7 @@ function createAppHarness(initialStorage = {}, options = {}) {
       allStudyEvents, liveFocusSec, activeTaskElapsedSec, dayStudySec, weekSummary,
       totalStudyAdjustmentsSec, grossTotalStudySec, netTotalStudySec, applyTotalStudyAdjustment,
       getTaskRecordedSessionSec, getTaskSessions, reconcileTaskStudyDuration, deduplicateSessions, normalizeStudyAdjustments,
-      normalizeFocusState, normalizeLoadedDB, loadDB, saveDB,
+      normalizeFocusState, normalizeLoadedDB, loadDB, readRawKV, saveDB, flushDB,
       startFocusSession, toggleFocusPause, stopFocusSession, startBreakSession, finishBreakSession,
       calcGamification, calcStreak,
       renderTodayTab, renderPlanTab, renderStatsTab, renderSettingsView, buildWeeklyReportPaperHtml,
@@ -141,8 +141,8 @@ function createAppHarness(initialStorage = {}, options = {}) {
   };
 
   const ab = {
-    dbGet: k => storageMap.has(k) ? storageMap.get(k) : null,
-    dbPut: (k, v) => storageMap.set(k, String(v)),
+    dbGet: k => options.nativeDbGet ? options.nativeDbGet(k) : (storageMap.has(k) ? storageMap.get(k) : null),
+    dbPut: (k, v) => { if (!options.nativeDbGet) storageMap.set(k, String(v)); },
     dbRemove: k => storageMap.delete(k),
     setSystemBars: () => {},
     pending() {
@@ -193,6 +193,7 @@ function createAppHarness(initialStorage = {}, options = {}) {
 
   return {
     api: sandbox.__STS_TIMER_API,
+    sandbox,
     clock,
     storageMap,
     els,
@@ -927,30 +928,108 @@ test('27. NotificationHelper supersedes queued break with stop for the same sess
   assert.ok(nh.includes('"stop".equals(action) && "brk".equals(exAction)'));
 });
 
-test('quick total study-time correction action is available from every Today timer state', () => {
-  const h = createAppHarness();
-  const assertQuickAction = (state) => {
-    const html = h.api.renderTodayTab();
-    assert.match(html, /data-testid="quick_total_adjust_btn"/, state);
-    assert.match(html, /APP\.openTotalAdjustModal\(\)/, state);
-    assert.match(html, /کم کردن زمان از مجموع مطالعه/, state);
-  };
+test('28. Quick manual total-time correction button appears in all 4 Today timer states and works idempotently', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  const now = clock.getNow();
+  db.sessions.push({
+    id: 'ses_quick_ui_1',
+    focusSessionId: 'ses_quick_ui_1',
+    startTs: now - 3 * 3600 * 1000,
+    endTs: now,
+    durationSec: 3 * 3600,
+    catId: 0,
+    taskId: 0,
+    mode: 'free'
+  });
+  h.api.saveDB();
 
-  assertQuickAction('idle timer');
-  h.api.startFocusSession(0);
-  assertQuickAction('running global timer');
+  // State 1: idle
+  db.focus = null;
+  let html = h.api.renderTodayTab();
+  assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
+  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+  assert.ok(html.includes('APP.openTotalAdjustModal()'));
 
-  h.api.getDB().focus = {
-    phase: 'break', state: 'idle', sessionId: '', taskId: 0,
-    startedAt: h.clock.getNow(), endAt: h.clock.getNow() + 300000,
-    isPaused: false, segments: []
-  };
-  assertQuickAction('break timer');
+  // State 2: work (running)
+  db.focus = { phase: 'work', state: 'running', sessionId: 'fs_ui_2', taskId: 0, catId: 0, isPom: false, startedAt: now, originStartedAt: now, endAt: 0, cycle: 0, pausedElapsedSec: 0, isPaused: false, segments: [{ startTs: now, endTs: 0 }] };
+  html = h.api.renderTodayTab();
+  assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
+  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
 
-  h.api.getDB().focus = {
-    phase: 'breakDone', state: 'idle', sessionId: '', taskId: 0,
-    startedAt: h.clock.getNow(), endAt: h.clock.getNow(),
-    isPaused: false, segments: []
-  };
-  assertQuickAction('completed break timer');
+  // State 3: break
+  db.focus = { phase: 'break', state: 'idle', sessionId: '', taskId: 0, catId: 0, isPom: false, startedAt: now, endAt: now + 300000, cycle: 1, pausedElapsedSec: 0, isPaused: false, segments: [] };
+  html = h.api.renderTodayTab();
+  assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
+  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+
+  // State 4: breakDone
+  db.focus = { phase: 'breakDone', state: 'idle', sessionId: '', taskId: 0, catId: 0, isPom: false, startedAt: now, endAt: now, cycle: 1, pausedElapsedSec: 0, isPaused: false, segments: [] };
+  html = h.api.renderTodayTab();
+  assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
+  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+
+  // Open modal via the button handler and deduct 1h30m using Persian digits; repeated confirm must be idempotent
+  h.api.APP.openTotalAdjustModal();
+  h.els.get('adjHoursIn').value = '۱';
+  h.els.get('adjMinsIn').value = '۳۰';
+  h.api.APP.requestConfirmTotalAdjust();
+  const beforeDay = h.api.dayStudySec(localKey(now));
+  h.api.APP.confirmTotalAdjust();
+  h.api.APP.confirmTotalAdjust();
+  assert.equal(Math.round(h.api.netTotalStudySec()), 90 * 60);
+  assert.equal(Math.round(h.api.dayStudySec(localKey(now))), Math.round(beforeDay));
+  assert.equal(db.sessions[0].durationSec, 3 * 3600);
 });
+
+test('29. APP.flushDB persists dirty state without bumping updatedAt or triggering cloud sync', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  let syncCalls = 0;
+  h.sandbox.ACCOUNT_SYNC = { onLocalDbChanged: () => { syncCalls++; } };
+
+  h.api.saveDB();
+  assert.equal(syncCalls, 1);
+  const tsAfterSave = h.api.getDB().meta.updatedAt;
+
+  // Unchanged state: flushDB must be a no-op
+  clock.advanceMin(5);
+  h.api.APP.flushDB();
+  assert.equal(h.api.getDB().meta.updatedAt, tsAfterSave);
+  assert.equal(syncCalls, 1);
+
+  // Dirty in-memory mutation: flushDB persists it without bumping updatedAt or triggering cloud sync
+  h.api.getDB().profile.goal = 'هدف جدید آزمایشی';
+  h.api.APP.flushDB();
+  assert.equal(h.api.getDB().meta.updatedAt, tsAfterSave);
+  assert.equal(syncCalls, 1);
+  const persisted = JSON.parse(h.storageMap.get('sts_v5_db'));
+  assert.equal(persisted.profile.goal, 'هدف جدید آزمایشی');
+});
+
+test('30. readRawKV reconciles native SQLite and localStorage by meta.updatedAt', () => {
+  const newerLocal = JSON.stringify({ meta: { updatedAt: 2000 }, tasks: [], sessions: [], studyAdjustments: [] });
+  const olderNative = JSON.stringify({ meta: { updatedAt: 1000 }, tasks: [], sessions: [], studyAdjustments: [] });
+
+  const h1 = createAppHarness(
+    { sts_v5_db: newerLocal },
+    { withAndroidBridge: true, nativeDbGet: () => olderNative }
+  );
+  assert.equal(h1.api.readRawKV('sts_v5_db'), newerLocal);
+
+  // When native is newer, native wins
+  const h2 = createAppHarness(
+    { sts_v5_db: olderNative },
+    { withAndroidBridge: true, nativeDbGet: () => newerLocal }
+  );
+  assert.equal(h2.api.readRawKV('sts_v5_db'), newerLocal);
+
+  // When native is corrupt, valid localStorage wins
+  const h3 = createAppHarness(
+    { sts_v5_db: newerLocal },
+    { withAndroidBridge: true, nativeDbGet: () => '{CORRUPT' }
+  );
+  assert.equal(h3.api.readRawKV('sts_v5_db'), newerLocal);
+});
+

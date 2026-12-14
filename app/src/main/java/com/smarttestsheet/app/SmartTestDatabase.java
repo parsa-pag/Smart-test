@@ -206,6 +206,23 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         String k = c.getString(0);
                         String v = c.getString(1);
                         if (k != null && v != null) {
+                            if (PRIMARY_DB_KEY.equals(k)) {
+                                String mirrorVal = kvCache.get(k);
+                                boolean mirrorValid = isValidJsonObject(mirrorVal);
+                                boolean sqliteValid = isValidJsonObject(v);
+                                if (mirrorValid && !sqliteValid) {
+                                    // Never overwrite a valid mirror snapshot with corrupt SQLite JSON
+                                    continue;
+                                }
+                                if (mirrorValid && sqliteValid) {
+                                    long mirrorTs = extractDbUpdatedAt(mirrorVal);
+                                    long sqliteTs = extractDbUpdatedAt(v);
+                                    if (mirrorTs > sqliteTs) {
+                                        // Keep newer mirrorPrefs snapshot instead of resurrecting stale SQLite state
+                                        continue;
+                                    }
+                                }
+                            }
                             kvCache.put(k, v);
                         }
                     }
@@ -221,6 +238,9 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 db.beginTransaction();
                 try {
                     for (Map.Entry<String, String> e : kvCache.entrySet()) {
+                        if (PRIMARY_DB_KEY.equals(e.getKey()) && !isValidJsonObject(e.getValue())) {
+                            continue;
+                        }
                         editor.putString(e.getKey(), e.getValue());
                         ContentValues cv = new ContentValues();
                         cv.put("k", e.getKey());
@@ -237,6 +257,21 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             }
 
             cacheLoaded = true;
+        }
+    }
+
+    static long extractDbUpdatedAt(String raw) {
+        if (raw == null || raw.isEmpty()) return 0L;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            JSONObject meta = obj.optJSONObject("meta");
+            if (meta != null) {
+                long ts = meta.optLong("updatedAt", 0L);
+                if (ts > 0L) return ts;
+            }
+            return obj.optLong("updatedAt", 0L);
+        } catch (Exception e) {
+            return 0L;
         }
     }
 
@@ -562,11 +597,16 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 db.delete("study_sessions", null, null);
                 JSONArray ssArr = root.optJSONArray("sessions");
                 if (ssArr != null) {
+                    java.util.HashSet<Long> usedStartKeys = new java.util.HashSet<>();
                     for (int i = 0; i < ssArr.length(); i++) {
                         JSONObject s = ssArr.optJSONObject(i);
                         if (s == null) continue;
+                        long startedAt = s.optLong("startTs", s.optLong("id", System.currentTimeMillis() + i));
+                        while (!usedStartKeys.add(startedAt)) {
+                            startedAt++;
+                        }
                         ContentValues cv = new ContentValues();
-                        cv.put("started_at", s.optLong("startTs", s.optLong("id", System.currentTimeMillis() + i)));
+                        cv.put("started_at", startedAt);
                         cv.put("duration_seconds", s.optLong("durationSec", 0));
                         cv.put("category_id", s.optLong("catId", 0));
                         cv.put("task_id", s.optLong("taskId", 0));

@@ -454,6 +454,7 @@ public final class GitHubCommunitySync {
                                 && !profile.optString("displayName", "").trim().isEmpty();
                         boolean runningWork = focus != null
                                 && "work".equals(focus.optString("phase", ""))
+                                && !"stopping".equals(focus.optString("state", ""))
                                 && !focus.optBoolean("isPaused", false);
 
                         if (registered && runningWork && !isPrivate && !activeTaskExcluded) {
@@ -563,7 +564,9 @@ public final class GitHubCommunitySync {
             if (dbRaw != null && !dbRaw.isEmpty()) {
                 JSONObject dbRoot = new JSONObject(dbRaw);
                 JSONObject focus = dbRoot.optJSONObject("focus");
-                if (focus != null && "work".equals(focus.optString("phase", "")) && !isFocusTaskExcluded(dbRoot, focus)) {
+                if (focus != null && "work".equals(focus.optString("phase", ""))
+                        && !"stopping".equals(focus.optString("state", ""))
+                        && !isFocusTaskExcluded(dbRoot, focus)) {
                     focusStartedAt = focus.optLong("startedAt", 0L);
                     double paused = Math.max(0.0, focus.optDouble("pausedElapsedSec", 0.0));
                     if (focus.optBoolean("isPaused", false)) {
