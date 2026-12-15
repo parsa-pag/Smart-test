@@ -595,8 +595,10 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     for (int i = 0; i < tasksArr.length(); i++) {
                         JSONObject t = tasksArr.optJSONObject(i);
                         if (t == null) continue;
+                        long numericTaskId = t.optLong("id", -1L);
+                        if (numericTaskId <= 0L) continue;
                         ContentValues cv = new ContentValues();
-                        cv.put("id", t.optLong("id"));
+                        cv.put("id", numericTaskId);
                         cv.put("kind", t.optString("kind", "day"));
                         cv.put("date_key", t.optString("date", ""));
                         cv.put("title", t.optString("title", ""));

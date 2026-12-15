@@ -949,26 +949,26 @@ test('28. Quick manual total-time correction button appears in all 4 Today timer
   db.focus = null;
   let html = h.api.renderTodayTab();
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
-  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+  assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
   assert.ok(html.includes('APP.openTotalAdjustModal()'));
 
   // State 2: work (running)
   db.focus = { phase: 'work', state: 'running', sessionId: 'fs_ui_2', taskId: 0, catId: 0, isPom: false, startedAt: now, originStartedAt: now, endAt: 0, cycle: 0, pausedElapsedSec: 0, isPaused: false, segments: [{ startTs: now, endTs: 0 }] };
   html = h.api.renderTodayTab();
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
-  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+  assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
 
   // State 3: break
   db.focus = { phase: 'break', state: 'idle', sessionId: '', taskId: 0, catId: 0, isPom: false, startedAt: now, endAt: now + 300000, cycle: 1, pausedElapsedSec: 0, isPaused: false, segments: [] };
   html = h.api.renderTodayTab();
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
-  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+  assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
 
   // State 4: breakDone
   db.focus = { phase: 'breakDone', state: 'idle', sessionId: '', taskId: 0, catId: 0, isPom: false, startedAt: now, endAt: now, cycle: 1, pausedElapsedSec: 0, isPaused: false, segments: [] };
   html = h.api.renderTodayTab();
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
-  assert.ok(html.includes('کم کردن زمان از مجموع مطالعه'));
+  assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
 
   // Open modal via the button handler and deduct 1h30m using Persian digits; repeated confirm must be idempotent
   h.api.APP.openTotalAdjustModal();

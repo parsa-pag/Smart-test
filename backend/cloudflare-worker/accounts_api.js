@@ -17,7 +17,9 @@ export const RECOVERY_CODE_TTL_MS = 30 * 60 * 1000;
 export const MAX_SYNC_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_AUTH_BODY_BYTES = 32 * 1024;
 
+export const DEFAULT_KDF_ITERATIONS = 120000;
 const RATE_WINDOW_MS = 60 * 1000;
+const MAX_RATE_BUCKETS = 5000;
 const authIpBuckets = new Map();
 const authUserBuckets = new Map();
 const syncAccountBuckets = new Map();
@@ -28,9 +30,24 @@ export function resetAccountRateLimitsForTests() {
   syncAccountBuckets.clear();
 }
 
+function pruneBucketMap(map, now) {
+  if (map.size < MAX_RATE_BUCKETS) return;
+  for (const [k, rec] of map) {
+    if (!rec || now - rec.start >= RATE_WINDOW_MS) {
+      map.delete(k);
+    }
+  }
+  while (map.size >= MAX_RATE_BUCKETS) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 function checkBucket(map, key, limit, now) {
   const rec = map.get(key);
   if (!rec || now - rec.start >= RATE_WINDOW_MS) {
+    pruneBucketMap(map, now);
     map.set(key, { start: now, count: 1 });
     return { allowed: true, retryAfterSec: 0 };
   }
@@ -442,23 +459,27 @@ export async function handleAccountRequest(request, env, url) {
       .bind(usernameLower)
       .first();
 
+    // Always compute deterministic dummy salts for timing symmetry & identical response shape
+    const pepper = serverPepper(env);
+    const [dummyA, dummyE] = await Promise.all([
+      sha256Hex(`dummy-auth:${pepper}:${usernameLower}`),
+      sha256Hex(`dummy-enc:${pepper}:${usernameLower}`)
+    ]);
+
     if (row) {
       return apiJson(request, env, 200, {
         ok: true,
         authSalt: row.auth_salt,
         encryptionSalt: row.encryption_salt,
-        kdfIterations: Number(row.kdf_iterations || 100000)
+        kdfIterations: Number(row.kdf_iterations || DEFAULT_KDF_ITERATIONS)
       });
     }
 
-    // Deterministic dummy salts prevent account existence timing/enumeration leaks
-    const dummyA = (await sha256Hex(`dummy-auth:${serverPepper(env)}:${usernameLower}`)).slice(0, 32);
-    const dummyE = (await sha256Hex(`dummy-enc:${serverPepper(env)}:${usernameLower}`)).slice(0, 32);
     return apiJson(request, env, 200, {
       ok: true,
-      authSalt: dummyA,
-      encryptionSalt: dummyE,
-      kdfIterations: 100000
+      authSalt: dummyA.slice(0, 32),
+      encryptionSalt: dummyE.slice(0, 32),
+      kdfIterations: DEFAULT_KDF_ITERATIONS
     });
   }
 
@@ -609,6 +630,10 @@ export async function handleAccountRequest(request, env, url) {
       .first();
 
     if (!accRow) {
+      // Equalize verification work to reduce timing side-channel differences
+      const dummySalt = (await sha256Hex(`dummy-auth:${serverPepper(env)}:${usernameLower}`)).slice(0, 32);
+      const dummyVerifier = await computeAuthVerifier(env, 'acc_dummy_000000000000000000000000', dummySalt, authProof);
+      constantTimeEqual(dummyVerifier, '0'.repeat(dummyVerifier.length));
       return apiJson(request, env, 401, { ok: false, code: 'INVALID_CREDENTIALS', error: 'نام کاربری یا رمز عبور نادرست است' });
     }
 

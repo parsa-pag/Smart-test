@@ -923,14 +923,21 @@ body.no-theme-anim .bg-pattern-layer {
 .tri-btn.collapsed { transform: rotate(90deg); }
 
 /* Exam Module */
+.exam-top-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px; flex-wrap: wrap; min-width: 0;
+}
+.exam-top-bar .stage-bar { flex: 1 1 260px; margin: 0; min-width: 0; }
+.exam-new-btn { flex-shrink: 0; white-space: nowrap; }
 .stage-bar {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-  margin-bottom: 14px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+  margin-bottom: 14px; min-width: 0;
 }
 .stage-step {
   padding: 8px 6px; border-radius: 14px;
   background: var(--surface); border: 1px solid var(--border-soft);
   text-align: center; font-size: 11px; font-weight: 800; color: var(--text-3);
+  min-width: 0; overflow-wrap: anywhere; line-height: 1.3;
 }
 .stage-step.on { background: var(--accent-bg); color: var(--accent-text); border-color: transparent; box-shadow: var(--accent-glow); }
 .stage-step.done { background: var(--surface-2); color: var(--text); border-color: var(--border); }
@@ -942,6 +949,16 @@ body.no-theme-anim .bg-pattern-layer {
   border: 1px solid var(--border);
   border-radius: 20px; padding: 11px 13px; margin-bottom: 12px;
   box-shadow: var(--shadow);
+  min-width: 0;
+}
+.exam-warn-banner {
+  margin-bottom: 12px; padding: 11px 13px; border-radius: 14px;
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 48%, transparent);
+  color: var(--text); font-size: 12px; font-weight: 700; line-height: 1.7;
+}
+.field-err-msg {
+  margin-top: 5px; font-size: 11.5px; font-weight: 800; color: var(--bad-text); line-height: 1.6;
 }
 .sheet-grid {
   display: grid;
@@ -969,6 +986,7 @@ body.no-theme-anim .bg-pattern-layer {
   padding: 9px 10px;
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   transition: border-color 0.16s, box-shadow 0.16s;
+  min-width: 0;
 }
 .q-row.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .q-row.mark-hard { border-right: 4px solid #f97316; }
@@ -980,6 +998,7 @@ body.no-theme-anim .bg-pattern-layer {
   border-radius: 10px; background: var(--surface-2);
   font-size: 12.5px; font-weight: 900;
   display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
 }
 .bubble {
   width: 42px; height: 42px;
@@ -989,6 +1008,7 @@ body.no-theme-anim .bg-pattern-layer {
   font-size: 14px; font-weight: 800; color: var(--text);
   display: inline-flex; align-items: center; justify-content: center;
   transition: transform 0.12s, background 0.16s, color 0.16s, box-shadow 0.16s;
+  flex-shrink: 0;
 }
 .bubble.sm { width: 32px; height: 32px; font-size: 12.5px; }
 .bubble.sel {
@@ -1001,7 +1021,7 @@ body.no-theme-anim .bg-pattern-layer {
 .bm-btn {
   width: 32px; height: 32px; border-radius: 10px;
   display: inline-flex; align-items: center; justify-content: center;
-  color: var(--text-3); transition: all 0.16s;
+  color: var(--text-3); transition: all 0.16s; flex-shrink: 0;
 }
 .bm-btn.hard { color: #f97316; background: rgba(249,115,22,0.18); }
 .bm-btn.very { color: #ef4444; background: rgba(239,68,68,0.18); }
@@ -1016,8 +1036,39 @@ body.no-theme-anim .bg-pattern-layer {
   border-top: 1px solid var(--border-soft);
   padding: 9px 12px;
 }
-.exam-footer-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.has-exam-footer { padding-bottom: 72px; }
+.exam-footer-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.has-exam-footer { padding-bottom: 84px; }
+.bulk-key-row { display: flex; align-items: stretch; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.bulk-key-row .input { flex: 1 1 170px; min-width: 0; }
+.bulk-key-row .btn { flex-shrink: 0; }
+
+/* Responsive safety for very narrow screens (320px - 420px) */
+html, body { overflow-x: clip; }
+.card, .card-hero, .row-between, .field, .modal-box { min-width: 0; }
+@media (max-width: 480px) {
+  .exam-top-bar { flex-direction: column; align-items: stretch; }
+  .exam-top-bar .stage-bar { flex: none; width: 100%; }
+  .exam-new-btn { align-self: flex-start; }
+}
+@media (max-width: 380px) {
+  #appMain { padding-left: 8px; padding-right: 8px; }
+  .topbar { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); gap: 5px; }
+  .topbar-right { gap: 7px; }
+  .app-brand h1 { font-size: 13.5px; }
+  .app-logo, .icon-btn { width: 34px; height: 34px; }
+  .stage-bar { gap: 4px; }
+  .stage-step { padding: 6px 3px; font-size: 10px; border-radius: 10px; }
+  .card { padding: 12px; }
+  .q-row { padding: 7px 6px; gap: 4px; }
+  .q-num { min-width: 34px; height: 28px; font-size: 11px; padding: 0 4px; }
+  .bubble { width: 34px; height: 34px; font-size: 12.5px; }
+  .bubble.sm { width: 27px; height: 27px; font-size: 11px; }
+  .bm-btn { width: 28px; height: 28px; }
+  .seg button { padding: 7px 5px; font-size: 11px; }
+  .exam-footer { padding: 8px; }
+  .exam-footer-in { gap: 6px; }
+  .exam-footer-in .btn { padding: 7px 10px; font-size: 11.5px; }
+}
 
 /* Difficulty Popover */
 .pop-menu {
@@ -2264,6 +2315,13 @@ body.no-theme-anim .bg-pattern-layer {
 const AB = window.AndroidBridge || null;
 const abCall = (m, ...args) => { try { if (AB && typeof AB[m] === 'function') return AB[m](...args); } catch(e) {} return null; };
 
+const _rawLocalSetItem = (window.localStorage && typeof Storage !== 'undefined' && Storage.prototype && typeof Storage.prototype.setItem === 'function')
+  ? Storage.prototype.setItem
+  : null;
+const _rawLocalRemoveItem = (window.localStorage && typeof Storage !== 'undefined' && Storage.prototype && typeof Storage.prototype.removeItem === 'function')
+  ? Storage.prototype.removeItem
+  : null;
+
 (function syncNativeSqliteAtBoot(){
   try {
     if (!AB) return;
@@ -2273,7 +2331,24 @@ const abCall = (m, ...args) => { try { if (AB && typeof AB[m] === 'function') re
       const keys = Object.keys(kv || {});
       if (keys.length > 0) {
         keys.forEach(k => {
-          try { if (kv[k] !== null && kv[k] !== undefined) window.localStorage.setItem(k, String(kv[k])); } catch(e) {}
+          try {
+            if (kv[k] !== null && kv[k] !== undefined) {
+              // Keep newer localStorage DB snapshot during boot hydration instead of clobbering it with stale SQLite data
+              if (k === 'sts_v5_db') {
+                const curLocal = window.localStorage.getItem(k);
+                if (curLocal) {
+                  try {
+                    const nObj = JSON.parse(String(kv[k]));
+                    const lObj = JSON.parse(curLocal);
+                    const nTs = Number((nObj && nObj.meta && nObj.meta.updatedAt) || (nObj && nObj.updatedAt) || 0);
+                    const lTs = Number((lObj && lObj.meta && lObj.meta.updatedAt) || (lObj && lObj.updatedAt) || 0);
+                    if (lTs > nTs) return;
+                  } catch(e) {}
+                }
+              }
+              window.localStorage.setItem(k, String(kv[k]));
+            }
+          } catch(e) {}
         });
       }
     }
@@ -3007,24 +3082,43 @@ const haptic = (ms=8) => {
   } catch(e){}
 };
 
+function normalizeDateKeyStr(raw) {
+  if (raw === null || raw === undefined) return '';
+  let s = en(String(raw)).replace(/[\u200C\u200B\uFEFF]/g, '').trim();
+  if (!s) return '';
+  // Accept YYYY-MM-DD, YYYY/M/D, YYYY-M-D, and ISO timestamp prefix YYYY-MM-DDTHH:mm... without UTC shift
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+  if (!m) return '';
+  const candidate = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  return isValidDateKeyStr(candidate) ? candidate : '';
+}
+function formatUtcNoonDateKey(utcMs) {
+  const dt = new Date(utcMs);
+  return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+}
 function dateKey(d) {
   const dt = d ? new Date(d) : new Date();
   return dt.getFullYear() + '-' + String(dt.getMonth()+1).padStart(2,'0') + '-' + String(dt.getDate()).padStart(2,'0');
 }
 function parseKey(k) {
-  const a = String(k).split('-').map(Number);
-  return new Date(a[0], (a[1]||1)-1, a[2]||1);
+  const norm = normalizeDateKeyStr(k);
+  const parts = (norm || String(k)).split('-').map(Number);
+  // Use local noon (12:00) so DST midnight transitions never shift the calendar date
+  return new Date(parts[0], (parts[1]||1)-1, parts[2]||1, 12, 0, 0, 0);
 }
 function addDays(k, n) {
-  const d = parseKey(k);
-  d.setDate(d.getDate() + n);
-  return dateKey(d);
+  const norm = normalizeDateKeyStr(k);
+  if (!norm) return '';
+  const a = norm.split('-').map(Number);
+  const delta = Math.trunc(Number(n) || 0);
+  return formatUtcNoonDateKey(Date.UTC(a[0], a[1] - 1, a[2] + delta, 12, 0, 0, 0));
 }
 function weekStartKey(offset=0) {
-  const d = new Date();
-  d.setHours(0,0,0,0);
-  d.setDate(d.getDate() - ((d.getDay() + 1) % 7) + offset * 7);
-  return dateKey(d);
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), day = now.getDate();
+  const daysFromSat = (now.getDay() + 1) % 7;
+  const off = Math.trunc(Number(offset) || 0);
+  return formatUtcNoonDateKey(Date.UTC(y, m, day - daysFromSat + off * 7, 12, 0, 0, 0));
 }
 function weekDays(offset=0) {
   const s = weekStartKey(offset);
@@ -3033,8 +3127,9 @@ function weekDays(offset=0) {
 function fmtJalali(kOrTs, opts) {
   try {
     const dt = typeof kOrTs === 'number' ? new Date(kOrTs) : parseKey(kOrTs);
+    if (!dt || !Number.isFinite(dt.getTime())) return String(kOrTs || '');
     return new Intl.DateTimeFormat('fa-IR', opts || { month:'long', day:'numeric' }).format(dt);
-  } catch(e) { return String(kOrTs); }
+  } catch(e) { return String(kOrTs || ''); }
 }
 function fmtClock(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -3070,8 +3165,157 @@ function formatDurationLong(sec, zeroLabel = '۰ دقیقه') {
 function fmtHours(sec) {
   return formatDurationShort(sec);
 }
+/* ==================== PHASE 0 VALIDATION LIMITS & HELPERS ==================== */
+const EXAM_MIN_COUNT = 1;
+const EXAM_MAX_COUNT = 500;
+const EXAM_MIN_START_NUM = 1;
+const EXAM_MAX_START_NUM = 9999999; // 7 digits max: avoids scientific notation and absurd ranges
+const EXAM_MIN_MINS = 1;
+const EXAM_MAX_MINS = 300;
+const TASK_MAX_TITLE_LEN = 160;
+const TASK_MAX_DESC_LEN = 1000;
+const TASK_MAX_TEST_COUNT = 10000;
+
+function formatIntNoSci(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '';
+  return Math.trunc(num).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 0 });
+}
+function parseStrictNonNegInt(raw) {
+  const s = en(raw === null || raw === undefined ? '' : String(raw)).trim();
+  if (!s) return { ok: false, empty: true, value: NaN };
+  if (!/^\d+$/.test(s)) return { ok: false, empty: false, value: NaN };
+  if (s.length > 15) return { ok: false, empty: false, overflow: true, value: NaN };
+  const n = Number(s);
+  if (!Number.isSafeInteger(n) || n < 0) return { ok: false, empty: false, overflow: true, value: NaN };
+  return { ok: true, value: n };
+}
+function parseStrictTimeHHMM(raw) {
+  const s = en(raw === null || raw === undefined ? '' : String(raw)).trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return { ok: false, minutes: NaN, normalized: '' };
+  const hh = Number(m[1]), mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return { ok: false, minutes: NaN, normalized: '' };
+  }
+  return { ok: true, minutes: hh * 60 + mm, normalized: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') };
+}
+function isValidDateKeyStr(str) {
+  if (typeof str !== 'string') return false;
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (y < 1970 || y > 2200 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, mo - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+}
+function isExamRecordScored(ex) {
+  return Boolean(ex && typeof ex === 'object' && !ex.incompleteKey && ex.percent !== null && ex.percent !== undefined && Number.isFinite(Number(ex.percent)));
+}
+function parseBulkAnswerKey(rawInput, examCount, startNum = 1) {
+  const maxQ = Number(examCount);
+  const start = Number.isInteger(Number(startNum)) && Number(startNum) >= EXAM_MIN_START_NUM ? Number(startNum) : 1;
+  if (!Number.isInteger(maxQ) || maxQ < EXAM_MIN_COUNT || maxQ > EXAM_MAX_COUNT) {
+    return { ok: false, error: 'تعداد سوالات آزمون معتبر نیست.' };
+  }
+  const normalized = en(rawInput === null || rawInput === undefined ? '' : String(rawInput))
+    .replace(/[\u200C\u200B\uFEFF]/g, '')
+    .replace(/[،؛]/g, ',')
+    .replace(/[–—]/g, '-')
+    .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0))
+    .trim();
+  if (!normalized) {
+    return { ok: false, error: 'لطفاً کلید پاسخ‌نامه را وارد کن (مثلاً 1234 یا 1)3 2)4).' };
+  }
+
+  // Detect numbered format (e.g. "1) 3 2) 4", "1.3, 2.4", "1-3 2-0", "1: 2", "1=4")
+  const hasNumberedMarker = /[).:\-=]/.test(normalized);
+  if (hasNumberedMarker) {
+    const pairRe = /(?:^|[\s,;]+)(\d+)\s*[).:\-=]\s*(\d+)/g;
+    const matchedEntries = [];
+    let cursor = 0;
+    let m;
+    while ((m = pairRe.exec(normalized)) !== null) {
+      const gap = normalized.slice(cursor, m.index);
+      if (gap.replace(/[\s,;]/g, '').length > 0) {
+        return { ok: false, error: `فرمت نامعتبر در بخش «${gap.trim().slice(0, 24)}». از قالب «1)3 2)4» یا «1-3 2-0» استفاده کن.` };
+      }
+      matchedEntries.push({ qRaw: m[1], ansRaw: m[2] });
+      cursor = m.index + m[0].length;
+    }
+    const trailing = normalized.slice(cursor).replace(/[\s,;]/g, '');
+    if (trailing.length > 0 || matchedEntries.length === 0) {
+      return { ok: false, error: `فرمت کلید شماره‌دار نامعتبر است${trailing ? ` (بخش «${trailing.slice(0, 24)}»)` : ''}. مثال صحیح: 1)3 2)4` };
+    }
+
+    // Decide whether user used 1-based relative numbers or book absolute numbers (start..start+maxQ-1)
+    const nums = matchedEntries.map(e => Number(e.qRaw));
+    const allRelative = nums.every(n => Number.isInteger(n) && n >= 1 && n <= maxQ);
+    const allAbsolute = start > 1 && nums.every(n => Number.isInteger(n) && n >= start && n <= start + maxQ - 1);
+    const useAbsolute = !allRelative && allAbsolute;
+
+    const keyMap = {};
+    const seen = new Set();
+    for (const entry of matchedEntries) {
+      if (!/^\d+$/.test(entry.qRaw) || entry.qRaw.length > 10) {
+        return { ok: false, error: `شماره سوال «${entry.qRaw}» نامعتبر است.` };
+      }
+      const qNum = Number(entry.qRaw);
+      const relQ = useAbsolute ? (qNum - start + 1) : qNum;
+      if (!Number.isInteger(relQ) || relQ < 1 || relQ > maxQ) {
+        const rangeText = start > 1
+          ? `${fa(1)} تا ${fa(maxQ)} (یا ${fa(start)} تا ${fa(start + maxQ - 1)})`
+          : `${fa(1)} تا ${fa(maxQ)}`;
+        return { ok: false, error: `شماره سوال ${fa(entry.qRaw)} خارج از بازه مجاز آزمون (${rangeText}) است.` };
+      }
+      if (seen.has(relQ)) {
+        return { ok: false, error: `شماره سوال ${fa(entry.qRaw)} تکراری است.` };
+      }
+      if (!/^[0-4]$/.test(entry.ansRaw)) {
+        return { ok: false, error: `پاسخ «${fa(entry.ansRaw)}» برای سوال ${fa(entry.qRaw)} نامعتبر است (فقط ۱ تا ۴ یا ۰ برای حذفی).` };
+      }
+      seen.add(relQ);
+      const d = Number(entry.ansRaw);
+      keyMap[relQ] = d === 0 ? 'deleted' : d;
+    }
+
+    const missing = [];
+    for (let q = 1; q <= maxQ; q++) {
+      if (!seen.has(q)) missing.push(start > 1 && useAbsolute ? start + q - 1 : q);
+    }
+    if (missing.length > 0) {
+      const sample = missing.slice(0, 6).map(fa).join('، ') + (missing.length > 6 ? ' و ...' : '');
+      return { ok: false, missing, error: `کلید ${fa(missing.length)} سوال وارد نشده است (سوالات: ${sample}).` };
+    }
+    return { ok: true, mode: 'numbered', keyMap, count: maxQ };
+  }
+
+  // Sequential format: allow digits 0-4 separated optionally by whitespace or commas/semicolons
+  const compact = normalized.replace(/[\s,;]/g, '');
+  if (!/^[0-4]+$/.test(compact)) {
+    const bad = (compact.match(/[^0-4]/) || ['?'])[0];
+    return { ok: false, error: `کاراکتر یا عدد نامعتبر «${fa(bad)}» در کلید یافت شد. فقط اعداد ۱ تا ۴ (یا ۰ برای حذفی) مجاز هستند.` };
+  }
+  if (compact.length > maxQ) {
+    return { ok: false, error: `تعداد کلیدهای واردشده (${fa(compact.length)}) بیشتر از تعداد سوالات آزمون (${fa(maxQ)}) است.` };
+  }
+  if (compact.length < maxQ) {
+    const missing = [];
+    for (let q = compact.length + 1; q <= maxQ; q++) missing.push(start > 1 ? start + q - 1 : q);
+    return { ok: false, missing, error: `تعداد کلیدهای واردشده (${fa(compact.length)}) کمتر از تعداد سوالات آزمون (${fa(maxQ)}) است.` };
+  }
+  const keyMap = {};
+  for (let i = 0; i < compact.length; i++) {
+    const d = Number(compact[i]);
+    keyMap[i + 1] = d === 0 ? 'deleted' : d;
+  }
+  return { ok: true, mode: 'sequential', keyMap, count: maxQ };
+}
+
 function fmtPct(num) {
-  const r = Math.round(num * 100) / 100;
+  if (num === null || num === undefined || !Number.isFinite(Number(num))) return '—';
+  const r = Math.round(Number(num) * 100) / 100;
   const str = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
   return fa(str) + '٪';
 }
@@ -4372,7 +4616,7 @@ function makeDefaultDB() {
       users: []
     },
     ui: { collapsed: {} },
-    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {}, noteDeletions: {}, cardDeletions: {} }
+    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {}, noteDeletions: {}, cardDeletions: {}, taskDeletions: {}, taskSeriesStops: {} }
   };
 }
 
@@ -4410,16 +4654,338 @@ function loadLegacy(key, fallback) {
   try { const r = readRawKV(key); return r ? JSON.parse(r) : fallback; } catch(e) { return fallback; }
 }
 
-function normalizeLoadedTask(t) {
-  if (!t || typeof t !== 'object') return t;
+function isPlainObject(v) {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+function normalizeLoadedCategory(c) {
+  if (!isPlainObject(c)) return null;
+  const id = Number(c.id);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const name = String(c.name ?? '').trim().slice(0, 60);
+  if (!name) return null;
   return {
+    ...c,
+    id,
+    name,
+    color: safeColor(c.color, '#3b82f6')
+  };
+}
+function normalizeLoadedExamRecord(ex) {
+  if (!isPlainObject(ex)) return null;
+  const rawId = ex.id !== undefined && ex.id !== null ? String(ex.id).trim() : '';
+  if (!rawId) return null;
+  const countNum = Number(ex.count);
+  const count = Number.isInteger(countNum) && countNum >= EXAM_MIN_COUNT && countNum <= EXAM_MAX_COUNT ? countNum : 0;
+  const startRaw = Number(ex.startNum);
+  const startNum = Number.isInteger(startRaw) && startRaw >= EXAM_MIN_START_NUM && startRaw <= EXAM_MAX_START_NUM ? startRaw : 1;
+  const incompleteKey = Boolean(ex.incompleteKey || (Number(ex.missingKey || 0) > 0) || ex.percent === null || ex.percent === undefined || !Number.isFinite(Number(ex.percent)));
+  const safeNum = (v, min, max, fallback = 0) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  const reasons = {};
+  if (isPlainObject(ex.reasons)) {
+    Object.keys(ex.reasons).forEach(k => {
+      const rv = ex.reasons[k];
+      if (rv === 'k' || rv === 'c' || rv === 't') reasons[k] = rv;
+    });
+  }
+  const hardMarks = Array.isArray(ex.hardMarks)
+    ? ex.hardMarks.filter(h => isPlainObject(h) && Number.isInteger(Number(h.q)) && Number(h.q) >= 1 && Number(h.q) <= EXAM_MAX_COUNT).map(h => ({
+        q: Number(h.q),
+        level: h.level === 'very' ? 'very' : 'hard',
+        note: String(h.note || '').slice(0, 500),
+        userAns: safeNum(h.userAns, 0, 4, 0),
+        keyAns: safeNum(h.keyAns, 0, 4, 0),
+        reviewBox: Math.round(safeNum(h.reviewBox, 0, 10, 0)),
+        nextReviewTs: Number.isFinite(Number(h.nextReviewTs)) ? Number(h.nextReviewTs) : 0,
+        mastered: !!h.mastered
+      }))
+    : [];
+  return {
+    ...ex,
+    id: rawId,
+    ts: Number.isFinite(Number(ex.ts)) && Number(ex.ts) > 0 ? Number(ex.ts) : Date.now(),
+    catId: Number.isFinite(Number(ex.catId)) ? Number(ex.catId) : 0,
+    title: String(ex.title || '').slice(0, 120),
+    count,
+    startNum,
+    correct: Math.round(safeNum(ex.correct, 0, EXAM_MAX_COUNT, 0)),
+    wrong: Math.round(safeNum(ex.wrong, 0, EXAM_MAX_COUNT, 0)),
+    blank: Math.round(safeNum(ex.blank, 0, EXAM_MAX_COUNT, 0)),
+    deleted: Math.round(safeNum(ex.deleted, 0, EXAM_MAX_COUNT, 0)),
+    missingKey: Math.round(safeNum(ex.missingKey, 0, EXAM_MAX_COUNT, 0)),
+    incompleteKey,
+    percent: incompleteKey ? null : safeNum(ex.percent, -100, 100, 0),
+    rawPercent: incompleteKey ? null : safeNum(ex.rawPercent !== undefined ? ex.rawPercent : ex.percent, 0, 100, 0),
+    negPercent: incompleteKey ? null : safeNum(ex.negPercent !== undefined ? ex.negPercent : ex.percent, -100, 100, 0),
+    negMarking: ex.negMarking !== false,
+    elapsedSec: Math.round(safeNum(ex.elapsedSec, 0, 86400, 0)),
+    avgQSec: Math.round(safeNum(ex.avgQSec, 0, 3600, 0)),
+    reasons,
+    rmHard: Array.isArray(ex.rmHard) ? ex.rmHard.filter(x => Number.isInteger(Number(x))).map(Number) : [],
+    hardMarks
+  };
+}
+function normalizeActiveExam(raw, negDefault) {
+  const base = makeDefaultExam(negDefault, 0);
+  if (!isPlainObject(raw)) return base;
+  const countRaw = Number(raw.count);
+  const count = Number.isInteger(countRaw) && countRaw >= EXAM_MIN_COUNT && countRaw <= EXAM_MAX_COUNT
+    ? countRaw
+    : (Number.isFinite(countRaw) ? Math.min(EXAM_MAX_COUNT, Math.max(EXAM_MIN_COUNT, Math.round(countRaw))) : base.count);
+  const startRaw = Number(raw.startNum);
+  const startNum = Number.isInteger(startRaw) && startRaw >= EXAM_MIN_START_NUM && startRaw <= EXAM_MAX_START_NUM
+    ? startRaw
+    : base.startNum;
+  const minsRaw = Number(raw.countdownMins);
+  const countdownMins = Number.isFinite(minsRaw)
+    ? Math.min(EXAM_MAX_MINS, Math.max(EXAM_MIN_MINS, Math.round(minsRaw)))
+    : base.countdownMins;
+  const elapsedRaw = Number(raw.elapsedSec);
+  const elapsedSec = Number.isFinite(elapsedRaw) && elapsedRaw >= 0 ? Math.min(86400 * 7, Math.round(elapsedRaw)) : 0;
+  const remRaw = Number(raw.remainingSec);
+  const remainingSec = Number.isFinite(remRaw) && remRaw >= 0 ? Math.min(EXAM_MAX_MINS * 60, Math.round(remRaw)) : countdownMins * 60;
+  const validStages = ['setup', 'exam', 'key', 'report'];
+  const validTimers = ['none', 'stopwatch', 'countdown'];
+  const answers = {};
+  if (isPlainObject(raw.answers)) {
+    Object.keys(raw.answers).forEach(k => {
+      const q = Number(k);
+      const v = Number(raw.answers[k]);
+      if (Number.isInteger(q) && q >= 1 && q <= count && [1, 2, 3, 4].includes(v)) answers[q] = v;
+    });
+  }
+  const key = {};
+  if (isPlainObject(raw.key)) {
+    Object.keys(raw.key).forEach(k => {
+      const q = Number(k);
+      const v = raw.key[k];
+      if (!Number.isInteger(q) || q < 1 || q > count) return;
+      if (v === 'deleted') key[q] = 'deleted';
+      else if ([1, 2, 3, 4].includes(Number(v))) key[q] = Number(v);
+    });
+  }
+  const flags = {};
+  if (isPlainObject(raw.flags)) {
+    Object.keys(raw.flags).forEach(k => {
+      const q = Number(k);
+      if (Number.isInteger(q) && q >= 1 && q <= count && raw.flags[k]) flags[q] = true;
+    });
+  }
+  const hardMarks = {};
+  if (isPlainObject(raw.hardMarks)) {
+    Object.keys(raw.hardMarks).forEach(k => {
+      const q = Number(k);
+      const v = raw.hardMarks[k];
+      if (Number.isInteger(q) && q >= 1 && q <= count && (v === 'hard' || v === 'very')) hardMarks[q] = v;
+    });
+  }
+  const reasons = {};
+  if (isPlainObject(raw.reasons)) {
+    Object.keys(raw.reasons).forEach(k => {
+      const q = Number(k);
+      const v = raw.reasons[k];
+      if (Number.isInteger(q) && q >= 1 && q <= count && (v === 'k' || v === 'c' || v === 't')) reasons[q] = v;
+    });
+  }
+  const qTimes = {};
+  if (isPlainObject(raw.qTimes)) {
+    Object.keys(raw.qTimes).forEach(k => {
+      const q = Number(k);
+      const v = Number(raw.qTimes[k]);
+      if (Number.isInteger(q) && q >= 1 && q <= count && Number.isFinite(v) && v >= 0 && v <= 86400) qTimes[q] = v;
+    });
+  }
+  const activeQRaw = Number(raw.activeQ);
+  const activeQ = Number.isInteger(activeQRaw) ? Math.min(count, Math.max(1, activeQRaw)) : 1;
+  return {
+    ...base,
+    id: (raw.id !== null && raw.id !== undefined && String(raw.id).trim()) ? String(raw.id).trim() : null,
+    stage: validStages.includes(raw.stage) ? raw.stage : 'setup',
+    title: String(raw.title || '').slice(0, 120),
+    catId: Number.isFinite(Number(raw.catId)) ? Number(raw.catId) : 0,
+    count,
+    startNum,
+    timerMode: validTimers.includes(raw.timerMode) ? raw.timerMode : 'none',
+    countdownMins,
+    elapsedSec,
+    remainingSec,
+    timerPaused: !!raw.timerPaused,
+    answers,
+    flags,
+    hardMarks,
+    reasons,
+    key,
+    negMarking: raw.negMarking !== undefined ? !!raw.negMarking : base.negMarking,
+    activeQ,
+    examFilter: ['all', 'blank', 'marked'].includes(raw.examFilter) ? raw.examFilter : 'all',
+    reportFilter: ['all', 'wrong', 'blank', 'correct', 'deleted', 'missing_key'].includes(raw.reportFilter) ? raw.reportFilter : 'all',
+    qTimes,
+    completedAt: String(raw.completedAt || '').slice(0, 80)
+  };
+}
+function normalizeLoadedTask(t) {
+  if (!isPlainObject(t)) return null;
+  let id = null;
+  if (typeof t.id === 'number' && Number.isFinite(t.id) && t.id > 0) {
+    id = t.id;
+  } else if (typeof t.id === 'string') {
+    const trimmedId = t.id.trim();
+    if (!trimmedId) return null;
+    const asNum = Number(trimmedId);
+    id = (/^\d+$/.test(trimmedId) && Number.isSafeInteger(asNum) && asNum > 0) ? asNum : trimmedId;
+  } else {
+    return null;
+  }
+  const title = String(t.title ?? '').trim().slice(0, TASK_MAX_TITLE_LEN);
+  const kind = t.kind === 'goal' ? 'goal' : 'day';
+  const mode = t.mode === 'live' ? 'live' : 'time';
+  const rawDate = (t.date !== undefined && t.date !== null) ? String(t.date).trim() : '';
+  const normDate = normalizeDateKeyStr(t.date);
+  const hasInvalidDate = !normDate && rawDate.length > 0;
+  // Never silently move a task with a malformed/legacy date onto today; preserve raw value safely
+  const dateStr = normDate || (hasInvalidDate ? '' : (kind === 'goal' ? weekStartKey(0) : ''));
+  const normDoneDay = normalizeDateKeyStr(t.doneDay);
+  const fromCheck = parseStrictTimeHHMM(t.from);
+  const toCheck = parseStrictTimeHHMM(t.to);
+  const testRaw = Number(t.testCount);
+  const testCount = Number.isFinite(testRaw) && testRaw >= 0 ? Math.min(TASK_MAX_TEST_COUNT, Math.round(testRaw)) : 0;
+  const spentRaw = Number(t.spent);
+  const spent = Number.isFinite(spentRaw) && spentRaw >= 0 ? Math.min(86400 * 30, spentRaw) : 0;
+  const out = {
     ...t,
+    id,
+    kind,
+    date: dateStr,
+    title: title || 'برنامه بدون عنوان',
+    desc: String(t.desc ?? '').slice(0, TASK_MAX_DESC_LEN),
+    catId: Number.isFinite(Number(t.catId)) ? Number(t.catId) : 0,
+    actType: ['study', 'test', 'review', 'exam', 'sum'].includes(t.actType) ? t.actType : 'study',
+    testCount,
+    mode,
+    from: fromCheck.ok ? fromCheck.normalized : '15:00',
+    to: toCheck.ok ? toCheck.normalized : '16:00',
+    done: !!t.done,
+    doneDay: t.done ? (normDoneDay || (dateStr || null)) : null,
+    spent,
+    repeatWeekly: !!t.repeatWeekly,
+    srcId: t.srcId !== undefined ? t.srcId : null,
     excludeFromStats: !!t.excludeFromStats,
     excludeFromStudyTime: !!t.excludeFromStudyTime
   };
+  if (hasInvalidDate) {
+    out.legacyInvalidDate = String(t.legacyInvalidDate || rawDate).slice(0, 64);
+  } else if (out.legacyInvalidDate && normDate) {
+    delete out.legacyInvalidDate;
+  }
+  return out;
+}
+const TASK_DELETIONS_MAX = 500;
+const TASK_SERIES_STOPS_MAX = 300;
+function normalizeTaskDeletionsMap(src) {
+  const out = {};
+  if (!isPlainObject(src)) return out;
+  Object.keys(src).forEach(k => {
+    const ts = Number(src[k]);
+    if (k && Number.isFinite(ts) && ts > 0) out[String(k)] = ts;
+  });
+  return out;
+}
+function normalizeTaskSeriesStopsMap(src) {
+  const out = {};
+  if (!isPlainObject(src)) return out;
+  Object.keys(src).forEach(k => {
+    const v = src[k];
+    if (!k || !isPlainObject(v)) return;
+    const cutoffDate = normalizeDateKeyStr(v.cutoffDate);
+    const deletedAt = Number(v.deletedAt || 0);
+    if (cutoffDate && Number.isFinite(deletedAt) && deletedAt > 0) {
+      out[String(k)] = { cutoffDate, deletedAt };
+    }
+  });
+  return out;
+}
+function pruneTaskDeletionMaps(meta) {
+  if (!meta || typeof meta !== 'object') return;
+  if (isPlainObject(meta.taskDeletions)) {
+    const keys = Object.keys(meta.taskDeletions);
+    if (keys.length > TASK_DELETIONS_MAX) {
+      keys.sort((a, b) => Number(meta.taskDeletions[a] || 0) - Number(meta.taskDeletions[b] || 0));
+      keys.slice(0, keys.length - TASK_DELETIONS_MAX).forEach(k => { delete meta.taskDeletions[k]; });
+    }
+  }
+  if (isPlainObject(meta.taskSeriesStops)) {
+    const keys = Object.keys(meta.taskSeriesStops);
+    if (keys.length > TASK_SERIES_STOPS_MAX) {
+      keys.sort((a, b) => Number((meta.taskSeriesStops[a] && meta.taskSeriesStops[a].deletedAt) || 0) - Number((meta.taskSeriesStops[b] && meta.taskSeriesStops[b].deletedAt) || 0));
+      keys.slice(0, keys.length - TASK_SERIES_STOPS_MAX).forEach(k => { delete meta.taskSeriesStops[k]; });
+    }
+  }
+}
+function validateBackupPayload(parsed) {
+  if (!isPlainObject(parsed)) {
+    return { ok: false, error: 'ساختار فایل پشتیبان معتبر نیست (باید یک شیء JSON باشد).' };
+  }
+  let mode = '';
+  let targetDb = null;
+  if (parsed.db !== undefined) {
+    if (!isPlainObject(parsed.db)) {
+      return { ok: false, error: 'بخش db در فایل پشتیبان نامعتبر یا خراب است.' };
+    }
+    mode = 'v5_wrapped';
+    targetDb = parsed.db;
+  } else if (
+    Array.isArray(parsed.exams) || Array.isArray(parsed.tasks) || Array.isArray(parsed.sessions) ||
+    Array.isArray(parsed.categories) || Array.isArray(parsed.notes) || isPlainObject(parsed.settings)
+  ) {
+    mode = 'v5_direct';
+    targetDb = parsed;
+  } else if (
+    parsed.sts_pl_v1 || parsed.sts_hist_v1 || parsed.sts_cat_v1 ||
+    parsed.sts_m3_v1 || parsed.sts_set_v1 || parsed.smart_answer_sheet_pro_v1
+  ) {
+    return { ok: true, mode: 'legacy', skippedCount: 0, preview: 'فایل پشتیبان نسخه قبلی شناسایی شد و به نسخه جدید تبدیل می‌شود.' };
+  } else {
+    return { ok: false, error: 'این فایل مربوط به پشتیبان PAG Smart Sheet نیست.' };
+  }
+
+  const arrayFields = ['categories', 'tasks', 'sessions', 'exams', 'cards', 'notes', 'studyAdjustments'];
+  for (const field of arrayFields) {
+    if (targetDb[field] !== undefined && !Array.isArray(targetDb[field])) {
+      return { ok: false, error: `بخش «${field}» در فایل پشتیبان خراب است (آرایه معتبر نیست).` };
+    }
+  }
+  if (targetDb.settings !== undefined && !isPlainObject(targetDb.settings)) {
+    return { ok: false, error: 'بخش تنظیمات (settings) در فایل پشتیبان نامعتبر است.' };
+  }
+  if (targetDb.activeExam !== undefined && targetDb.activeExam !== null && !isPlainObject(targetDb.activeExam)) {
+    return { ok: false, error: 'بخش آزمون فعال (activeExam) در فایل پشتیبان نامعتبر است.' };
+  }
+
+  const checkCount = (arr, fn) => {
+    if (!Array.isArray(arr)) return { valid: 0, skipped: 0 };
+    let valid = 0, skipped = 0;
+    for (const item of arr) {
+      if (fn(item)) valid++;
+      else skipped++;
+    }
+    return { valid, skipped };
+  };
+  const cRes = checkCount(targetDb.categories, x => normalizeLoadedCategory(x) !== null);
+  const tRes = checkCount(targetDb.tasks, x => normalizeLoadedTask(x) !== null);
+  const eRes = checkCount(targetDb.exams, x => normalizeLoadedExamRecord(x) !== null);
+  const sRes = checkCount(targetDb.sessions, x => isPlainObject(x) && Number.isFinite(Number(x.durationSec)) && Number(x.durationSec) > 0);
+  const kRes = checkCount(targetDb.cards, x => normalizeCard(x) !== null);
+  const nRes = checkCount(targetDb.notes, x => normalizeNote(x) !== null);
+  const skippedCount = cRes.skipped + tRes.skipped + eRes.skipped + sRes.skipped + kRes.skipped + nRes.skipped;
+  const preview = `آزمون: ${fa(eRes.valid)} • کارها: ${fa(tRes.valid)} • جلسات مطالعه: ${fa(sRes.valid)} • فلش‌کارت: ${fa(kRes.valid)} • نکته‌ها: ${fa(nRes.valid)}`;
+  return { ok: true, mode, targetDb, skippedCount, preview };
 }
 function normalizeLoadedDB(p, def) {
-  const srcSettings = (p && p.settings && typeof p.settings === 'object') ? p.settings : {};
+  const safeP = isPlainObject(p) ? p : {};
+  const srcSettings = isPlainObject(safeP.settings) ? safeP.settings : {};
   const normCustomThemes = normalizeCustomThemes(srcSettings.customThemes);
   const rawThemeId = typeof srcSettings.theme === 'string' ? srcSettings.theme.trim() : '';
   let resolvedTheme = resolveThemeIdAlias(rawThemeId);
@@ -4434,59 +5000,68 @@ function normalizeLoadedDB(p, def) {
     ...def.settings,
     ...srcSettings,
     theme: resolvedTheme,
-    custom: { ...def.settings.custom, ...(srcSettings.custom || {}) },
+    custom: { ...def.settings.custom, ...(isPlainObject(srcSettings.custom) ? srcSettings.custom : {}) },
     customThemes: normCustomThemes,
     recentThemes: normRecent.length ? normRecent : [resolvedTheme],
     appearance: normalizeAppearance(srcSettings.appearance),
     appearanceUpdatedAt: Number(srcSettings.appearanceUpdatedAt || 0),
-    reminders: { ...(srcSettings.reminders || {}) }
+    reminders: isPlainObject(srcSettings.reminders) ? { ...srcSettings.reminders } : {}
   };
   if (mergedSettings.name === 'برگه تست هوشمند') {
     mergedSettings.name = 'PAG Smart Sheet';
   }
-  const mergedProfile = { ...def.profile, ...(p.profile || {}) };
+  const mergedProfile = { ...def.profile, ...(isPlainObject(safeP.profile) ? safeP.profile : {}) };
   mergedProfile.isPrivate = !!mergedProfile.isPrivate;
   mergedProfile.isPrivateUpdatedAt = Number(mergedProfile.isPrivateUpdatedAt || 0);
-  const normSessions = deduplicateSessions(Array.isArray(p.sessions) ? p.sessions : [], (p.meta && p.meta.sessionDeletions) || {});
-  const normAdjustments = normalizeStudyAdjustments(p.studyAdjustments);
+  const safeSessionsInput = Array.isArray(safeP.sessions)
+    ? safeP.sessions.filter(s => isPlainObject(s) && Number.isFinite(Number(s.durationSec)) && Number(s.durationSec) > 0)
+    : [];
+  const normSessions = deduplicateSessions(safeSessionsInput, (isPlainObject(safeP.meta) && isPlainObject(safeP.meta.sessionDeletions)) ? safeP.meta.sessionDeletions : {});
+  const normAdjustments = normalizeStudyAdjustments(safeP.studyAdjustments);
   const completedMap = {};
-  if (p.meta && p.meta.completedFocusSessions && typeof p.meta.completedFocusSessions === 'object') {
-    Object.keys(p.meta.completedFocusSessions).forEach(k => {
-      const ts = Number(p.meta.completedFocusSessions[k]);
+  if (isPlainObject(safeP.meta) && isPlainObject(safeP.meta.completedFocusSessions)) {
+    Object.keys(safeP.meta.completedFocusSessions).forEach(k => {
+      const ts = Number(safeP.meta.completedFocusSessions[k]);
       if (k && Number.isFinite(ts) && ts > 0) completedMap[String(k)] = ts;
     });
   }
-  const normFocus = normalizeFocusState(p.focus, completedMap, normSessions);
+  const normFocus = normalizeFocusState(safeP.focus, completedMap, normSessions);
+  const metaSrc = isPlainObject(safeP.meta) ? safeP.meta : {};
   const mergedMeta = {
     rvDone: 0,
     fcDone: 0,
     drafts: {},
-    ...(p.meta || {}),
+    ...metaSrc,
     completedFocusSessions: completedMap,
-    sessionDeletions: (p.meta && p.meta.sessionDeletions && typeof p.meta.sessionDeletions === 'object') ? { ...p.meta.sessionDeletions } : {},
-    noteDeletions: (p.meta && p.meta.noteDeletions && typeof p.meta.noteDeletions === 'object') ? { ...p.meta.noteDeletions } : {},
-    cardDeletions: (p.meta && p.meta.cardDeletions && typeof p.meta.cardDeletions === 'object') ? { ...p.meta.cardDeletions } : {}
+    sessionDeletions: isPlainObject(metaSrc.sessionDeletions) ? { ...metaSrc.sessionDeletions } : {},
+    noteDeletions: isPlainObject(metaSrc.noteDeletions) ? { ...metaSrc.noteDeletions } : {},
+    cardDeletions: isPlainObject(metaSrc.cardDeletions) ? { ...metaSrc.cardDeletions } : {},
+    taskDeletions: normalizeTaskDeletionsMap(metaSrc.taskDeletions),
+    taskSeriesStops: normalizeTaskSeriesStopsMap(metaSrc.taskSeriesStops)
   };
+  pruneTaskDeletionMaps(mergedMeta);
+  const commSrc = isPlainObject(safeP.communityCache) ? safeP.communityCache : {};
+  const uiSrc = isPlainObject(safeP.ui) ? safeP.ui : {};
   return {
     ...def,
-    ...p,
+    ...safeP,
     settings: mergedSettings,
-    activeExam: { ...makeDefaultExam(true, 0), ...(p.activeExam || {}) },
+    activeExam: normalizeActiveExam(safeP.activeExam, mergedSettings.negMarkingDefault),
     profile: mergedProfile,
     communityCache: {
-      updatedAt: (p.communityCache && p.communityCache.updatedAt) || 0,
-      users: Array.isArray(p.communityCache && p.communityCache.users) ? p.communityCache.users : []
+      updatedAt: Number(commSrc.updatedAt) || 0,
+      users: Array.isArray(commSrc.users) ? commSrc.users.filter(isPlainObject) : []
     },
-    ui: { collapsed: {}, ...(p.ui || {}) },
+    ui: { collapsed: isPlainObject(uiSrc.collapsed) ? { ...uiSrc.collapsed } : {}, ...uiSrc },
     meta: mergedMeta,
-    categories: Array.isArray(p.categories) ? p.categories : [],
-    tasks: Array.isArray(p.tasks) ? p.tasks.map(normalizeLoadedTask) : [],
+    categories: Array.isArray(safeP.categories) ? safeP.categories.map(normalizeLoadedCategory).filter(Boolean) : [],
+    tasks: Array.isArray(safeP.tasks) ? safeP.tasks.map(normalizeLoadedTask).filter(Boolean) : [],
     sessions: normSessions,
     studyAdjustments: normAdjustments,
     focus: normFocus,
-    exams: Array.isArray(p.exams) ? p.exams : [],
-    cards: Array.isArray(p.cards) ? p.cards.map(normalizeCard).filter(Boolean) : [],
-    notes: Array.isArray(p.notes) ? p.notes.map(normalizeNote).filter(Boolean) : []
+    exams: Array.isArray(safeP.exams) ? safeP.exams.map(normalizeLoadedExamRecord).filter(Boolean) : [],
+    cards: Array.isArray(safeP.cards) ? safeP.cards.map(normalizeCard).filter(Boolean) : [],
+    notes: Array.isArray(safeP.notes) ? safeP.notes.map(normalizeNote).filter(Boolean) : []
   };
 }
 
@@ -4623,29 +5198,71 @@ function loadDB() {
 let DB = loadDB();
 let _isRestoringBackup = false;
 let _lastPersistedRaw = '';
+try { _lastPersistedRaw = readRawKV(DB_KEY) || ''; } catch(e) {}
+let _lastSeenDateKey = dateKey();
+
+function writeDbRawSafe(raw) {
+  let nativeOk = false;
+  let localOk = false;
+  let lastErr = null;
+  if (AB && typeof AB.dbPut === 'function') {
+    try {
+      AB.dbPut(DB_KEY, raw);
+      nativeOk = true;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  try {
+    if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, DB_KEY, raw);
+    else localStorage.setItem(DB_KEY, raw);
+    localOk = true;
+  } catch (e) {
+    lastErr = e;
+  }
+  if (!nativeOk && !localOk) {
+    throw lastErr || new Error('storage write failed');
+  }
+  if (AB && typeof AB.dbPut === 'function' && !nativeOk) {
+    throw lastErr || new Error('native bridge write failed');
+  }
+  return { nativeOk, localOk };
+}
+
 function saveDB() {
-  if (_isRestoringBackup) return;
+  if (_isRestoringBackup) return true;
   try {
     DB.meta = DB.meta || {};
-    DB.meta.updatedAt = Date.now();
+    const prevUpdatedAt = Number(DB.meta.updatedAt || 0);
+    DB.meta.updatedAt = Math.max(Date.now(), prevUpdatedAt + 1);
     const raw = JSON.stringify(DB);
-    abCall('dbPut', DB_KEY, raw);
-    localStorage.setItem(DB_KEY, raw);
+    JSON.parse(raw); // ensure valid serialized JSON before overwriting storage
+    writeDbRawSafe(raw);
     _lastPersistedRaw = raw;
     if (window.ACCOUNT_SYNC && typeof window.ACCOUNT_SYNC.onLocalDbChanged === 'function') {
       window.ACCOUNT_SYNC.onLocalDbChanged();
     }
-  } catch(e) {}
+    return true;
+  } catch(e) {
+    try {
+      if (typeof toast === 'function') {
+        toast('خطا در ذخیره‌سازی اطلاعات! فضای حافظه را بررسی کن.', 'err');
+      }
+    } catch(_) {}
+    return false;
+  }
 }
 function flushDB() {
-  if (_isRestoringBackup) return;
+  if (_isRestoringBackup) return true;
   try {
     const raw = JSON.stringify(DB);
-    if (raw === _lastPersistedRaw) return;
-    abCall('dbPut', DB_KEY, raw);
-    localStorage.setItem(DB_KEY, raw);
+    if (raw === _lastPersistedRaw) return true;
+    writeDbRawSafe(raw);
     _lastPersistedRaw = raw;
-  } catch(e) {}
+    return true;
+  } catch(e) {
+    return false;
+  }
 }
 
 /* ==================== NATIVE ANDROID BRIDGE ==================== */
@@ -4862,8 +5479,8 @@ const COMMUNITY = {
     }
     const buildSubjList = (map, onlyPositive) => {
       const list = DB.categories.map(c => {
-        const catExs = DB.exams.filter(x => x.catId === c.id);
-        const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + x.percent, 0) / catExs.length) : null;
+        const catExs = DB.exams.filter(x => x.catId === c.id && isExamRecordScored(x));
+        const avgPct = catExs.length ? Math.round(catExs.reduce((a, x) => a + Number(x.percent), 0) / catExs.length) : null;
         return {
           name: String(c.name || 'درس').slice(0, 40),
           color: safeColor(c.color, '#38bdf8'),
@@ -4890,15 +5507,16 @@ const COMMUNITY = {
       sec: Math.round(d.sec)
     }));
 
-    // Exam stats & reasons
-    const examAvg = DB.exams.length
-      ? Math.round(DB.exams.reduce((a, x) => a + x.percent, 0) / DB.exams.length)
+    // Exam stats & reasons (exclude incomplete-key exams from public stats & leaderboard)
+    const scoredExams = DB.exams.filter(isExamRecordScored);
+    const examAvg = scoredExams.length
+      ? Math.round(scoredExams.reduce((a, x) => a + Number(x.percent), 0) / scoredExams.length)
       : null;
-    const bestExam = DB.exams.length
-      ? Math.round(Math.max(...DB.exams.map(x => x.percent)))
+    const bestExam = scoredExams.length
+      ? Math.round(Math.max(...scoredExams.map(x => Number(x.percent))))
       : null;
     const reasons = { k: 0, c: 0, t: 0 };
-    DB.exams.forEach(x => Object.values(x.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
+    scoredExams.forEach(x => Object.values(x.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
 
     const mapTask = t => {
       const cat = getCategory(t.catId);
@@ -4927,13 +5545,13 @@ const COMMUNITY = {
     })).filter(d => d.tasks.length > 0);
     const goalsList = getStatVisibleTasks(weekGoals(0)).slice(0, 12).map(mapTask);
 
-    const recentExams = DB.exams.slice(0, 10).map(x => {
+    const recentExams = scoredExams.slice(0, 10).map(x => {
       const cat = getCategory(x.catId);
       return {
         title: String(x.title || `آزمون ${x.count} سوالی`).slice(0, 60),
         catName: cat ? String(cat.name).slice(0, 30) : '',
         catColor: cat ? safeColor(cat.color, '#38bdf8') : '#38bdf8',
-        percent: Math.round((x.percent || 0) * 10) / 10,
+        percent: Math.round((Number(x.percent) || 0) * 10) / 10,
         correct: x.correct || 0,
         wrong: x.wrong || 0,
         blank: x.blank || 0,
@@ -4962,7 +5580,7 @@ const COMMUNITY = {
         streak: calcStreak(),
         level: g.level,
         xp: g.xp,
-        examCount: DB.exams.length,
+        examCount: scoredExams.length,
         avgExamPct: examAvg,
         bestExamPct: bestExam,
         doneTasks: g.doneTasks,
@@ -5992,9 +6610,63 @@ function updateSoundStudioUI() {
 /* ==================== ANALYTICS & STUDY COMPUTATIONS ==================== */
 function getCategory(id) { return DB.categories.find(c => c.id === id) || null; }
 function getTaskById(taskId) {
-  const tid = Number(taskId);
-  if (!tid || !Array.isArray(DB.tasks)) return null;
-  return DB.tasks.find(x => x && Number(x.id) === tid) || null;
+  if (taskId === undefined || taskId === null || taskId === '' || taskId === 0 || taskId === '0' || !Array.isArray(DB.tasks)) return null;
+  const key = String(taskId);
+  return DB.tasks.find(x => x && String(x.id) === key) || null;
+}
+function taskWeekdayIndex(dateStr) {
+  const norm = normalizeDateKeyStr(dateStr);
+  if (!norm) return -1;
+  const parts = norm.split('-').map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return -1;
+  return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0)).getUTCDay();
+}
+function getTaskSeriesKey(t) {
+  if (!t || t.kind !== 'day') return '';
+  if (t.srcId !== undefined && t.srcId !== null && t.srcId !== '') return String(t.srcId);
+  if (t.id !== undefined && t.id !== null && t.id !== '') return String(t.id);
+  return '';
+}
+function getTaskSeriesStopKey(t) {
+  if (!t || t.kind !== 'day') return '';
+  const seriesKey = getTaskSeriesKey(t);
+  const wd = taskWeekdayIndex(t.date);
+  if (!seriesKey || wd < 0) return '';
+  return `${seriesKey}|${wd}`;
+}
+function isRecurringDayTask(t) {
+  if (!t || t.kind !== 'day' || !isValidDateKeyStr(t.date)) return false;
+  return !!(t.repeatWeekly || (t.srcId !== undefined && t.srcId !== null && t.srcId !== ''));
+}
+function isSameRecurringSeries(a, b) {
+  if (!a || !b || a.kind !== 'day' || b.kind !== 'day') return false;
+  const keyA = getTaskSeriesStopKey(a);
+  const keyB = getTaskSeriesStopKey(b);
+  return !!keyA && keyA === keyB;
+}
+function recordTaskDeletion(taskId, ts) {
+  if (taskId === undefined || taskId === null || taskId === '') return;
+  DB.meta = DB.meta || {};
+  DB.meta.taskDeletions = isPlainObject(DB.meta.taskDeletions) ? DB.meta.taskDeletions : {};
+  const key = String(taskId);
+  const stamp = Math.max(Number(ts || Date.now()), Number(DB.meta.taskDeletions[key] || 0));
+  DB.meta.taskDeletions[key] = stamp;
+  pruneTaskDeletionMaps(DB.meta);
+}
+function recordTaskSeriesStop(stopKey, cutoffDate, ts) {
+  const normCutoff = normalizeDateKeyStr(cutoffDate);
+  if (!stopKey || !normCutoff) return;
+  DB.meta = DB.meta || {};
+  DB.meta.taskSeriesStops = isPlainObject(DB.meta.taskSeriesStops) ? DB.meta.taskSeriesStops : {};
+  const prev = DB.meta.taskSeriesStops[stopKey];
+  const delTs = Math.max(Number(ts || Date.now()), Number((prev && prev.deletedAt) || 0));
+  const prevCutoff = prev ? normalizeDateKeyStr(prev.cutoffDate) : '';
+  const finalCutoff = (prevCutoff && prevCutoff < normCutoff) ? prevCutoff : normCutoff;
+  DB.meta.taskSeriesStops[stopKey] = { cutoffDate: finalCutoff, deletedAt: delTs };
+  pruneTaskDeletionMaps(DB.meta);
+}
+function jsTaskIdArg(id) {
+  return (typeof id === 'number' && Number.isFinite(id)) ? String(id) : esc(JSON.stringify(String(id)));
 }
 function isTaskExcludedFromStats(t) { return !!(t && t.excludeFromStats); }
 function isTaskExcludedFromStudyTime(t) { return !!(t && t.excludeFromStudyTime); }
@@ -6215,25 +6887,62 @@ function getForgottenSubjects() {
 }
 function ensureWeeklyRepeats() {
   const limit = addDays(weekStartKey(1), 6);
-  DB.tasks.filter(t => t.repeatWeekly && t.kind === 'day').slice().forEach(t => {
-    const src = t.srcId || t.id;
-    let nextDate = addDays(t.date, 7);
-    while (nextDate <= limit) {
-      const exists = DB.tasks.some(x => (x.srcId || x.id) === src && x.date === nextDate);
-      if (!exists) {
-        DB.tasks.push({
-          ...t,
-          id: uid(),
+  if (!limit) return 0;
+  const stops = (DB.meta && isPlainObject(DB.meta.taskSeriesStops)) ? DB.meta.taskSeriesStops : {};
+  const groups = new Map();
+  DB.tasks.forEach(t => {
+    if (!t || t.kind !== 'day' || !isValidDateKeyStr(t.date)) return;
+    const stopKey = getTaskSeriesStopKey(t);
+    if (!stopKey) return;
+    if (!groups.has(stopKey)) groups.set(stopKey, []);
+    groups.get(stopKey).push(t);
+  });
+
+  let added = 0;
+  const maxPerSeries = 120;
+  groups.forEach((list, stopKey) => {
+    // Only use the latest occurrence in each independent (seriesKey, weekday) series as anchor
+    // so past superseded occurrences never overwrite future edits or resurrect stopped repeats.
+    list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const anchor = list[list.length - 1];
+    if (!anchor || !anchor.repeatWeekly) return;
+    const srcKey = getTaskSeriesKey(anchor);
+    if (!srcKey) return;
+    const src = (anchor.srcId !== undefined && anchor.srcId !== null && anchor.srcId !== '') ? anchor.srcId : anchor.id;
+    const stop = stops[stopKey];
+    const cutoffDate = (stop && normalizeDateKeyStr(stop.cutoffDate)) || '';
+    const existingDates = new Set(list.map(x => x.date));
+    let nextDate = addDays(anchor.date, 7);
+    let guard = 0;
+    while (nextDate && nextDate <= limit && guard < maxPerSeries) {
+      if (cutoffDate && nextDate >= cutoffDate) break;
+      if (!existingDates.has(nextDate)) {
+        const cloned = {
+          ...anchor,
+          id: uniqueEntityId(),
           date: nextDate,
           done: false,
           doneDay: null,
           spent: 0,
-          srcId: src
-        });
+          srcId: src,
+          updatedAt: Number(anchor.updatedAt || 0)
+        };
+        delete cloned.spentUpdatedAt;
+        delete cloned.legacyInvalidDate;
+        DB.tasks.push(cloned);
+        existingDates.add(nextDate);
+        added++;
       }
-      nextDate = addDays(nextDate, 7);
+      const stepDate = addDays(nextDate, 7);
+      if (!stepDate || stepDate <= nextDate) break;
+      nextDate = stepDate;
+      guard++;
     }
   });
+  if (added > 0) {
+    flushDB();
+  }
+  return added;
 }
 function weekSummary(offset) {
   const ds = weekDays(offset);
@@ -6879,7 +7588,7 @@ function renderTodayTab() {
 
   // Focus card
   const f = DB.focus;
-  const quickTotalAdjustBtn = `<button type="button" class="btn btn-xs btn-soft btn-full" data-testid="quick_total_adjust_btn" style="margin-top:8px" onclick="APP.openTotalAdjustModal()">✂ کم کردن زمان از مجموع مطالعه</button>`;
+  const quickTotalAdjustBtn = `<button type="button" class="btn btn-xs btn-soft btn-full" data-testid="quick_total_adjust_btn" style="margin-top:10px" onclick="APP.openTotalAdjustModal()">کم کردن ساعت مطالعه (در صورت باگ یا مشکل)</button>`;
   let focusHtml = '';
   if (!f) {
     const pendingToday = tList.filter(t => !t.done);
@@ -6900,7 +7609,6 @@ function renderTodayTab() {
           </select>
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.startFocus()">▶ شروع جلسه مطالعه</button>
-        ${quickTotalAdjustBtn}
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
   } else if (f.phase === 'work') {
@@ -6921,7 +7629,6 @@ function renderTodayTab() {
             <button class="btn btn-soft" data-testid="focus_break_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
             <button class="btn btn-danger-solid" data-testid="focus_stop_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.stopFocus()">${UI.timerBusy || f.state === 'stopping' ? '⏳ ثبت...' : '⏹ پایان'}</button>
           </div>
-          ${quickTotalAdjustBtn}
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -6938,7 +7645,6 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">لغو استراحت</button>
           </div>
-          ${quickTotalAdjustBtn}
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
       </div>`;
@@ -6959,7 +7665,6 @@ function renderTodayTab() {
             <button class="btn btn-primary" onclick="APP.startNextFromBreak()">▶ شروع درس بعدی</button>
             <button class="btn btn-soft" onclick="APP.stopFocus()">بعداً می‌خوانم</button>
           </div>
-          ${quickTotalAdjustBtn}
         </div>
       </div>`;
   }
@@ -6967,7 +7672,8 @@ function renderTodayTab() {
   // Smart daily suggestions
   const weakCats = DB.categories.map(c => {
     const exs = DB.exams.filter(x => x.catId === c.id);
-    const avg = exs.length ? exs.reduce((a, x) => a + x.percent, 0) / exs.length : null;
+    const scored = exs.filter(isExamRecordScored);
+    const avg = scored.length ? scored.reduce((a, x) => a + Number(x.percent), 0) / scored.length : null;
     const hardN = exs.reduce((a, x) => a + (x.hardMarks || []).filter(h => !h.mastered).length, 0);
     return { cat: c, avg, hardN, score: (avg === null ? 25 : (100 - avg)) + hardN * 5 };
   }).sort((a, b) => b.score - a.score).slice(0, 2);
@@ -7028,6 +7734,7 @@ function renderTodayTab() {
       </div>
       ${tList.length ? tList.map(t => renderTaskRow(t, false)).join('') : '<div class="empty-box">برنامه‌ای برای امروز ثبت نشده است. با دکمه «＋ افزودن» شروع کن!</div>'}
     </div>
+    ${quickTotalAdjustBtn}
   `;
 }
 
@@ -7042,7 +7749,7 @@ function renderTaskRow(t, allowSelect) {
 
   return `
     <div class="task-row ${t.done ? 'done' : ''}">
-      <button class="task-ck ${checked ? 'on' : ''} ${isSel ? 'round' : ''}" onclick="${isSel ? `APP.pickPlanTask(${t.id})` : `APP.toggleTaskDone(${t.id})`}">${checked ? '✓' : ''}</button>
+      <button class="task-ck ${checked ? 'on' : ''} ${isSel ? 'round' : ''}" onclick="${isSel ? `APP.pickPlanTask(${jsTaskIdArg(t.id)})` : `APP.toggleTaskDone(${jsTaskIdArg(t.id)})`}">${checked ? '✓' : ''}</button>
       <div class="task-tx">
         <b>${cat ? `<i class="cat-dot" style="background:${cat.color}"></i>` : ''}${act[1]} ${esc(t.title)}</b>
         ${t.desc ? `<small>${esc(t.desc)}</small>` : ''}
@@ -7056,9 +7763,9 @@ function renderTaskRow(t, allowSelect) {
         </div>
       </div>
       ${!isSel && t.mode === 'live' && !t.done ? `
-        <button class="btn btn-xs ${isRunning ? 'btn-danger-solid' : 'btn-soft'}" onclick="${isRunning ? 'APP.stopFocus()' : `APP.startTaskFocus(${t.id})`}">${isRunning ? '⏹ پایان' : '⏱'}</button>
+        <button class="btn btn-xs ${isRunning ? 'btn-danger-solid' : 'btn-soft'}" onclick="${isRunning ? 'APP.stopFocus()' : `APP.startTaskFocus(${jsTaskIdArg(t.id)})`}">${isRunning ? '⏹ پایان' : '⏱'}</button>
       ` : ''}
-      ${!isSel ? `<button class="btn btn-xs btn-soft" onclick="APP.openTaskModal('${t.kind === 'goal' ? 'goal' : t.date}', ${t.id})" title="ویرایش">✎</button>` : ''}
+      ${!isSel ? `<button class="btn btn-xs btn-soft" onclick="APP.openTaskModal('${t.kind === 'goal' ? 'goal' : t.date}', ${jsTaskIdArg(t.id)})" title="ویرایش">✎</button>` : ''}
     </div>
   `;
 }
@@ -7105,6 +7812,13 @@ function renderPlanTab() {
       </div>`;
   }).join('');
 
+  const unscheduledTasks = DB.tasks.filter(t => t && t.kind === 'day' && !isValidDateKeyStr(t.date));
+  const unscheduledCard = unscheduledTasks.length ? `
+    <div class="card">
+      <div class="exam-warn-banner" style="margin-bottom:8px">⚠ ${fa(unscheduledTasks.length)} برنامه با تاریخ نامعتبر یا قدیمی حفظ شده است. هیچ داده‌ای حذف نشده؛ برای تعیین تاریخ جدید روی ویرایش بزن.</div>
+      ${unscheduledTasks.map(t => renderTaskRow(t, false)).join('')}
+    </div>` : '';
+
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:10px">
@@ -7147,12 +7861,13 @@ function renderPlanTab() {
       ${gCol ? '' : `<div style="margin-top:8px">${goalList.length ? goalList.map(t => renderTaskRow(t, true)).join('') : '<div class="xs muted" style="padding:8px 4px">اهداف کلی این هفته را اینجا ثبت کن</div>'}</div>`}
     </div>
 
+    ${unscheduledCard}
     ${dayCards}
   `;
 }
 
 /* ==================== TAB 3: EXAM (آزمون ۴ مرحله‌ای) ==================== */
-function examQNum(q) { return fa((DB.activeExam.startNum || 1) + q - 1); }
+function examQNum(q) { return fa(formatIntNoSci((Number(DB.activeExam.startNum) || 1) + q - 1)); }
 function examHasProgress() {
   const ex = DB.activeExam;
   return ex.elapsedSec > 0 || Object.keys(ex.answers || {}).length > 0 || Object.keys(ex.key || {}).length > 0;
@@ -7165,32 +7880,63 @@ function examDisplayName() {
 }
 
 function calcExamMetrics(ex) {
-  let correct = 0, wrong = 0, blank = 0, deleted = 0;
+  const safeCount = Number.isInteger(Number(ex && ex.count)) ? Math.min(EXAM_MAX_COUNT, Math.max(0, Number(ex.count))) : 0;
+  const ansMap = isPlainObject(ex && ex.answers) ? ex.answers : {};
+  const keyMap = isPlainObject(ex && ex.key) ? ex.key : {};
+  let correct = 0, wrong = 0, blank = 0, deleted = 0, missingKey = 0;
+  const missingQuestions = [];
   const items = [];
-  for (let q = 1; q <= ex.count; q++) {
-    const u = ex.answers[q] || null;
-    const k = ex.key[q] || null;
+  for (let q = 1; q <= safeCount; q++) {
+    const u = ansMap[q] || null;
+    const k = keyMap[q] || null;
     let status = 'blank';
-    if (!k || k === 'deleted') { status = 'deleted'; deleted++; }
+    if (!k) { status = 'missing_key'; missingKey++; missingQuestions.push(q); }
+    else if (k === 'deleted') { status = 'deleted'; deleted++; }
     else if (u === null) { status = 'blank'; blank++; }
     else if (u === k) { status = 'correct'; correct++; }
     else { status = 'wrong'; wrong++; }
     items.push({ q, u, k, status });
   }
-  const valid = Math.max(0, ex.count - deleted);
-  const rawPct = valid ? (correct / valid) * 100 : 0;
-  const negPct = valid ? ((correct * 3 - wrong) / (valid * 3)) * 100 : 0;
-  const primaryPct = ex.negMarking ? negPct : rawPct;
-  const qtVals = Object.values(ex.qTimes || {});
-  const avgQSec = qtVals.length ? Math.round(qtVals.reduce((a, b) => a + b, 0) / qtVals.length) : 0;
-  return { correct, wrong, blank, deleted, valid, rawPct, negPct, primaryPct, avgQSec, items };
+  const valid = Math.max(0, safeCount - deleted);
+  const scoredValid = Math.max(0, safeCount - deleted - missingKey);
+  const keyComplete = safeCount > 0 && missingKey === 0;
+  const provisionalRawPct = scoredValid ? (correct / scoredValid) * 100 : 0;
+  const provisionalNegPct = scoredValid ? ((correct * 3 - wrong) / (scoredValid * 3)) * 100 : 0;
+  const provisionalPrimaryPct = (ex && ex.negMarking) ? provisionalNegPct : provisionalRawPct;
+  const rawPct = keyComplete ? (valid ? (correct / valid) * 100 : 0) : null;
+  const negPct = keyComplete ? (valid ? ((correct * 3 - wrong) / (valid * 3)) * 100 : 0) : null;
+  const primaryPct = keyComplete ? ((ex && ex.negMarking) ? negPct : rawPct) : null;
+  const qtVals = Object.values((ex && isPlainObject(ex.qTimes)) ? ex.qTimes : {}).filter(v => Number.isFinite(Number(v)));
+  const avgQSec = qtVals.length ? Math.round(qtVals.reduce((a, b) => a + Number(b), 0) / qtVals.length) : 0;
+  return {
+    correct, wrong, blank, deleted, missingKey, missingQuestions, keyComplete,
+    valid, scoredValid, rawPct, negPct, primaryPct,
+    provisionalRawPct, provisionalNegPct, provisionalPrimaryPct,
+    avgQSec, items
+  };
 }
 
 function syncActiveExamToHistory() {
   const ex = DB.activeExam;
   if (ex.stage !== 'report') return;
-  if (!ex.id) ex.id = 'ex_' + uid();
   const m = calcExamMetrics(ex);
+  // Never create or overwrite a misleading final history score from an incomplete answer key
+  if (!m.keyComplete) {
+    const existingRec = ex.id ? DB.exams.find(x => x.id === ex.id) : null;
+    if (existingRec) {
+      Object.assign(existingRec, {
+        incompleteKey: true,
+        missingKey: m.missingKey,
+        deleted: m.deleted,
+        percent: null,
+        rawPercent: null,
+        negPercent: null
+      });
+      saveDB();
+    }
+    return;
+  }
+  if (!ex.id) ex.id = 'ex_' + uid();
   let rec = DB.exams.find(x => x.id === ex.id);
   if (!rec) {
     rec = { id: ex.id, ts: Date.now(), rmHard: [], hardMarks: [] };
@@ -7208,6 +7954,8 @@ function syncActiveExamToHistory() {
     wrong: m.wrong,
     blank: m.blank,
     deleted: m.deleted,
+    missingKey: 0,
+    incompleteKey: false,
     percent: Math.round(m.primaryPct * 10) / 10,
     rawPercent: Math.round(m.rawPct * 10) / 10,
     negPercent: Math.round(m.negPct * 10) / 10,
@@ -7242,11 +7990,11 @@ function renderExamTab() {
   const steps = [['۱. تنظیمات', 1], ['۲. پاسخ‌برگ', 2], ['۳. ثبت پاسخ‌نامه', 3], ['۴. کارنامه', 4]];
 
   const topHeader = `
-    <div class="row-between" style="margin-bottom:10px">
-      <div class="stage-bar" style="flex:1;margin:0">
+    <div class="exam-top-bar">
+      <div class="stage-bar">
         ${steps.map(([lb, n]) => `<div class="stage-step ${n === order ? 'on' : n < order ? 'done' : ''}">${lb}</div>`).join('')}
       </div>
-      <button class="btn btn-xs btn-soft" onclick="APP.confirmNewExam()" style="margin-right:6px">＋ آزمون جدید</button>
+      <button class="btn btn-xs btn-soft exam-new-btn" onclick="APP.confirmNewExam()">＋ آزمون جدید</button>
     </div>`;
 
   if (ex.stage === 'setup') return topHeader + renderExamSetup(ex);
@@ -7313,9 +8061,10 @@ function renderExamSetup(ex) {
           </div>
           <div class="row">
             <button type="button" class="btn btn-soft" onclick="APP.adjExamCount(-5)">−</button>
-            <input id="exCountIn" class="input num" inputmode="numeric" style="text-align:center;font-weight:900;font-size:16px" value="${ex.count}" oninput="APP.onCountChange(this.value)">
+            <input id="exCountIn" class="input num" inputmode="numeric" style="text-align:center;font-weight:900;font-size:16px" value="${formatIntNoSci(ex.count)}" oninput="APP.onCountChange(this.value)">
             <button type="button" class="btn btn-soft" onclick="APP.adjExamCount(5)">+</button>
           </div>
+          <div id="exCountMsg" class="field-err-msg" style="display:none"></div>
           <div class="chips" style="margin-top:8px">
             ${[10,20,30,50,75,100,120].map(n => `<button type="button" class="chip ${ex.count === n ? 'on' : ''}" onclick="APP.setExamPreset(${n})">${fa(n)}</button>`).join('')}
           </div>
@@ -7330,10 +8079,11 @@ function renderExamSetup(ex) {
           </div>
           ${ex.timerMode === 'countdown' ? `
             <div style="margin-top:10px;padding:11px;border-radius:14px;background:var(--surface-input)">
-              <div class="row-between" style="margin-bottom:8px">
-                <span class="small" style="font-weight:700">مدت زمان آزمون (دقیقه):</span>
-                <input id="exMinsIn" class="input num" inputmode="numeric" style="width:92px;text-align:center;font-weight:900" value="${ex.countdownMins}" oninput="APP.setExamMins(this.value)">
+              <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+                <span class="small" style="font-weight:700">مدت زمان آزمون (۱ تا ۳۰۰ دقیقه):</span>
+                <input id="exMinsIn" class="input num" inputmode="numeric" style="width:92px;text-align:center;font-weight:900" value="${formatIntNoSci(ex.countdownMins)}" oninput="APP.setExamMins(this.value)">
               </div>
+              <div id="exMinsMsg" class="field-err-msg" style="display:none;margin-bottom:6px"></div>
               <div class="chips">
                 ${[15,30,45,60,90].map(m => `<button type="button" class="chip ${ex.countdownMins === m ? 'on' : ''}" onclick="APP.setExamMins(${m}, true)">${fa(m)} دقیقه</button>`).join('')}
               </div>
@@ -7464,10 +8214,12 @@ function renderExamKey(ex) {
           <label class="sw-wrap"><input type="checkbox" ${ex.negMarking ? 'checked' : ''} onchange="APP.setExamNeg(this.checked)"><span class="sw-track"></span></label>
         </div>
 
-        <div class="row" style="gap:7px">
-          <input id="bulkKeyIn" dir="ltr" class="input" style="font-family:monospace;letter-spacing:2px;text-align:left" placeholder="ورود یکجا: 12341234... (0 = حذفی)">
+        <div class="bulk-key-row">
+          <input id="bulkKeyIn" dir="ltr" class="input" style="font-family:monospace;letter-spacing:1px;text-align:left" placeholder="پیوسته: 12340 یا شماره‌دار: 1)3 2)4 (0 = حذفی)">
           <button class="btn btn-sm btn-soft" onclick="APP.applyBulkKey()">اعمال کلید</button>
         </div>
+        <div id="bulkKeyMsg" class="field-err-msg" style="display:none"></div>
+        <div class="xs muted" style="margin-top:6px;line-height:1.6">پشتیبانی از ارقام فارسی، عربی و انگلیسی. در صورت خطا، کلید قبلی دست‌نخورده باقی می‌ماند.</div>
       </div>
 
       <div class="key-grid">${rows.join('')}</div>
@@ -7486,12 +8238,13 @@ function renderExamReport(ex) {
   const m = calcExamMetrics(ex);
   const cat = getCategory(ex.catId);
   const r = 68, circ = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(100, m.primaryPct));
+  const hasScore = m.keyComplete && Number.isFinite(m.primaryPct);
+  const clamped = hasScore ? Math.max(0, Math.min(100, m.primaryPct)) : 0;
   const dash = circ - (clamped / 100) * circ;
-  const col = pctColor(m.primaryPct);
-  const verdict = m.primaryPct >= 75 ? 'درخشان و عالی' : m.primaryPct >= 50 ? 'عملکرد خوب' : m.primaryPct >= 25 ? 'نیازمند مرور' : 'نیاز به تمرین بیشتر';
+  const col = hasScore ? pctColor(m.primaryPct) : 'var(--warn)';
+  const verdict = !hasScore ? 'پاسخ‌نامه ناقص' : m.primaryPct >= 75 ? 'درخشان و عالی' : m.primaryPct >= 50 ? 'عملکرد خوب' : m.primaryPct >= 25 ? 'نیازمند مرور' : 'نیاز به تمرین بیشتر';
 
-  const denom = m.valid || 1;
+  const denom = (m.keyComplete ? m.valid : ex.count) || 1;
   const shown = m.items.filter(it => ex.reportFilter === 'all' || it.status === ex.reportFilter);
 
   const reviewHtml = shown.map(it => {
@@ -7500,6 +8253,7 @@ function renderExamReport(ex) {
     const stLbl = it.status === 'correct' ? '<span style="color:var(--ok-text);font-weight:800">صحیح ✓</span>'
       : it.status === 'wrong' ? '<span style="color:var(--bad-text);font-weight:800">غلط ✗</span>'
       : it.status === 'deleted' ? '<span style="color:var(--warn-text);font-weight:800">حذفی</span>'
+      : it.status === 'missing_key' ? '<span style="color:var(--warn-text);font-weight:800">بدون کلید ⚠</span>'
       : '<span class="muted" style="font-weight:800">نزده —</span>';
 
     return `
@@ -7510,7 +8264,7 @@ function renderExamReport(ex) {
         </div>
         <div class="row-between xs sec-text">
           <span>پاسخ تو: <b>${it.u ? 'گزینه ' + fa(it.u) : 'نزده'}</b></span>
-          <span>کلید: <b style="color:var(--ok-text)">${it.k && it.k !== 'deleted' ? 'گزینه ' + fa(it.k) : 'حذفی'}</b></span>
+          <span>کلید: <b style="color:${it.status === 'missing_key' ? 'var(--warn-text)' : 'var(--ok-text)'}">${it.k && it.k !== 'deleted' ? 'گزینه ' + fa(it.k) : it.k === 'deleted' ? 'حذفی' : 'ثبت‌نشده'}</b></span>
         </div>
         <div class="row-between" style="padding-top:6px;border-top:1px solid var(--border-soft)">
           <span class="xs muted">نمای گزینه:</span>
@@ -7536,6 +8290,10 @@ function renderExamReport(ex) {
 
   return `
     <div class="card">
+      ${!m.keyComplete ? `
+        <div class="exam-warn-banner" role="alert">
+          ⚠ پاسخ‌نامه ناقص است: کلید ${fa(m.missingKey)} سوال از ${fa(ex.count)} سوال ثبت نشده است. تا زمان تکمیل پاسخ‌نامه (یا علامت‌زدن سوالات لغوشده به‌عنوان «حذفی»)، درصد نهایی محاسبه، ذخیره و در جدول رتبه‌بندی منتشر نمی‌شود.
+        </div>` : ''}
       <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border-soft);margin-bottom:14px">
         <div>
           <div class="row" style="gap:6px;margin-bottom:4px">
@@ -7551,7 +8309,7 @@ function renderExamReport(ex) {
         </div>
       </div>
 
-      <div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr));align-items:center;gap:14px">
+      <div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));align-items:center;gap:14px">
         <div style="display:flex;flex-direction:column;align-items:center;padding:10px;border-radius:20px;background:var(--surface-input)">
           <div style="position:relative;width:168px;height:168px;display:flex;align-items:center;justify-content:center">
             <svg width="168" height="168" viewBox="0 0 160 160" style="transform:rotate(-90deg)">
@@ -7561,19 +8319,19 @@ function renderExamReport(ex) {
             </svg>
             <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">
               <span class="xs muted">${ex.negMarking ? 'با نمره منفی' : 'درصد خام'}</span>
-              <b dir="ltr" class="num" style="font-size:28px;font-weight:900">${fmtPct(m.primaryPct)}</b>
+              <b dir="ltr" class="num" style="font-size:28px;font-weight:900">${hasScore ? fmtPct(m.primaryPct) : '—'}</b>
               <span class="xs" style="color:${col};font-weight:800">${verdict}</span>
             </div>
           </div>
           <div class="grid-2" style="width:100%;margin-top:10px">
-            <div class="stat-box"><small>با نمره منفی</small><strong dir="ltr" class="num" style="font-size:15px">${fmtPct(m.negPct)}</strong></div>
-            <div class="stat-box"><small>درصد خام</small><strong dir="ltr" class="num" style="font-size:15px">${fmtPct(m.rawPct)}</strong></div>
+            <div class="stat-box"><small>با نمره منفی</small><strong dir="ltr" class="num" style="font-size:15px">${hasScore ? fmtPct(m.negPct) : '—'}</strong></div>
+            <div class="stat-box"><small>درصد خام</small><strong dir="ltr" class="num" style="font-size:15px">${hasScore ? fmtPct(m.rawPct) : '—'}</strong></div>
           </div>
         </div>
 
         <div>
           <div class="grid-2" style="margin-bottom:10px">
-            <div class="stat-box"><small>کل سوالات</small><strong class="num">${fa(ex.count)}</strong>${m.deleted ? `<span class="xs" style="color:var(--warn)">${fa(m.deleted)} حذفی</span>` : ''}</div>
+            <div class="stat-box"><small>کل سوالات</small><strong class="num">${fa(ex.count)}</strong>${m.deleted ? `<span class="xs" style="color:var(--warn)">${fa(m.deleted)} حذفی</span>` : ''}${m.missingKey ? `<span class="xs" style="color:var(--bad-text)">${fa(m.missingKey)} بدون کلید</span>` : ''}</div>
             <div class="stat-box" style="border-color:color-mix(in srgb,var(--ok) 42%,transparent)"><small style="color:var(--ok-text)">صحیح ✓</small><strong class="num" style="color:var(--ok-text)">${fa(m.correct)}</strong></div>
             <div class="stat-box" style="border-color:color-mix(in srgb,var(--bad) 42%,transparent)"><small style="color:var(--bad-text)">غلط ✗</small><strong class="num" style="color:var(--bad-text)">${fa(m.wrong)}</strong></div>
             <div class="stat-box"><small>نزده —</small><strong class="num">${fa(m.blank)}</strong></div>
@@ -7599,7 +8357,7 @@ function renderExamReport(ex) {
       <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
         <b class="small">تحلیل تک‌به‌تک سوالات</b>
         <div class="chips">
-          ${[['all', `همه (${fa(m.items.length)})`], ['wrong', `غلط (${fa(m.wrong)})`], ['blank', `نزده (${fa(m.blank)})`], ['correct', `صحیح (${fa(m.correct)})`]].map(([fk, fl]) =>
+          ${[['all', `همه (${fa(m.items.length)})`], ['wrong', `غلط (${fa(m.wrong)})`], ['blank', `نزده (${fa(m.blank)})`], ['correct', `صحیح (${fa(m.correct)})`]].concat(m.missingKey ? [['missing_key', `بدون کلید (${fa(m.missingKey)})`]] : []).concat(m.deleted ? [['deleted', `حذفی (${fa(m.deleted)})`]] : []).map(([fk, fl]) =>
             `<button class="chip ${ex.reportFilter === fk ? 'on' : ''}" onclick="APP.setReportFilter('${fk}')">${fl}</button>`
           ).join('')}
         </div>
@@ -8382,14 +9140,15 @@ function subHeader(title, rightBtn='', backFn="APP.openMore('hub')") {
 }
 
 function catStats(catId) {
-  const list = DB.exams.filter(x => (x.catId || 0) === catId);
+  const list = DB.exams.filter(x => x && (x.catId || 0) === catId);
+  const scored = list.filter(isExamRecordScored);
   const wStart = parseKey(weekStartKey(0)).getTime();
   const dStart = parseKey(dateKey()).getTime();
   return {
     list,
     count: list.length,
-    hardCount: list.reduce((s, x) => s + (x.hardMarks || []).filter(h => !h.mastered).length, 0),
-    avg: list.length ? list.reduce((s, x) => s + x.percent, 0) / list.length : 0,
+    hardCount: list.reduce((s, x) => s + (x.hardMarks || []).filter(h => h && !h.mastered).length, 0),
+    avg: scored.length ? scored.reduce((s, x) => s + Number(x.percent), 0) / scored.length : 0,
     weekCount: list.filter(x => x.ts >= wStart).length,
     todayCount: list.filter(x => x.ts >= dStart).length
   };
@@ -9369,12 +10128,16 @@ function renderAll(preserveScroll=false) {
   updateTopLivePill();
 
   let html = '';
-  if (UI.tab === 'today') html = renderTodayTab();
-  else if (UI.tab === 'plan') html = renderPlanTab();
-  else if (UI.tab === 'exam') html = renderExamTab();
-  else if (UI.tab === 'stats') html = renderStatsTab();
-  else if (UI.tab === 'users') html = renderUsersTab();
-  else html = renderMoreTab();
+  try {
+    if (UI.tab === 'today') html = renderTodayTab();
+    else if (UI.tab === 'plan') html = renderPlanTab();
+    else if (UI.tab === 'exam') html = renderExamTab();
+    else if (UI.tab === 'stats') html = renderStatsTab();
+    else if (UI.tab === 'users') html = renderUsersTab();
+    else html = renderMoreTab();
+  } catch (renderErr) {
+    html = `<div class="card"><div class="exam-warn-banner">⚠ خطایی در نمایش این بخش رخ داد، اما اطلاعات ذخیره‌شده شما سالم است. لطفاً دوباره تلاش کن یا از بخش تنظیمات پشتیبان بگیر.</div><button class="btn btn-sm btn-primary" onclick="APP.goTab('today')">بازگشت به صفحه امروز</button></div>`;
+  }
 
   main.innerHTML = html;
   updateThemePreviewBar();
@@ -9469,7 +10232,16 @@ window._stsGlobalTickHandle = setInterval(() => {
   }
 
   updateTopLivePill();
-  const todayTotalSec = dayStudySec(dateKey());
+  const curDayKey = dateKey();
+  if (curDayKey !== _lastSeenDateKey) {
+    _lastSeenDateKey = curDayKey;
+    const modalOpen = $('#modalBg') && $('#modalBg').classList && $('#modalBg').classList.contains('on');
+    if (!modalOpen && (UI.tab === 'today' || UI.tab === 'plan')) {
+      renderAll(true);
+      return;
+    }
+  }
+  const todayTotalSec = dayStudySec(curDayKey);
   const heroEl = $('#heroStudyTime');
   if (heroEl) heroEl.textContent = fmtHMS(todayTotalSec);
   const planTodayEl = $('[data-plan-day-dur="today"]');
@@ -9967,16 +10739,17 @@ window.APP = {
     `);
   },
 
-  // Planner Actions
-  shiftWeek(d) { UI.weekOffset = Math.max(-16, Math.min(4, UI.weekOffset + d)); renderAll(false); },
+  // Planner Actions — allow wide historical & future access (~10 years back, ~5 years ahead)
+  shiftWeek(d) { UI.weekOffset = Math.max(-520, Math.min(260, UI.weekOffset + d)); renderAll(false); },
   resetWeek() { UI.weekOffset = 0; renderAll(false); },
   toggleCollapse(k) { DB.ui.collapsed[k] = !isCollapsed(k); saveDB(); renderAll(true); },
   toggleTaskDone(id) {
-    const t = DB.tasks.find(x => x.id === id);
+    const t = DB.tasks.find(x => x && String(x.id) === String(id));
     if (!t) return;
     haptic(10);
     t.done = !t.done;
     t.doneDay = t.done ? dateKey() : null;
+    t.updatedAt = Date.now();
     saveDB();
     renderAll(true);
     COMMUNITY.scheduleAutoSync();
@@ -9987,12 +10760,30 @@ window.APP = {
   deletePickedTasks() {
     if (!UI.planPicked.size) { toast('موردی انتخاب نشده است', 'warn'); return; }
     confirmBox('حذف برنامه‌های انتخاب‌شده', `${fa(UI.planPicked.size)} مورد برای همیشه حذف شود؟`, () => {
-      if (DB.focus && UI.planPicked.has(DB.focus.taskId)) stopFocusSession();
-      DB.tasks = DB.tasks.filter(t => !UI.planPicked.has(t.id));
+      const now = Date.now();
+      const pickedStr = new Set(Array.from(UI.planPicked).map(String));
+      const pickedTasks = DB.tasks.filter(t => t && pickedStr.has(String(t.id)));
+      if (DB.focus && DB.focus.taskId !== undefined && DB.focus.taskId !== null && pickedStr.has(String(DB.focus.taskId))) stopFocusSession();
+      pickedTasks.forEach(t => recordTaskDeletion(t.id, now));
+      DB.tasks = DB.tasks.filter(t => !t || !pickedStr.has(String(t.id)));
+      // If bulk delete removed the latest occurrence of a recurring weekday series while an older one still exists,
+      // record a stop cutoff so the older historical occurrence cannot resurrect the deleted date on restart/sync.
+      pickedTasks.forEach(t => {
+        if (!isRecurringDayTask(t)) return;
+        const stopKey = getTaskSeriesStopKey(t);
+        const delDate = normalizeDateKeyStr(t.date);
+        if (!stopKey || !delDate) return;
+        const hasLaterRemaining = DB.tasks.some(x => x && x.kind === 'day' && isValidDateKeyStr(x.date) && getTaskSeriesStopKey(x) === stopKey && x.date > delDate);
+        const hasEarlierRepeating = DB.tasks.some(x => x && x.kind === 'day' && isValidDateKeyStr(x.date) && getTaskSeriesStopKey(x) === stopKey && x.date < delDate && x.repeatWeekly);
+        if (!hasLaterRemaining && hasEarlierRepeating) {
+          recordTaskSeriesStop(stopKey, delDate, now);
+        }
+      });
       UI.planPicked.clear();
       UI.planSelectMode = false;
       saveDB();
       renderAll(true);
+      COMMUNITY.scheduleAutoSync();
       toast('موارد انتخاب‌شده حذف شدند', 'ok');
     });
   },
@@ -10017,7 +10808,7 @@ window.APP = {
   },
   openTaskModal(targetDate, editId) {
     const isGoal = targetDate === 'goal';
-    const existing = editId ? DB.tasks.find(x => x.id === editId) : null;
+    const existing = editId ? DB.tasks.find(x => x && String(x.id) === String(editId)) : null;
     const draft = !existing ? (DB.meta.drafts.task || null) : null;
     const init = existing || {
       kind: isGoal ? 'goal' : 'day',
@@ -10140,10 +10931,14 @@ window.APP = {
           </div>
         </label>
       </div>
+      ${existing && isRecurringDayTask(existing) ? `
+        <div class="xs muted" style="margin-bottom:10px;padding:7px 10px;border-radius:10px;background:var(--surface-input);border:1px solid var(--border-soft);line-height:1.6">
+          🔁 ویرایش یا حذف این مورد فقط روی همین تاریخ و تکرارهای آینده همین روز هفته اعمال می‌شود. سوابق گذشته و سایر روزهای هفته بدون تغییر می‌مانند.
+        </div>` : ''}
       <div class="row" style="gap:8px">
         <button class="btn btn-soft" style="flex:1" onclick="APP.closeModal()">انصراف</button>
-        ${existing ? `<button class="btn btn-danger" onclick="APP.deleteSingleTask(${existing.id})">حذف</button>` : ''}
-        <button class="btn btn-primary" style="flex:1" onclick="APP.saveTask(${editId || 0}, ${isGoal ? 1 : 0}, '${init.date}')">ذخیره</button>
+        ${existing ? `<button class="btn btn-danger" onclick="APP.deleteSingleTask(${jsTaskIdArg(existing.id)})">حذف</button>` : ''}
+        <button class="btn btn-primary" style="flex:1" onclick="APP.saveTask(${editId ? jsTaskIdArg(editId) : 0}, ${isGoal ? 1 : 0}, '${init.date}')">ذخیره</button>
       </div>
     `);
   },
@@ -10189,11 +10984,56 @@ window.APP = {
   saveTask(editId, isGoal, baseDate) {
     const title = ($('#tfTitle').value || '').trim();
     if (!title) { toast('نام درس یا مبحث را وارد کن', 'warn'); return; }
-    const from = en($('#tfFrom').value || '15:00');
-    const to = en($('#tfTo').value || '16:00');
-    const re = /^\d{1,2}:\d{2}$/;
-    if (taskFormState.mode === 'time' && (!re.test(from) || !re.test(to))) {
-      toast('فرمت ساعت صحیح نیست (مثلاً 15:00)', 'warn'); return;
+    if (title.length > TASK_MAX_TITLE_LEN) {
+      toast(`نام برنامه نباید بیشتر از ${fa(TASK_MAX_TITLE_LEN)} کاراکتر باشد`, 'warn');
+      return;
+    }
+    const desc = ($('#tfDesc').value || '').trim();
+    if (desc.length > TASK_MAX_DESC_LEN) {
+      toast(`توضیحات نباید بیشتر از ${fa(TASK_MAX_DESC_LEN)} کاراکتر باشد`, 'warn');
+      return;
+    }
+
+    const rawTests = ($('#tfTests') ? $('#tfTests').value : '').trim();
+    let testCount = 0;
+    if (rawTests !== '') {
+      const parsedTests = parseStrictNonNegInt(rawTests);
+      if (!parsedTests.ok) {
+        toast('تعداد تست هدف باید عدد صحیح غیرمنفی (۰ تا ۱۰٬۰۰۰) باشد', 'warn');
+        return;
+      }
+      if (parsedTests.value > TASK_MAX_TEST_COUNT) {
+        toast(`تعداد تست هدف نمی‌تواند بیشتر از ${fa(TASK_MAX_TEST_COUNT)} باشد`, 'warn');
+        return;
+      }
+      testCount = parsedTests.value;
+    }
+
+    const fromRaw = ($('#tfFrom') ? $('#tfFrom').value : '15:00') || '15:00';
+    const toRaw = ($('#tfTo') ? $('#tfTo').value : '16:00') || '16:00';
+    const fromParsed = parseStrictTimeHHMM(fromRaw);
+    const toParsed = parseStrictTimeHHMM(toRaw);
+    if (taskFormState.mode === 'time') {
+      if (!fromParsed.ok || !toParsed.ok) {
+        toast('ساعت شروع و پایان معتبر نیست (مثلاً 09:00 تا 10:30)', 'warn');
+        return;
+      }
+      if (toParsed.minutes <= fromParsed.minutes) {
+        toast('ساعت پایان باید بعد از ساعت شروع باشد', 'warn');
+        return;
+      }
+    }
+
+    if (!editId) {
+      const checkDays = isGoal ? [baseDate] : Array.from(taskFormState.days);
+      if (!checkDays.length) { toast('حداقل یک روز انتخاب کن', 'warn'); return; }
+      if (checkDays.some(d => !isValidDateKeyStr(d))) {
+        toast('تاریخ انتخاب‌شده نامعتبر است', 'warn');
+        return;
+      }
+    } else if (baseDate && baseDate !== 'goal' && !isValidDateKeyStr(baseDate)) {
+      toast('تاریخ برنامه نامعتبر است', 'warn');
+      return;
     }
 
     let parsedLiveDur = null;
@@ -10219,27 +11059,64 @@ window.APP = {
     const now = Date.now();
     const payload = {
       title,
-      desc: ($('#tfDesc').value || '').trim(),
+      desc,
       catId: taskFormState.catId || 0,
       actType: taskFormState.actType || 'study',
-      testCount: parseInt(en($('#tfTests').value), 10) || 0,
+      testCount,
       mode: taskFormState.mode,
-      from: re.test(from) ? from : '15:00',
-      to: re.test(to) ? to : '16:00',
+      from: fromParsed.ok ? fromParsed.normalized : '15:00',
+      to: toParsed.ok ? toParsed.normalized : '16:00',
       repeatWeekly: !!($('#tfRep') && $('#tfRep').checked),
       excludeFromStats: !!($('#tfExcludeStats') && $('#tfExcludeStats').checked),
       excludeFromStudyTime: !!($('#tfExcludeStudyTime') && $('#tfExcludeStudyTime').checked),
       updatedAt: now
     };
 
+    const prevTasksSnap = JSON.stringify(DB.tasks);
+    const prevSessionsSnap = JSON.stringify(DB.sessions);
+    const prevStopsSnap = JSON.stringify((DB.meta && DB.meta.taskSeriesStops) || {});
     if (editId) {
-      const t = DB.tasks.find(x => x.id === editId);
+      const t = DB.tasks.find(x => x && String(x.id) === String(editId));
       if (t) {
+        const wasRecurring = isRecurringDayTask(t);
+        const seriesStopKey = wasRecurring ? getTaskSeriesStopKey(t) : '';
+        const anchorDate = wasRecurring ? normalizeDateKeyStr(t.date) : '';
+        const prevRepeatWeekly = !!t.repeatWeekly;
+
         Object.assign(t, payload);
-        if (taskFormState.mode === 'live' && parsedLiveDur && !isTaskTimerRunning(editId)) {
+        if (taskFormState.mode === 'live' && parsedLiveDur && !isTaskTimerRunning(t.id)) {
           const isUnchangedText = parsedLiveDur.clean === taskFormState.initialDurRaw;
           if (!isUnchangedText || parsedLiveDur.sec !== taskFormState.initialDurSec) {
             reconcileTaskStudyDuration(t, parsedLiveDur.sec, now);
+          }
+        }
+
+        // Propagate schedule edits ONLY to future occurrences of this same independent weekday series.
+        // Past occurrences (< anchorDate), other weekday series, completion states (done/doneDay),
+        // study duration (spent/spentUpdatedAt), IDs, dates, srcId, and timer sessions remain untouched.
+        if (wasRecurring && seriesStopKey && anchorDate) {
+          DB.tasks.forEach(x => {
+            if (!x || String(x.id) === String(t.id) || x.kind !== 'day') return;
+            if (!isValidDateKeyStr(x.date) || x.date <= anchorDate) return;
+            if (getTaskSeriesStopKey(x) !== seriesStopKey) return;
+            x.title = payload.title;
+            x.desc = payload.desc;
+            x.catId = payload.catId;
+            x.actType = payload.actType;
+            x.testCount = payload.testCount;
+            x.mode = payload.mode;
+            x.from = payload.from;
+            x.to = payload.to;
+            x.repeatWeekly = payload.repeatWeekly;
+            x.excludeFromStats = payload.excludeFromStats;
+            x.excludeFromStudyTime = payload.excludeFromStudyTime;
+            x.updatedAt = now;
+          });
+          if (!prevRepeatWeekly && payload.repeatWeekly && DB.meta && isPlainObject(DB.meta.taskSeriesStops)) {
+            const st = DB.meta.taskSeriesStops[seriesStopKey];
+            if (st && normalizeDateKeyStr(st.cutoffDate) >= anchorDate) {
+              delete DB.meta.taskSeriesStops[seriesStopKey];
+            }
           }
         }
       }
@@ -10264,21 +11141,53 @@ window.APP = {
       });
     }
 
+    if (!saveDB()) {
+      // Roll back in-memory task/session/stop mutations when persistence fails
+      try { DB.tasks = JSON.parse(prevTasksSnap); } catch(e) {}
+      try { DB.sessions = JSON.parse(prevSessionsSnap); } catch(e) {}
+      try { if (DB.meta) DB.meta.taskSeriesStops = JSON.parse(prevStopsSnap); } catch(e) {}
+      return false;
+    }
     delete DB.meta.drafts.task;
+    flushDB();
     closeModal();
-    saveDB();
     NB.syncWidget();
     renderAll(true);
     COMMUNITY.scheduleAutoSync();
     toast('برنامه ذخیره شد ✓', 'ok');
+    return true;
   },
   deleteSingleTask(id) {
-    if (DB.focus && DB.focus.taskId === id) stopFocusSession();
-    DB.tasks = DB.tasks.filter(x => x.id !== id);
+    const target = DB.tasks.find(x => x && String(x.id) === String(id));
+    if (!target) {
+      closeModal();
+      return;
+    }
+    const now = Date.now();
+    const isRecurring = isRecurringDayTask(target);
+    const stopKey = isRecurring ? getTaskSeriesStopKey(target) : '';
+    const cutoffDate = isRecurring ? normalizeDateKeyStr(target.date) : '';
+
+    // Delete ONLY the selected occurrence and future occurrences of this same independent weekday series.
+    // Past occurrences (< cutoffDate), other weekday series, and timer sessions remain untouched.
+    const toDelete = (isRecurring && stopKey && cutoffDate)
+      ? DB.tasks.filter(x => x && x.kind === 'day' && isValidDateKeyStr(x.date) && x.date >= cutoffDate && getTaskSeriesStopKey(x) === stopKey)
+      : [target];
+
+    const deleteIdSet = new Set(toDelete.map(x => String(x.id)));
+    if (DB.focus && DB.focus.taskId !== undefined && DB.focus.taskId !== null && deleteIdSet.has(String(DB.focus.taskId))) {
+      stopFocusSession();
+    }
+    toDelete.forEach(x => recordTaskDeletion(x.id, now));
+    if (isRecurring && stopKey && cutoffDate) {
+      recordTaskSeriesStop(stopKey, cutoffDate, now);
+    }
+    DB.tasks = DB.tasks.filter(x => !x || !deleteIdSet.has(String(x.id)));
     closeModal();
     saveDB();
     renderAll(true);
-    toast('برنامه حذف شد', '');
+    COMMUNITY.scheduleAutoSync();
+    toast(toDelete.length > 1 ? `این مورد و ${fa(toDelete.length - 1)} تکرار آینده آن حذف شدند` : 'برنامه حذف شد', '');
   },
 
   // Exam Setup & Flow
@@ -10286,51 +11195,98 @@ window.APP = {
   setExamCat(id) { DB.activeExam.catId = id; saveDB(); renderAll(true); },
   onRangeChange(which, val) {
     const ex = DB.activeExam;
-    const sEl = $('#exStartIn'), eEl = $('#exEndIn'), cEl = $('#exCountIn'), msg = $('#exRangeMsg'), bdg = $('#exCountBadge');
-    const a = parseInt(en(sEl.value), 10);
-    if (isNaN(a) || a < 0) { if (msg) msg.textContent = ''; return; }
-    ex.startNum = a;
+    const sEl = $('#exStartIn'), eEl = $('#exEndIn'), cEl = $('#exCountIn'), msg = $('#exRangeMsg'), bdg = $('#exCountBadge'), cMsg = $('#exCountMsg');
+    if (!sEl || !eEl) return;
+    const sParsed = parseStrictNonNegInt(sEl.value);
+    if (!sParsed.ok || sParsed.value < EXAM_MIN_START_NUM || sParsed.value > EXAM_MAX_START_NUM) {
+      if (msg) {
+        msg.style.color = 'var(--bad-text)';
+        msg.textContent = sParsed.overflow
+          ? `⚠ شماره تست شروع بیش از حد بزرگ است (حداکثر ${fa(formatIntNoSci(EXAM_MAX_START_NUM))})`
+          : `⚠ شماره تست شروع باید عدد صحیح بین ${fa(EXAM_MIN_START_NUM)} تا ${fa(formatIntNoSci(EXAM_MAX_START_NUM))} باشد`;
+      }
+      return;
+    }
+    const a = sParsed.value;
     if (which === 'start') {
+      ex.startNum = a;
       const end = a + ex.count - 1;
-      eEl.value = end;
-      if (msg) { msg.style.color = 'var(--accent)'; msg.textContent = `${fa(ex.count)} تست: از شماره ${fa(a)} تا ${fa(end)}`; }
+      eEl.value = formatIntNoSci(end);
+      if (msg) { msg.style.color = 'var(--accent)'; msg.textContent = `${fa(ex.count)} تست: از شماره ${fa(formatIntNoSci(a))} تا ${fa(formatIntNoSci(end))}`; }
+      if (cMsg) { cMsg.style.display = 'none'; cMsg.textContent = ''; }
     } else {
-      const b = parseInt(en(eEl.value), 10);
-      if (isNaN(b)) return;
-      if (b < a || (b - a + 1) > 500) {
-        if (msg) { msg.style.color = 'var(--bad)'; msg.textContent = b < a ? '⚠ شماره تست آخر باید بزرگ‌تر یا مساوی اول باشد' : '⚠ حداکثر ۵۰۰ تست مجاز است'; }
+      const eParsed = parseStrictNonNegInt(eEl.value);
+      if (!eParsed.ok || eParsed.value < EXAM_MIN_START_NUM || eParsed.value > EXAM_MAX_START_NUM + EXAM_MAX_COUNT) {
+        if (msg) {
+          msg.style.color = 'var(--bad-text)';
+          msg.textContent = eParsed.overflow
+            ? `⚠ شماره تست پایان بیش از حد بزرگ است`
+            : '⚠ شماره تست پایان باید یک عدد صحیح معتبر باشد';
+        }
         return;
       }
+      const b = eParsed.value;
+      if (b < a || (b - a + 1) > EXAM_MAX_COUNT) {
+        if (msg) { msg.style.color = 'var(--bad-text)'; msg.textContent = b < a ? '⚠ شماره تست آخر باید بزرگ‌تر یا مساوی اول باشد' : `⚠ حداکثر ${fa(EXAM_MAX_COUNT)} تست مجاز است`; }
+        return;
+      }
+      ex.startNum = a;
       ex.count = b - a + 1;
-      if (cEl) cEl.value = ex.count;
+      if (cEl) cEl.value = formatIntNoSci(ex.count);
       if (bdg) bdg.textContent = `${fa(ex.count)} سوال`;
-      if (msg) { msg.style.color = 'var(--accent)'; msg.textContent = `${fa(ex.count)} تست: از شماره ${fa(a)} تا ${fa(b)}`; }
+      if (cMsg) { cMsg.style.display = 'none'; cMsg.textContent = ''; }
+      if (msg) { msg.style.color = 'var(--accent)'; msg.textContent = `${fa(ex.count)} تست: از شماره ${fa(formatIntNoSci(a))} تا ${fa(formatIntNoSci(b))}`; }
     }
     saveDB();
   },
   onCountChange(val) {
-    const n = parseInt(en(val), 10);
-    if (isNaN(n) || n < 1 || n > 500) return;
+    const cMsg = $('#exCountMsg');
+    const parsed = parseStrictNonNegInt(val);
+    if (!parsed.ok || parsed.value < EXAM_MIN_COUNT || parsed.value > EXAM_MAX_COUNT) {
+      const errText = `⚠ تعداد تست‌ها باید عدد صحیح بین ${fa(EXAM_MIN_COUNT)} تا ${fa(EXAM_MAX_COUNT)} باشد.`;
+      if (cMsg) { cMsg.textContent = errText; cMsg.style.display = 'block'; }
+      return;
+    }
+    const n = parsed.value;
     const ex = DB.activeExam;
     ex.count = n;
     const end = ex.startNum + n - 1;
-    if ($('#exEndIn')) $('#exEndIn').value = end;
+    if (cMsg) { cMsg.style.display = 'none'; cMsg.textContent = ''; }
+    if ($('#exEndIn')) $('#exEndIn').value = formatIntNoSci(end);
     if ($('#exCountBadge')) $('#exCountBadge').textContent = `${fa(n)} سوال`;
-    if ($('#exRangeMsg')) { $('#exRangeMsg').style.color = 'var(--accent)'; $('#exRangeMsg').textContent = `${fa(n)} تست: از شماره ${fa(ex.startNum)} تا ${fa(end)}`; }
+    if ($('#exRangeMsg')) { $('#exRangeMsg').style.color = 'var(--accent)'; $('#exRangeMsg').textContent = `${fa(n)} تست: از شماره ${fa(formatIntNoSci(ex.startNum))} تا ${fa(formatIntNoSci(end))}`; }
     saveDB();
   },
   adjExamCount(d) {
-    DB.activeExam.count = Math.min(500, Math.max(1, (DB.activeExam.count || 30) + d));
+    DB.activeExam.count = Math.min(EXAM_MAX_COUNT, Math.max(EXAM_MIN_COUNT, (DB.activeExam.count || 30) + d));
     saveDB(); renderAll(true);
   },
-  setExamPreset(n) { DB.activeExam.count = n; saveDB(); renderAll(true); },
+  setExamPreset(n) {
+    const parsed = parseStrictNonNegInt(n);
+    if (!parsed.ok || parsed.value < EXAM_MIN_COUNT || parsed.value > EXAM_MAX_COUNT) {
+      toast(`تعداد تست‌ها باید بین ${fa(EXAM_MIN_COUNT)} تا ${fa(EXAM_MAX_COUNT)} باشد`, 'warn');
+      return;
+    }
+    DB.activeExam.count = parsed.value;
+    saveDB(); renderAll(true);
+  },
   setExamTimerMode(m) { DB.activeExam.timerMode = m; saveDB(); renderAll(true); },
   setExamMins(m, rerender=false) {
-    const v = Math.min(300, Math.max(1, parseInt(en(m), 10) || 45));
+    const msgEl = $('#exMinsMsg');
+    const parsed = parseStrictNonNegInt(m);
+    if (!parsed.ok || parsed.value < EXAM_MIN_MINS || parsed.value > EXAM_MAX_MINS) {
+      const errText = `⚠ مدت زمان آزمون باید عدد صحیح بین ${fa(EXAM_MIN_MINS)} تا ${fa(EXAM_MAX_MINS)} دقیقه باشد.`;
+      if (msgEl) { msgEl.textContent = errText; msgEl.style.display = 'block'; }
+      else toast(errText, 'warn');
+      return false;
+    }
+    const v = parsed.value;
+    if (msgEl) { msgEl.style.display = 'none'; msgEl.textContent = ''; }
     DB.activeExam.countdownMins = v;
     if (DB.activeExam.elapsedSec === 0) DB.activeExam.remainingSec = v * 60;
     saveDB();
     if (rerender) renderAll(true);
+    return true;
   },
   setExamNeg(v) {
     DB.activeExam.negMarking = !!v;
@@ -10339,15 +11295,48 @@ window.APP = {
   },
   startExam() {
     const ex = DB.activeExam;
+    const cIn = $('#exCountIn');
+    if (cIn) {
+      const cParsed = parseStrictNonNegInt(cIn.value);
+      if (!cParsed.ok || cParsed.value < EXAM_MIN_COUNT || cParsed.value > EXAM_MAX_COUNT) {
+        const msg = `تعداد تست‌ها باید عدد صحیح بین ${fa(EXAM_MIN_COUNT)} تا ${fa(EXAM_MAX_COUNT)} باشد`;
+        const cMsg = $('#exCountMsg');
+        if (cMsg) { cMsg.textContent = '⚠ ' + msg; cMsg.style.display = 'block'; }
+        toast(msg, 'warn');
+        return;
+      }
+      ex.count = cParsed.value;
+    }
     const sIn = $('#exStartIn'), eIn = $('#exEndIn');
     if (sIn && eIn) {
-      const a = parseInt(en(sIn.value), 10);
-      const b = parseInt(en(eIn.value), 10);
-      if (!isNaN(a) && a >= 0) ex.startNum = a;
-      if (!isNaN(a) && !isNaN(b)) {
-        if (b < a) { toast('شماره تست آخر باید از شماره اول بزرگ‌تر باشد', 'warn'); return; }
-        if (b - a + 1 > 500) { toast('حداکثر ۵۰۰ تست مجاز است', 'warn'); return; }
-        ex.count = b - a + 1;
+      const sParsed = parseStrictNonNegInt(sIn.value);
+      const eParsed = parseStrictNonNegInt(eIn.value);
+      if (!sParsed.ok || sParsed.value < EXAM_MIN_START_NUM || sParsed.value > EXAM_MAX_START_NUM) {
+        toast(`شماره تست شروع باید عدد صحیح بین ${fa(EXAM_MIN_START_NUM)} تا ${fa(formatIntNoSci(EXAM_MAX_START_NUM))} باشد`, 'warn');
+        return;
+      }
+      if (!eParsed.ok || eParsed.value < EXAM_MIN_START_NUM || eParsed.value > EXAM_MAX_START_NUM + EXAM_MAX_COUNT) {
+        toast('شماره تست پایان نامعتبر یا بیش از حد بزرگ است', 'warn');
+        return;
+      }
+      const a = sParsed.value, b = eParsed.value;
+      if (b < a) { toast('شماره تست آخر باید بزرگ‌تر یا مساوی شماره اول باشد', 'warn'); return; }
+      if (b - a + 1 > EXAM_MAX_COUNT) { toast(`حداکثر ${fa(EXAM_MAX_COUNT)} تست مجاز است`, 'warn'); return; }
+      ex.startNum = a;
+      ex.count = b - a + 1;
+    }
+    if (ex.timerMode === 'countdown') {
+      const mIn = $('#exMinsIn');
+      if (mIn) {
+        const mParsed = parseStrictNonNegInt(mIn.value);
+        if (!mParsed.ok || mParsed.value < EXAM_MIN_MINS || mParsed.value > EXAM_MAX_MINS) {
+          const msg = `مدت زمان آزمون باید عدد صحیح بین ${fa(EXAM_MIN_MINS)} تا ${fa(EXAM_MAX_MINS)} دقیقه باشد`;
+          const mMsg = $('#exMinsMsg');
+          if (mMsg) { mMsg.textContent = '⚠ ' + msg; mMsg.style.display = 'block'; }
+          toast(msg, 'warn');
+          return;
+        }
+        ex.countdownMins = mParsed.value;
       }
     }
     if (ex.elapsedSec === 0) ex.remainingSec = (ex.countdownMins || 45) * 60;
@@ -10479,24 +11468,34 @@ window.APP = {
     if (advance && q < ex.count) APP.focusKeyQ(q + 1, true);
   },
   applyBulkKey() {
-    const raw = en(($('#bulkKeyIn') || {}).value || '');
-    const digits = raw.match(/[0-4]/g);
-    if (!digits || !digits.length) { toast('اعداد معتبر ۱ تا ۴ (یا ۰ برای حذفی) وارد کن', 'warn'); return; }
     const ex = DB.activeExam;
-    const lim = Math.min(digits.length, ex.count);
-    for (let i = 0; i < lim; i++) {
-      const d = Number(digits[i]);
-      ex.key[i + 1] = d === 0 ? 'deleted' : d;
+    const raw = ($('#bulkKeyIn') || {}).value || '';
+    const msgEl = $('#bulkKeyMsg');
+    const result = parseBulkAnswerKey(raw, ex.count, ex.startNum);
+    if (!result.ok) {
+      if (msgEl) { msgEl.textContent = '⚠ ' + result.error; msgEl.style.display = 'block'; }
+      toast(result.error, 'warn');
+      return false;
     }
+    if (msgEl) { msgEl.style.display = 'none'; msgEl.textContent = ''; }
+    ex.key = { ...result.keyMap };
     saveDB();
     renderAll(true);
-    toast(`کلید ${fa(lim)} سوال اعمال شد ✓`, 'ok');
+    toast(`کلید ${fa(result.count)} سوال با موفقیت اعمال شد ✓`, 'ok');
+    return true;
   },
   gradeExam() {
     const ex = DB.activeExam;
-    let hasKey = false;
-    for (let q = 1; q <= ex.count; q++) if (ex.key[q] && ex.key[q] !== 'deleted') { hasKey = true; break; }
-    if (!hasKey) { toast('ابتدا حداقل کلید یک سوال را وارد کن', 'warn'); return; }
+    const m = calcExamMetrics(ex);
+    if (m.missingKey > 0) {
+      const sample = m.missingQuestions.slice(0, 6).map(q => examQNum(q)).join('، ') + (m.missingQuestions.length > 6 ? ' و ...' : '');
+      toast(`پاسخ‌نامه ناقص است: کلید ${fa(m.missingKey)} سوال ثبت نشده (مثلاً ${sample}). برای سوالات لغوشده «حذفی» را انتخاب کن.`, 'warn');
+      return false;
+    }
+    if (m.valid === 0) {
+      toast('همه سوالات حذفی علامت‌گذاری شده‌اند؛ حداقل یک سوال معتبر برای تصحیح لازم است.', 'warn');
+      return false;
+    }
     ex.completedAt = fmtJalali(Date.now(), { year:'numeric', month:'long', day:'numeric' });
     ex.stage = 'report';
     ex.reportFilter = 'all';
@@ -10504,6 +11503,7 @@ window.APP = {
     saveDB();
     renderAll(false);
     COMMUNITY.scheduleAutoSync();
+    return true;
   },
   setReportFilter(f) { DB.activeExam.reportFilter = f; saveDB(); renderAll(true); },
   retakeExam() {
@@ -10535,23 +11535,25 @@ window.APP = {
   printExamReport() {
     const ex = DB.activeExam;
     const m = calcExamMetrics(ex);
+    const hasScore = m.keyComplete && Number.isFinite(m.primaryPct);
     const cat = getCategory(ex.catId);
     $('#printRoot').innerHTML = `
       <div class="paper">
         <h2>📋 کارنامه تحلیلی آزمون — ${esc(examDisplayName())}</h2>
         <div style="color:#475569">${cat ? `درس: ${esc(cat.name)} • ` : ''}تاریخ: ${esc(ex.completedAt || 'امروز')}${ex.elapsedSec ? ` • زمان: ${fmtClock(ex.elapsedSec)}` : ''}</div>
+        ${!m.keyComplete ? `<div style="margin:10px 0;padding:8px 10px;border:1px solid #f59e0b;border-radius:8px;background:#fef3c7;color:#92400e;font-size:12px"><b>⚠ پاسخ‌نامه ناقص است:</b> کلید ${fa(m.missingKey)} سوال ثبت نشده؛ درصد نهایی محاسبه نشده است.</div>` : ''}
         <h4>نتیجه کلی</h4>
         <div class="pk-grid">
-          <div class="pk"><b>${fmtPct(m.primaryPct)}</b>درصد کل (${ex.negMarking ? 'با نمره منفی' : 'خام'})</div>
-          <div class="pk"><b>${fmtPct(m.rawPct)} / ${fmtPct(m.negPct)}</b>خام / با منفی</div>
-          <div class="pk"><b>${fa(m.correct)} صحیح • ${fa(m.wrong)} غلط</b>از ${fa(m.valid)} سوال معتبر</div>
+          <div class="pk"><b>${hasScore ? fmtPct(m.primaryPct) : '—'}</b>درصد کل (${ex.negMarking ? 'با نمره منفی' : 'خام'})</div>
+          <div class="pk"><b>${hasScore ? `${fmtPct(m.rawPct)} / ${fmtPct(m.negPct)}` : '—'}</b>خام / با منفی</div>
+          <div class="pk"><b>${fa(m.correct)} صحیح • ${fa(m.wrong)} غلط</b>از ${fa(m.valid)} سوال معتبر${m.missingKey ? ` (${fa(m.missingKey)} بدون کلید)` : ''}</div>
           <div class="pk"><b>${fa(m.blank)} نزده</b>${m.avgQSec ? `میانگین ${fa(m.avgQSec)} ثانیه/تست` : '—'}</div>
         </div>
         <h4>جزئیات پاسخ‌ها</h4>
         <div class="print-grid-3">
           ${m.items.map(it => `<div class="print-avoid" style="border:1px solid #cbd5e1;border-radius:10px;padding:6px 8px;font-size:11px">
-            <b>سوال ${examQNum(it.q)}:</b> ${it.status==='correct'?'صحیح ✓':it.status==='wrong'?'غلط ✗':it.status==='deleted'?'حذفی':'نزده'}
-            <br>شما: ${it.u?fa(it.u):'—'} | کلید: ${it.k&&it.k!=='deleted'?fa(it.k):'—'}
+            <b>سوال ${examQNum(it.q)}:</b> ${it.status==='correct'?'صحیح ✓':it.status==='wrong'?'غلط ✗':it.status==='deleted'?'حذفی':it.status==='missing_key'?'بدون کلید':'نزده'}
+            <br>شما: ${it.u?fa(it.u):'—'} | کلید: ${it.k&&it.k!=='deleted'?fa(it.k):it.k==='deleted'?'حذفی':'—'}
           </div>`).join('')}
         </div>
       </div>`;
@@ -11601,50 +12603,56 @@ window.APP = {
       const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
       if (!cleaned) {
         toast('فایل پشتیبان خالی است', 'err');
-        return;
+        return false;
       }
       const parsed = JSON.parse(cleaned);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        toast('ساختار فایل پشتیبان معتبر نیست', 'err');
-        return;
+      const check = validateBackupPayload(parsed);
+      if (!check.ok) {
+        toast(check.error || 'ساختار فایل پشتیبان معتبر نیست', 'err');
+        return false;
       }
 
-      let mode = '';
-      let preview = '';
-      if (parsed.db && typeof parsed.db === 'object') {
-        mode = 'v5_wrapped';
-        const d = parsed.db;
-        preview = `آزمون: ${fa((d.exams || []).length)} • کارها: ${fa((d.tasks || []).length)} • جلسات مطالعه: ${fa((d.sessions || []).length)} • فلش‌کارت: ${fa((d.cards || []).length)} • نکته‌ها: ${fa((d.notes || []).length)}`;
-      } else if (Array.isArray(parsed.exams) || Array.isArray(parsed.tasks) || Array.isArray(parsed.sessions) || Array.isArray(parsed.categories) || Array.isArray(parsed.notes) || (parsed.settings && typeof parsed.settings === 'object')) {
-        mode = 'v5_direct';
-        preview = `آزمون: ${fa((parsed.exams || []).length)} • کارها: ${fa((parsed.tasks || []).length)} • جلسات مطالعه: ${fa((parsed.sessions || []).length)} • فلش‌کارت: ${fa((parsed.cards || []).length)} • نکته‌ها: ${fa((parsed.notes || []).length)}`;
-      } else if (parsed.sts_pl_v1 || parsed.sts_hist_v1 || parsed.sts_cat_v1 || parsed.sts_m3_v1 || parsed.sts_set_v1 || parsed.smart_answer_sheet_pro_v1) {
-        mode = 'legacy';
-        preview = 'فایل پشتیبان نسخه قبلی شناسایی شد و به نسخه جدید تبدیل می‌شود.';
-      } else {
-        toast('این فایل مربوط به پشتیبان PAG Smart Sheet نیست', 'err');
-        return;
-      }
-
-      window._pendingImport = { mode, parsed };
+      const warnSuffix = check.skippedCount > 0
+        ? `\n⚠ ${fa(check.skippedCount)} رکورد ناقص یا خراب نادیده گرفته می‌شود و رکوردهای سالم حفظ می‌شوند.`
+        : '';
+      window._pendingImport = { mode: check.mode, parsed, targetDb: check.targetDb || null };
       confirmBox(
         'بازیابی فایل پشتیبان',
-        `اطلاعات فعلی برنامه با داده‌های فایل پشتیبان جایگزین می‌شوند.\n(${preview})\nادامه می‌دهید؟`,
+        `اطلاعات فعلی برنامه با داده‌های فایل پشتیبان جایگزین می‌شوند.\n(${check.preview})${warnSuffix}\nادامه می‌دهید؟`,
         async () => {
           const item = window._pendingImport;
           if (!item) return;
+          const prevDbSnapshot = JSON.stringify(DB);
+          let prevLocalRaw = null;
+          let prevNativeRaw = null;
+          try { prevLocalRaw = localStorage.getItem(DB_KEY); } catch(e) {}
+          try { prevNativeRaw = abCall('dbGet', DB_KEY); } catch(e) {}
           _isRestoringBackup = true;
           try {
             if (item.mode === 'v5_wrapped' || item.mode === 'v5_direct') {
-              const targetDb = item.mode === 'v5_wrapped' ? item.parsed.db : item.parsed;
-              const rawDb = JSON.stringify(targetDb);
-              abCall('dbPut', DB_KEY, rawDb);
-              try { localStorage.setItem(DB_KEY, rawDb); } catch(e) {}
+              const sanitizedDb = normalizeLoadedDB(item.targetDb, makeDefaultDB());
+              const rawDb = JSON.stringify(sanitizedDb);
+              JSON.parse(rawDb); // verify serializable round-trip before overwriting storage
+              const writeKvStrict = (key, val) => {
+                let nativeOk = false, localOk = false, lastErr = null;
+                if (AB && typeof AB.dbPut === 'function') {
+                  try { AB.dbPut(key, val); nativeOk = true; } catch(e) { lastErr = e; }
+                }
+                try { localStorage.setItem(key, val); localOk = true; } catch(e) { lastErr = e; }
+                if (!nativeOk && !localOk) {
+                  throw lastErr || new Error('storage write failed');
+                }
+                if (AB && typeof AB.dbPut === 'function' && !nativeOk) {
+                  throw lastErr || new Error('native bridge write failed');
+                }
+              };
+              writeKvStrict(DB_KEY, rawDb);
+              DB = sanitizedDb;
               // Restore bundled media blobs outside sts_v5_db safely
-              if (item.parsed.media && typeof item.parsed.media === 'object') {
+              if (item.parsed.media && isPlainObject(item.parsed.media)) {
                 const entries = Object.entries(item.parsed.media);
                 for (const [mid, blobObj] of entries) {
-                  if (!isValidMediaId(mid) || !blobObj || typeof blobObj !== 'object') continue;
+                  if (!isValidMediaId(mid) || !isPlainObject(blobObj)) continue;
                   const fullUrl = typeof blobObj.full === 'string' && blobObj.full.startsWith('data:image/') ? blobObj.full : '';
                   const thumbUrl = typeof blobObj.thumb === 'string' && blobObj.thumb.startsWith('data:image/') ? blobObj.thumb : '';
                   if (fullUrl) {
@@ -11660,15 +12668,18 @@ window.APP = {
             } else if (item.mode === 'legacy') {
               Object.keys(item.parsed).forEach(k => {
                 const v = typeof item.parsed[k] === 'string' ? item.parsed[k] : JSON.stringify(item.parsed[k]);
-                abCall('dbPut', k, v);
-                try { localStorage.setItem(k, v); } catch(e) {}
+                let wrote = false, lastErr = null;
+                if (AB && typeof AB.dbPut === 'function') {
+                  try { AB.dbPut(k, v); wrote = true; } catch(e) { lastErr = e; }
+                }
+                try { localStorage.setItem(k, v); wrote = true; } catch(e) { lastErr = e; }
+                if (!wrote) throw lastErr || new Error('legacy backup storage write failed');
               });
               abCall('dbRemove', DB_KEY);
               try { localStorage.removeItem(DB_KEY); } catch(e) {}
+              DB = loadDB();
             }
 
-            // Reload DB directly into memory so pagehide/onPause can never overwrite restored data
-            DB = loadDB();
             _isRestoringBackup = false;
             saveDB();
 
@@ -11684,15 +12695,25 @@ window.APP = {
             toast('فایل پشتیبان با موفقیت بازیابی شد ✓', 'ok');
             if (DB.profile && DB.profile.registered) COMMUNITY.scheduleAutoSync();
           } catch (err) {
+            // Roll back completely so a valid DB is never replaced by a failed import
+            try { DB = normalizeLoadedDB(JSON.parse(prevDbSnapshot), makeDefaultDB()); } catch(e) {}
+            try {
+              if (prevNativeRaw !== null && prevNativeRaw !== undefined) abCall('dbPut', DB_KEY, prevNativeRaw);
+            } catch(e) {}
+            try {
+              if (prevLocalRaw !== null && prevLocalRaw !== undefined) localStorage.setItem(DB_KEY, prevLocalRaw);
+            } catch(e) {}
             _isRestoringBackup = false;
-            toast('خطا در اعمال فایل پشتیبان', 'err');
+            toast('خطا در اعمال فایل پشتیبان؛ اطلاعات قبلی حفظ شد', 'err');
           }
         },
         'بله، بازیابی کن',
         false
       );
+      return true;
     } catch(e) {
       toast('فایل پشتیبان معتبر نیست (فرمت JSON خراب است)', 'err');
+      return false;
     }
   },
   checkAppUpdate() {
@@ -11894,18 +12915,24 @@ setTimeout(() => {
       replaceDB: newDb => {
         const def = makeDefaultDB();
         const p = newDb && typeof newDb === 'object' ? newDb : {};
+        const prevDbSnap = JSON.stringify(DB);
         _isRestoringBackup = true;
         try {
-          DB = normalizeLoadedDB(p, def);
-          const raw = JSON.stringify(DB);
-          abCall('dbPut', DB_KEY, raw);
-          try { localStorage.setItem(DB_KEY, raw); } catch(e) {}
+          const nextDb = normalizeLoadedDB(p, def);
+          const raw = JSON.stringify(nextDb);
+          JSON.parse(raw);
+          writeDbRawSafe(raw);
+          DB = nextDb;
+          _lastPersistedRaw = raw;
           buildThemeCSS();
           applyTheme(DB.settings.theme || DEFAULT_THEME_ID, { skipStamp: true, skipSave: true });
           applyBrand();
           NB.applyReminders();
           NB.syncTimer();
           NB.syncWidget();
+        } catch (err) {
+          try { DB = normalizeLoadedDB(JSON.parse(prevDbSnap), def); } catch(e) {}
+          throw err;
         } finally {
           _isRestoringBackup = false;
         }

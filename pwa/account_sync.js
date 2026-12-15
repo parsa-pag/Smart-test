@@ -269,6 +269,31 @@
     return Number(item.updatedAt || item.ts || item.createdTs || item.startTs || 0) || 0;
   }
 
+  var TASK_DELETIONS_MAX = 500;
+  var TASK_SERIES_STOPS_MAX = 300;
+  function normTaskDateKey(val) {
+    if (typeof val !== 'string') return '';
+    var m = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+  }
+  function taskWeekdayIdx(dateStr) {
+    var d = normTaskDateKey(dateStr);
+    if (!d) return -1;
+    var p = d.split('-');
+    var y = Number(p[0]), mo = Number(p[1]), da = Number(p[2]);
+    if (!y || !mo || !da) return -1;
+    return new Date(Date.UTC(y, mo - 1, da, 12, 0, 0)).getUTCDay();
+  }
+  function taskSeriesStopKey(t) {
+    if (!t || t.kind !== 'day') return '';
+    var src = (t.srcId !== undefined && t.srcId !== null && t.srcId !== '')
+      ? String(t.srcId)
+      : ((t.id !== undefined && t.id !== null && t.id !== '') ? String(t.id) : '');
+    var wd = taskWeekdayIdx(t.date);
+    if (!src || wd < 0) return '';
+    return src + '|' + wd;
+  }
+
   function mergeArrayById(localArr, remoteArr, resolveConflict) {
     var map = new Map();
     var order = [];
@@ -315,6 +340,9 @@
     }
     base.excludeFromStats = Boolean(base.excludeFromStats);
     base.excludeFromStudyTime = Boolean(base.excludeFromStudyTime);
+    if (base.srcId === undefined) {
+      base.srcId = a.srcId !== undefined ? a.srcId : (b.srcId !== undefined ? b.srcId : null);
+    }
     base.updatedAt = Math.max(tA, tB);
     return base;
   }
@@ -436,7 +464,66 @@
       cfKeys.slice(0, cfKeys.length - 500).forEach(function (k) { delete mergedCompletedFocus[k]; });
     }
 
-    var tasks = mergeArrayById(a.tasks, b.tasks, mergeTasks);
+    var mergedTaskDeletions = {};
+    [b.meta && b.meta.taskDeletions, a.meta && a.meta.taskDeletions].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var ts = Number(src[k] || 0);
+        if (k && Number.isFinite(ts) && ts > Number(mergedTaskDeletions[k] || 0)) {
+          mergedTaskDeletions[k] = ts;
+        }
+      });
+    });
+    var tdKeys = Object.keys(mergedTaskDeletions);
+    if (tdKeys.length > TASK_DELETIONS_MAX) {
+      tdKeys.sort(function (x, y) { return mergedTaskDeletions[x] - mergedTaskDeletions[y]; });
+      tdKeys.slice(0, tdKeys.length - TASK_DELETIONS_MAX).forEach(function (k) { delete mergedTaskDeletions[k]; });
+    }
+
+    var mergedTaskSeriesStops = {};
+    [b.meta && b.meta.taskSeriesStops, a.meta && a.meta.taskSeriesStops].forEach(function (src) {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (k) {
+        var item = src[k];
+        if (!k || !item || typeof item !== 'object') return;
+        var cutoff = normTaskDateKey(item.cutoffDate);
+        var delTs = Number(item.deletedAt || 0);
+        if (!cutoff || !Number.isFinite(delTs) || delTs <= 0) return;
+        var prev = mergedTaskSeriesStops[k];
+        if (!prev) {
+          mergedTaskSeriesStops[k] = { cutoffDate: cutoff, deletedAt: delTs };
+        } else {
+          mergedTaskSeriesStops[k] = {
+            cutoffDate: cutoff < prev.cutoffDate ? cutoff : prev.cutoffDate,
+            deletedAt: Math.max(delTs, prev.deletedAt)
+          };
+        }
+      });
+    });
+    var tssKeys = Object.keys(mergedTaskSeriesStops);
+    if (tssKeys.length > TASK_SERIES_STOPS_MAX) {
+      tssKeys.sort(function (x, y) { return mergedTaskSeriesStops[x].deletedAt - mergedTaskSeriesStops[y].deletedAt; });
+      tssKeys.slice(0, tssKeys.length - TASK_SERIES_STOPS_MAX).forEach(function (k) { delete mergedTaskSeriesStops[k]; });
+    }
+
+    var tasks = mergeArrayById(a.tasks, b.tasks, mergeTasks).filter(function (t) {
+      if (!t || typeof t !== 'object') return false;
+      var tid = (t.id !== undefined && t.id !== null && t.id !== '') ? String(t.id) : '';
+      var tEpoch = itemEpoch(t);
+      if (tid) {
+        var tDelTs = Number(mergedTaskDeletions[tid] || 0);
+        if (tDelTs > 0 && tEpoch <= tDelTs) return false;
+      }
+      var sKey = taskSeriesStopKey(t);
+      if (sKey && mergedTaskSeriesStops[sKey]) {
+        var stop = mergedTaskSeriesStops[sKey];
+        var tDate = normTaskDateKey(t.date);
+        if (tDate && tDate >= stop.cutoffDate && tEpoch <= stop.deletedAt) {
+          return false;
+        }
+      }
+      return true;
+    });
     var rawSessions = mergeArrayById(a.sessions, b.sessions, function (x, y) {
       var uX = Number(x.updatedAt || 0);
       var uY = Number(y.updatedAt || 0);
@@ -688,6 +775,12 @@
     }
     if (Object.keys(mergedCardDeletions).length > 0) {
       metaOut.cardDeletions = mergedCardDeletions;
+    }
+    if (Object.keys(mergedTaskDeletions).length > 0) {
+      metaOut.taskDeletions = mergedTaskDeletions;
+    }
+    if (Object.keys(mergedTaskSeriesStops).length > 0) {
+      metaOut.taskSeriesStops = mergedTaskSeriesStops;
     }
 
     return {
