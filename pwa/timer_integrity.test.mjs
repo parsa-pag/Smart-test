@@ -48,7 +48,8 @@ function createAppHarness(initialStorage = {}, options = {}) {
     appScript.slice(0, lastIifeIdx) +
     `\nwindow.__STS_TIMER_API = {
       APP, COMMUNITY, UI, DB, NATIVE, NB,
-      dateKey, addDays, fmtHMS, formatDurationLong,
+      dateKey, addDays, fmtHMS, formatDurationLong, fmtJalali,
+      splitIntervalByLocalDay, sumSecForDays, weekDays,
       allStudyEvents, liveFocusSec, activeTaskElapsedSec, dayStudySec, weekSummary,
       totalStudyAdjustmentsSec, grossTotalStudySec, netTotalStudySec, applyTotalStudyAdjustment,
       getTaskRecordedSessionSec, getTaskSessions, reconcileTaskStudyDuration, deduplicateSessions, normalizeStudyAdjustments,
@@ -140,15 +141,32 @@ function createAppHarness(initialStorage = {}, options = {}) {
     }
   };
 
+  const ackedIds = [];
+  let intervalCount = 0;
+  let globalTickFn = null;
   const ab = {
     dbGet: k => options.nativeDbGet ? options.nativeDbGet(k) : (storageMap.has(k) ? storageMap.get(k) : null),
-    dbPut: (k, v) => { if (!options.nativeDbGet) storageMap.set(k, String(v)); },
+    dbPut: (k, v) => {
+      if (options.nativeDbPut) return options.nativeDbPut(k, v);
+      if (!options.nativeDbGet) storageMap.set(k, String(v));
+      return true;
+    },
     dbRemove: k => storageMap.delete(k),
     setSystemBars: () => {},
     pending() {
       const out = androidPendingEvents.splice(0, androidPendingEvents.length);
       return JSON.stringify(out);
     },
+    peekPending: options.useAckBridge ? () => JSON.stringify(androidPendingEvents.slice()) : undefined,
+    ackPending: options.useAckBridge ? (idsJson) => {
+      const ids = JSON.parse(idsJson || '[]');
+      ids.forEach(id => ackedIds.push(id));
+      for (let i = androidPendingEvents.length - 1; i >= 0; i--) {
+        if (androidPendingEvents[i] && ids.includes(androidPendingEvents[i].id)) {
+          androidPendingEvents.splice(i, 1);
+        }
+      }
+    } : undefined,
     timer(json) { syncedTimers.push(json ? JSON.parse(json) : null); },
     clearTimer() { syncedTimers.push(null); },
     cancelBreak() {},
@@ -162,11 +180,16 @@ function createAppHarness(initialStorage = {}, options = {}) {
     console,
     setTimeout: () => 1,
     clearTimeout: () => {},
-    setInterval: () => 1,
+    setInterval: (fn, ms) => {
+      intervalCount++;
+      if (ms === 1000) globalTickFn = fn;
+      return intervalCount;
+    },
     clearInterval: () => {},
     requestAnimationFrame: cb => { if (cb) cb(); },
     Math, JSON, Number, String, Boolean, Array, Object, Set, Map, RegExp, Intl, Error, Promise,
     Date: clock.FakeDate,
+    performance: options.performance || undefined,
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
     crypto: webcrypto,
     navigator: {},
@@ -178,7 +201,10 @@ function createAppHarness(initialStorage = {}, options = {}) {
     AndroidBridge: options.withAndroidBridge ? ab : undefined,
     localStorage: {
       getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
-      setItem: (k, v) => storageMap.set(k, String(v)),
+      setItem: (k, v) => {
+        if (options.localStorageSetItem) return options.localStorageSetItem(k, v, storageMap);
+        storageMap.set(k, String(v));
+      },
       removeItem: k => storageMap.delete(k),
       key: i => [...storageMap.keys()][i] || null,
       get length() { return storageMap.size; }
@@ -198,6 +224,9 @@ function createAppHarness(initialStorage = {}, options = {}) {
     storageMap,
     els,
     syncedTimers,
+    ackedIds,
+    getIntervalCount: () => intervalCount,
+    runGlobalTick: () => { if (globalTickFn) globalTickFn(); },
     doc,
     triggerVisibility(state) {
       doc.visibilityState = state;
@@ -1033,3 +1062,632 @@ test('30. readRawKV reconciles native SQLite and localStorage by meta.updatedAt'
   assert.equal(h3.api.readRawKV('sts_v5_db'), newerLocal);
 });
 
+/* ==================== PHASE 1C.2 RELIABILITY REGRESSION TESTS ==================== */
+
+test('31. Rapid repeated Start clicks keep a single session, single interval, and single sessionId', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const initialIntervals = h.getIntervalCount();
+
+  const r1 = h.api.startFocusSession(0);
+  const r2 = h.api.startFocusSession(0);
+  const r3 = h.api.startFocusSession(0);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, false);
+  assert.equal(r2.reason, 'already_running');
+  assert.equal(r3.ok, false);
+  assert.equal(h.api.getFocus().sessionId, r1.sessionId);
+  assert.equal(h.getIntervalCount(), initialIntervals);
+
+  clock.advanceMin(10);
+  const stop = h.api.stopFocusSession();
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 600);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().sessions[0].durationSec, 600);
+});
+
+test('32. Rapid repeated Stop and double Finish clicks finalize exactly once', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const s = h.api.startFocusSession(0);
+  clock.advanceMin(15);
+
+  const stops = [
+    h.api.stopFocusSession(clock.getNow()),
+    h.api.stopFocusSession(clock.getNow()),
+    h.api.stopFocusSession(clock.getNow())
+  ];
+  assert.equal(stops[0].ok, true);
+  assert.equal(stops[0].sec, 900);
+  assert.equal(stops[1].ok, false);
+  assert.equal(stops[1].reason, 'idle');
+  assert.equal(stops[2].ok, false);
+
+  const persisted = JSON.parse(h.storageMap.get('sts_v5_db'));
+  assert.equal(persisted.sessions.length, 1);
+  assert.equal(persisted.sessions[0].id, s.sessionId);
+  assert.equal(persisted.sessions[0].durationSec, 900);
+});
+
+test('33. Stop while paused records exact active duration and excludes paused time', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  h.api.startFocusSession(0);
+  clock.advanceMin(12);
+  const p = h.api.toggleFocusPause(clock.getNow());
+  assert.equal(p.ok, true);
+  assert.equal(p.state, 'paused');
+
+  // Sit paused for 45 minutes — must NEVER be counted
+  clock.advanceMin(45);
+  const stop = h.api.stopFocusSession(clock.getNow());
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 12 * 60);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().sessions[0].durationSec, 12 * 60);
+});
+
+test('34. Resume after pause and repeated pause/resume preserve exact cumulative elapsed duration', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  h.api.startFocusSession(0);
+  clock.advanceMin(10);
+
+  // Explicit targetState prevents double-pause
+  assert.equal(h.api.toggleFocusPause(clock.getNow(), { targetState: 'paused' }).ok, true);
+  const dblPause = h.api.toggleFocusPause(clock.getNow(), { targetState: 'paused' });
+  assert.equal(dblPause.ok, false);
+  assert.equal(dblPause.reason, 'invalid_transition');
+
+  clock.advanceMin(20); // paused
+  assert.equal(h.api.toggleFocusPause(clock.getNow(), { targetState: 'running' }).ok, true);
+  const dblResume = h.api.toggleFocusPause(clock.getNow(), { targetState: 'running' });
+  assert.equal(dblResume.ok, false);
+  assert.equal(dblResume.reason, 'invalid_transition');
+
+  clock.advanceMin(5);
+  const stop = h.api.stopFocusSession(clock.getNow());
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 15 * 60);
+  assert.equal(h.api.getDB().sessions.length, 1);
+});
+
+test('35. Restart during active session restores running state, sessionId, and exact duration', () => {
+  const clock = createClockHarness();
+  const h1 = createAppHarness({}, { clock });
+  const s = h1.api.startFocusSession(0);
+  clock.advanceMin(10);
+  h1.api.flushDB();
+  const saved = h1.storageMap.get('sts_v5_db');
+
+  // App closed for 15 more minutes while session active
+  clock.advanceMin(15);
+  const h2 = createAppHarness({ sts_v5_db: saved }, { clock });
+  assert.equal(h2.api.getFocus().phase, 'work');
+  assert.equal(h2.api.getFocus().state, 'running');
+  assert.equal(h2.api.getFocus().sessionId, s.sessionId);
+  assert.equal(Math.round(h2.api.activeTaskElapsedSec()), 25 * 60);
+
+  const stop = h2.api.stopFocusSession(clock.getNow());
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 25 * 60);
+  assert.equal(h2.api.getDB().sessions.length, 1);
+});
+
+test('36. Restart during paused session preserves paused state and does not count offline pause gap', () => {
+  const clock = createClockHarness();
+  const h1 = createAppHarness({}, { clock });
+  const s = h1.api.startFocusSession(0);
+  clock.advanceMin(8);
+  h1.api.toggleFocusPause(clock.getNow());
+  const saved = h1.storageMap.get('sts_v5_db');
+
+  clock.advanceMin(120); // 2 hours closed while paused
+  const h2 = createAppHarness({ sts_v5_db: saved }, { clock });
+  assert.equal(h2.api.getFocus().sessionId, s.sessionId);
+  assert.equal(h2.api.getFocus().isPaused, true);
+  assert.equal(h2.api.getFocus().state, 'paused');
+  assert.equal(Math.round(h2.api.activeTaskElapsedSec()), 8 * 60);
+
+  // Resume for 7 more minutes then stop
+  h2.api.toggleFocusPause(clock.getNow());
+  clock.advanceMin(7);
+  const stop = h2.api.stopFocusSession(clock.getNow());
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 15 * 60);
+  assert.equal(h2.api.getDB().sessions.length, 1);
+});
+
+test('37. Background/foreground transitions and delayed timer callback calculate exact duration without drift', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  h.api.UI.focusMode = 'pom';
+  h.api.getDB().settings.pomWork = 25;
+  h.api.getDB().settings.pomBreak = 5;
+  h.api.startFocusSession(0, { mode: 'pom' });
+
+  h.triggerVisibility('hidden');
+  // Delayed callback fires 40 minutes late (15 minutes past Pomodoro end)
+  clock.advanceMin(40);
+  h.triggerVisibility('visible');
+  h.runGlobalTick();
+
+  const db = h.api.getDB();
+  assert.equal(db.sessions.length, 1);
+  assert.equal(db.sessions[0].durationSec, 25 * 60);
+  assert.equal(db.focus.phase, 'break');
+});
+
+test('38. Backward system clock jump uses monotonic anchor so elapsed time never goes negative or freezes', () => {
+  const clock = createClockHarness();
+  let monoMs = 1000;
+  const fakePerf = { now: () => monoMs };
+  const h = createAppHarness({}, { clock, performance: fakePerf });
+
+  h.api.startFocusSession(0);
+  // 5 real minutes pass on both clocks
+  monoMs += 5 * 60 * 1000;
+  clock.advanceMin(5);
+  assert.equal(Math.round(h.api.activeTaskElapsedSec()), 5 * 60);
+
+  // System clock jumps backward by 10 minutes (now BEFORE startTs!)
+  clock.advanceMin(-10);
+  assert.equal(Math.round(h.api.activeTaskElapsedSec()), 5 * 60);
+
+  // 2 more monotonic minutes elapse while wall clock is still behind startTs
+  monoMs += 2 * 60 * 1000;
+  clock.advanceMin(2);
+  const stop = h.api.stopFocusSession(clock.getNow());
+  assert.equal(stop.ok, true);
+  assert.equal(stop.sec, 7 * 60);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().sessions[0].durationSec, 7 * 60);
+});
+
+test('39. Persistence failure on native dbPut returning false rolls back stopFocusSession safely without losing session', () => {
+  const clock = createClockHarness();
+  let failWrite = false;
+  const h = createAppHarness({}, {
+    clock,
+    withAndroidBridge: true,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+  const s = h.api.startFocusSession(0);
+  clock.advanceMin(20);
+
+  // Simulate rejected persistence write
+  failWrite = true;
+  const failedStop = h.api.stopFocusSession(clock.getNow());
+  assert.equal(failedStop.ok, false);
+  assert.equal(failedStop.reason, 'persist_failed');
+  // Session MUST stay active and NOT marked completed or silently dropped
+  assert.ok(h.api.getFocus() !== null);
+  assert.equal(h.api.getFocus().sessionId, s.sessionId);
+  assert.equal(h.api.getFocus().state, 'running');
+  assert.equal(h.api.getDB().sessions.length, 0);
+  assert.equal(Boolean(h.api.getDB().meta.completedFocusSessions && h.api.getDB().meta.completedFocusSessions[s.sessionId]), false);
+
+  // Once storage recovers, retrying Stop saves the session exactly once
+  failWrite = false;
+  const okStop = h.api.stopFocusSession(clock.getNow());
+  assert.equal(okStop.ok, true);
+  assert.equal(okStop.sec, 20 * 60);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getFocus(), null);
+});
+
+test('40. Persistence failure in PWA localStorage rolls back start, pause, and stop transitions safely', () => {
+  const clock = createClockHarness();
+  let failLocal = false;
+  const h = createAppHarness({}, {
+    clock,
+    localStorageSetItem: (k, v, map) => {
+      if (failLocal) throw new Error('QuotaExceededError');
+      map.set(k, String(v));
+    }
+  });
+
+  failLocal = true;
+  const badStart = h.api.startFocusSession(0);
+  assert.equal(badStart.ok, false);
+  assert.equal(badStart.reason, 'persist_failed');
+  assert.equal(h.api.getFocus(), null);
+
+  failLocal = false;
+  const s = h.api.startFocusSession(0);
+  clock.advanceMin(6);
+
+  failLocal = true;
+  const badPause = h.api.toggleFocusPause(clock.getNow());
+  assert.equal(badPause.ok, false);
+  assert.equal(badPause.reason, 'persist_failed');
+  assert.equal(h.api.getFocus().isPaused, false);
+  assert.equal(h.api.getFocus().sessionId, s.sessionId);
+});
+
+test('41. trimIdleFocus preserves real pause/resume gaps and rolls back if persistence fails', () => {
+  const clock = createClockHarness();
+  let failWrite = false;
+  const h = createAppHarness({}, {
+    clock,
+    withAndroidBridge: true,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+
+  const t0 = clock.getNow();
+  h.api.startFocusSession(0);
+  clock.advanceMin(30); // [t0, t0+30m]
+  h.api.toggleFocusPause(clock.getNow());
+  clock.advanceMin(60); // 60m real pause gap
+  h.api.toggleFocusPause(clock.getNow());
+  clock.advanceMin(180); // [t0+90m, t0+270m] -> total active 210m
+
+  // Trim to 120m (2h) while persistence fails first
+  failWrite = true;
+  const failRes = h.api.APP.trimIdleFocus(120 * 60);
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.reason, 'persist_failed');
+  assert.equal(h.api.getFocus().phase, 'work');
+  assert.equal(h.api.getFocus().isPaused, false);
+  assert.equal(h.api.getDB().sessions.length, 0);
+
+  // Now allow save and trim to 120m
+  failWrite = false;
+  const okRes = h.api.APP.trimIdleFocus(120 * 60);
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.sec, 120 * 60);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  const segs = h.api.getDB().sessions[0].segments;
+  assert.equal(segs.length, 2);
+  assert.equal(segs[0].startTs, t0);
+  assert.equal(segs[0].endTs, t0 + 30 * 60 * 1000);
+  assert.equal(segs[1].startTs, t0 + 90 * 60 * 1000);
+  assert.equal(segs[1].endTs, t0 + 180 * 60 * 1000);
+});
+
+test('42. Android peekPending/ackPending retains notification stop event when persistence fails and acks after success', () => {
+  const clock = createClockHarness();
+  let failWrite = true;
+  const pendingEvents = [];
+  const h = createAppHarness({}, {
+    clock,
+    withAndroidBridge: true,
+    useAckBridge: true,
+    pendingEvents,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+  failWrite = false;
+  const s = h.api.startFocusSession(0);
+  clock.advanceMin(15);
+
+  pendingEvents.push({ id: 'ev_101', a: 'stop', t: clock.getNow(), sid: s.sessionId });
+  failWrite = true;
+  h.api.NATIVE.poll();
+
+  // Event MUST remain queued and NOT acknowledged when persistence failed
+  assert.equal(pendingEvents.length, 1);
+  assert.equal(h.ackedIds.length, 0);
+  assert.equal(h.api.getFocus().sessionId, s.sessionId);
+  assert.equal(h.api.getDB().sessions.length, 0);
+
+  // Storage recovers -> retry poll commits once and acknowledges event
+  failWrite = false;
+  h.api.NATIVE.poll();
+  assert.equal(pendingEvents.length, 0);
+  assert.deepEqual(h.ackedIds, ['ev_101']);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().sessions[0].durationSec, 15 * 60);
+});
+
+test('43. Legacy string task IDs are preserved across lesson timer start, stop, stats, and auto-switch', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.categories.push({ id: 1, name: 'زیست', color: '#22c55e' });
+  db.tasks.push(
+    { id: 'task_str_a', title: 'فصل ۱ زیست', catId: 1, kind: 'day', date: localKey(clock.getNow()), mode: 'live', spent: 0, done: false },
+    { id: 'task_str_b', title: 'فصل ۲ زیست', catId: 1, kind: 'day', date: localKey(clock.getNow()), mode: 'live', spent: 0, done: false }
+  );
+  h.api.saveDB();
+
+  const s1 = h.api.startFocusSession('task_str_a');
+  assert.equal(s1.ok, true);
+  assert.equal(s1.taskId, 'task_str_a');
+  clock.advanceMin(10);
+
+  // Switch from A to B automatically finalizes A once and starts B cleanly
+  const s2 = h.api.startFocusSession('task_str_b', { autoSwitch: true });
+  assert.equal(s2.ok, true);
+  assert.equal(s2.taskId, 'task_str_b');
+  clock.advanceMin(20);
+  h.api.stopFocusSession(clock.getNow());
+
+  assert.equal(db.sessions.length, 2);
+  assert.equal(db.tasks.find(t => t.id === 'task_str_a').spent, 10 * 60);
+  assert.equal(db.tasks.find(t => t.id === 'task_str_b').spent, 20 * 60);
+  assert.equal(Math.round(h.api.netTotalStudySec()), 30 * 60);
+});
+
+test('44. Live focus appears consistently in weekSummary.byCat and renderStatsTab totals', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.categories.push({ id: 7, name: 'فیزیک', color: '#38bdf8' });
+  db.tasks.push({ id: 701, title: 'موج', catId: 7, kind: 'day', date: localKey(clock.getNow()), mode: 'live', spent: 0, done: false });
+  h.api.saveDB();
+
+  h.api.startFocusSession(701);
+  clock.advanceMin(15);
+
+  const ws = h.api.weekSummary(0);
+  assert.equal(Math.round(ws.totalSec), 15 * 60);
+  assert.equal(Math.round(ws.byCat[7] || 0), 15 * 60);
+  const statsHtml = h.api.renderStatsTab();
+  assert.ok(statsHtml.includes('فیزیک'));
+});
+
+test('45. SMART_MERGE prevents resurrecting a cleared break timer over a newer null-focus state', () => {
+  const sync = createAccountSyncHarness();
+  const localDb = {
+    tasks: [], exams: [], reviewItems: [], flashcards: [], sessions: [],
+    focus: null,
+    meta: { updatedAt: 9000 }
+  };
+  const remoteDb = {
+    tasks: [], exams: [], reviewItems: [], flashcards: [], sessions: [],
+    focus: { phase: 'break', state: 'idle', sessionId: '', startedAt: 5000, updatedAt: 5000, endAt: 8000 },
+    meta: { updatedAt: 5000 }
+  };
+  const merged = sync.mergeDb(localDb, remoteDb);
+  assert.equal(merged.focus, null);
+});
+
+/* ==================== PHASE 1C.3 CONSISTENCY & DATE INTEGRITY TESTS ==================== */
+
+test('46. Daily, weekly, monthly, and total totals stay consistent across sessions, non-overlapping time tasks, and normalized legacyLog keys', () => {
+  const now = new Date(2026, 5, 10, 15, 0, 0, 0).getTime(); // Wed 2026-06-10
+  const clock = createClockHarness(now);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  const today = localKey(now);
+  const yesterday = h.api.addDays(today, -1);
+
+  db.categories.push({ id: 1, name: 'شیمی', color: '#f59e0b' });
+  // Stopwatch session today (30m) + duplicate record that MUST be deduplicated
+  db.sessions.push(
+    { id: 'ses_c1', focusSessionId: 'fs_c1', startTs: now - 3600000, endTs: now - 1800000, durationSec: 1800, catId: 1, taskId: 10, mode: 'free', updatedAt: 100 },
+    { id: 'ses_c1_dup', focusSessionId: 'fs_c1', startTs: now - 3600000, endTs: now - 1800000, durationSec: 1800, catId: 1, taskId: 10, mode: 'free', updatedAt: 90 }
+  );
+  // Task 10 is mode:'time' but HAS a session -> MUST NOT double count
+  db.tasks.push({ id: 10, title: 'شیمی فصل ۱', catId: 1, kind: 'day', date: today, mode: 'time', from: '10:00', to: '11:00', done: true, doneDay: today, spent: 1800 });
+  // Task 11 is mode:'time' with NO session -> MUST count (45m = 2700s)
+  db.tasks.push({ id: 11, title: 'شیمی فصل ۲', catId: 1, kind: 'day', date: today, mode: 'time', from: '11:00', to: '11:45', done: true, doneDay: today, spent: 0 });
+  // Legacy log with unpadded date key '2026-6-9' -> MUST normalize to '2026-06-09' (1h = 3600s)
+  db.legacyLog = { '2026-6-9': 3600 };
+  h.api.saveDB();
+
+  assert.equal(Math.round(h.api.dayStudySec(today)), 1800 + 2700);
+  assert.equal(Math.round(h.api.dayStudySec(yesterday)), 3600);
+  const wd0 = h.api.weekDays(0);
+  assert.equal(Math.round(h.api.sumSecForDays(wd0)), 1800 + 2700 + 3600);
+  assert.equal(Math.round(h.api.weekSummary(0).totalSec), 1800 + 2700 + 3600);
+  const d30 = [...Array(30)].map((_, i) => h.api.addDays(today, i - 29));
+  assert.equal(Math.round(h.api.sumSecForDays(d30)), 1800 + 2700 + 3600);
+  assert.equal(Math.round(h.api.netTotalStudySec()), 1800 + 2700 + 3600);
+});
+
+test('47. Manual study-time subtraction rolls back cleanly on persistence failure and persists across restart', () => {
+  const clock = createClockHarness();
+  let failWrite = false;
+  const h1 = createAppHarness({}, {
+    clock,
+    withAndroidBridge: true,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h1.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+  const db = h1.api.getDB();
+  const now = clock.getNow();
+  db.sessions.push({ id: 'ses_adj_1', focusSessionId: 'ses_adj_1', startTs: now - 10800000, endTs: now, durationSec: 10800, catId: 0, taskId: 0, mode: 'free' });
+  h1.api.saveDB();
+
+  failWrite = true;
+  const failed = h1.api.applyTotalStudyAdjustment({ id: 'adj_fail_1', deductedSec: 3600, reason: 'تست خطا' });
+  assert.equal(failed.ok, false);
+  assert.equal(db.studyAdjustments.length, 0);
+  assert.equal(Math.round(h1.api.netTotalStudySec()), 10800);
+
+  failWrite = false;
+  const ok = h1.api.applyTotalStudyAdjustment({ id: 'adj_ok_1', deductedSec: 3600, reason: 'اصلاح' });
+  assert.equal(ok.ok, true);
+  assert.equal(Math.round(h1.api.netTotalStudySec()), 7200);
+  assert.equal(db.sessions[0].durationSec, 10800); // lesson/session untouched
+
+  // Simulate full restart
+  const saved = h1.storageMap.get('sts_v5_db');
+  const h2 = createAppHarness({ sts_v5_db: saved }, { clock });
+  assert.equal(Math.round(h2.api.netTotalStudySec()), 7200);
+  assert.equal(Math.round(h2.api.totalStudyAdjustmentsSec()), 3600);
+  assert.equal(h2.api.getDB().sessions[0].durationSec, 10800);
+});
+
+test('48. Manual subtraction button keeps exact Persian label and never produces negative totals', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  const now = clock.getNow();
+  db.sessions.push({ id: 'ses_lbl_1', focusSessionId: 'ses_lbl_1', startTs: now - 1800000, endTs: now, durationSec: 1800, catId: 0, taskId: 0, mode: 'free' });
+  h.api.saveDB();
+
+  const html = h.api.renderTodayTab();
+  assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
+  assert.equal((html.match(/data-testid="quick_total_adjust_btn"/g) || []).length, 1);
+
+  const over = h.api.applyTotalStudyAdjustment({ id: 'adj_over', deductedSec: 3600 });
+  assert.equal(over.ok, false);
+  assert.equal(Math.round(h.api.netTotalStudySec()), 1800);
+});
+
+test('49. Midnight crossing across month and year boundaries uses local dates without UTC shift', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+
+  // Month boundary: 2026-06-30 23:45 -> 2026-07-01 00:25 (40m)
+  const juneStart = new Date(2026, 5, 30, 23, 45, 0, 0).getTime();
+  const juneParts = h.api.splitIntervalByLocalDay(juneStart, 40 * 60);
+  assert.equal(juneParts.length, 2);
+  assert.equal(juneParts[0].d, '2026-06-30');
+  assert.equal(Math.round(juneParts[0].sec), 15 * 60);
+  assert.equal(juneParts[1].d, '2026-07-01');
+  assert.equal(Math.round(juneParts[1].sec), 25 * 60);
+
+  // Year boundary: 2026-12-31 23:50 -> 2027-01-01 00:20 (30m)
+  const yearStart = new Date(2026, 11, 31, 23, 50, 0, 0).getTime();
+  const yearParts = h.api.splitIntervalByLocalDay(yearStart, 30 * 60);
+  assert.equal(yearParts.length, 2);
+  assert.equal(yearParts[0].d, '2026-12-31');
+  assert.equal(Math.round(yearParts[0].sec), 10 * 60);
+  assert.equal(yearParts[1].d, '2027-01-01');
+  assert.equal(Math.round(yearParts[1].sec), 20 * 60);
+  assert.equal(h.api.addDays('2026-12-31', 1), '2027-01-01');
+  assert.ok(h.api.fmtJalali('2027-01-01').length > 0);
+});
+
+test('50. Global free-study and individual task sessions stay distinct without double counting', () => {
+  const clock = createClockHarness();
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.categories.push({ id: 3, name: 'ریاضی', color: '#3b82f6' });
+  db.tasks.push({ id: 301, title: 'انتگرال', catId: 3, kind: 'day', date: localKey(clock.getNow()), mode: 'live', spent: 0, done: false });
+  h.api.saveDB();
+
+  // 15m free study
+  h.api.startFocusSession(0);
+  clock.advanceMin(15);
+  h.api.stopFocusSession(clock.getNow());
+
+  // 25m individual task study
+  h.api.startFocusSession(301);
+  clock.advanceMin(25);
+  h.api.stopFocusSession(clock.getNow());
+
+  assert.equal(db.sessions.length, 2);
+  assert.equal(db.tasks[0].spent, 25 * 60);
+  assert.equal(Math.round(h.api.dayStudySec(localKey(clock.getNow()))), 40 * 60);
+  assert.equal(Math.round(h.api.netTotalStudySec()), 40 * 60);
+});
+
+test('51. COMMUNITY.buildMySnapshot reflects single-instant net total, daily7, week, and subject breakdown consistently', () => {
+  const now = new Date(2026, 5, 10, 23, 50, 0, 0).getTime();
+  const clock = createClockHarness(now);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.profile = { registered: true, userId: 'u_test_1', displayName: 'پارسا', avatar: '🎓', isPrivate: false };
+  db.categories.push({ id: 5, name: 'ادبیات', color: '#a855f7' });
+  db.sessions.push({
+    id: 'ses_comm_1', focusSessionId: 'ses_comm_1',
+    startTs: now - 7200 * 1000, endTs: now - 3600 * 1000,
+    durationSec: 3600, catId: 5, taskId: 0, mode: 'free'
+  });
+  h.api.applyTotalStudyAdjustment({ id: 'adj_comm_1', deductedSec: 600, ts: now });
+
+  // Active 20m session crossing midnight into next day
+  h.api.startFocusSession(0);
+  clock.advanceMin(20); // 2026-06-11 00:10
+
+  const snap = h.api.COMMUNITY.buildMySnapshot();
+  assert.equal(snap.stats.totalStudySec, 3600 - 600 + 1200);
+  assert.equal(snap.stats.todayStudySec, 600); // only 00:00 -> 00:10 on new day
+  const dailyToday = snap.studyStyle.daily7.find(d => d.d === '2026-06-11');
+  assert.ok(dailyToday);
+  assert.equal(dailyToday.sec, 600);
+});
+
+test('52. SMART_MERGE preserves legacyLog max, unique studyAdjustments, and deduplicated sessions across devices', () => {
+  const sync = createAccountSyncHarness();
+  const localDb = {
+    tasks: [], exams: [], reviewItems: [], flashcards: [],
+    sessions: [{ id: 's1', focusSessionId: 'fs_1', startTs: 1000, endTs: 2800000, durationSec: 1800, catId: 1, taskId: 0, updatedAt: 10 }],
+    studyAdjustments: [{ id: 'adj_1', deductedSec: 600, ts: 1000 }],
+    legacyLog: { '2026-05-01': 1200, '2026-05-02': 3000 },
+    meta: { updatedAt: 2000 }
+  };
+  const remoteDb = {
+    tasks: [], exams: [], reviewItems: [], flashcards: [],
+    sessions: [{ id: 's1_copy', focusSessionId: 'fs_1', startTs: 1000, endTs: 2800000, durationSec: 1800, catId: 1, taskId: 0, updatedAt: 12 }],
+    studyAdjustments: [
+      { id: 'adj_1', deductedSec: 600, ts: 1000 },
+      { id: 'adj_2', deductedSec: 300, ts: 2000 }
+    ],
+    legacyLog: { '2026-05-01': 2400, '2026-05-03': 900 },
+    meta: { updatedAt: 2500 }
+  };
+  const merged = sync.mergeDb(localDb, remoteDb);
+  assert.equal(merged.sessions.length, 1);
+  assert.equal(merged.studyAdjustments.length, 2);
+  assert.equal(merged.studyAdjustments.reduce((a, x) => a + x.deductedSec, 0), 900);
+  assert.equal(merged.legacyLog['2026-05-01'], 2400);
+  assert.equal(merged.legacyLog['2026-05-02'], 3000);
+  assert.equal(merged.legacyLog['2026-05-03'], 900);
+});
+
+test('53. Delayed Pomodoro with active monotonic clock clamps to f.endAt and NATIVE.poll retains brkend on persistence failure', () => {
+  const clock = createClockHarness();
+  let monoMs = 1000;
+  let failWrite = false;
+  const pendingEvents = [];
+  const h = createAppHarness({}, {
+    clock,
+    performance: { now: () => monoMs },
+    withAndroidBridge: true,
+    useAckBridge: true,
+    pendingEvents,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+  h.api.getDB().settings.pomWork = 25;
+  h.api.getDB().settings.pomBreak = 5;
+  h.api.startFocusSession(0, { mode: 'pom' });
+
+  // Both wall and monotonic clocks advance 40m (15m past 25m Pomodoro end)
+  monoMs += 40 * 60 * 1000;
+  clock.advanceMin(40);
+  h.runGlobalTick();
+
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().sessions[0].durationSec, 25 * 60);
+  assert.equal(h.api.getFocus().phase, 'break');
+
+  // Now simulate brkend arriving while persistence fails -> event MUST remain queued
+  pendingEvents.push({ id: 'ev_brk_1', a: 'brkend', t: clock.getNow() });
+  failWrite = true;
+  h.api.NATIVE.poll();
+  assert.equal(pendingEvents.length, 1);
+  assert.equal(h.ackedIds.length, 0);
+  assert.equal(h.api.getFocus().phase, 'break');
+
+  // Storage recovers -> retry transitions to breakDone and acks event
+  failWrite = false;
+  h.api.NATIVE.poll();
+  assert.equal(pendingEvents.length, 0);
+  assert.deepEqual(h.ackedIds, ['ev_brk_1']);
+  assert.equal(h.api.getFocus().phase, 'breakDone');
+});

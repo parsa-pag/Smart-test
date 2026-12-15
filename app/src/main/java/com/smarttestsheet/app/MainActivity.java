@@ -352,6 +352,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String peekPending() {
+            return NotificationHelper.peekPendingEvents(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void ackPending(String ackIdsJson) {
+            NotificationHelper.ackPendingEvents(MainActivity.this, ackIdsJson);
+        }
+
+        @JavascriptInterface
         public String dbGet(String key) {
             if (key == null || !SAFE_KV_KEY.matcher(key).matches()) return null;
             return db.getKv(key);
@@ -363,10 +373,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void dbPut(String key, String value) {
-            if (key == null || !SAFE_KV_KEY.matcher(key).matches() || value == null) return;
-            if (value.length() > MAX_KV_VALUE_BYTES) return;
-            db.putKv(key, value);
+        public boolean dbPut(String key, String value) {
+            if (key == null || !SAFE_KV_KEY.matcher(key).matches() || value == null) return false;
+            if (value.length() > MAX_KV_VALUE_BYTES) return false;
+            return db.putKv(key, value);
         }
 
         @JavascriptInterface

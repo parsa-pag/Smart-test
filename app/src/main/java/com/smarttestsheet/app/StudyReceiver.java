@@ -40,7 +40,10 @@ public class StudyReceiver extends BroadcastReceiver {
             case ACTION_TIMER_BREAK: {
                 int brkMin = intent.getIntExtra(EXTRA_BREAK_MIN, 5);
                 if (brkMin <= 0) brkMin = 5;
-                NotificationHelper.enqueuePendingEvent(context, "brk", now, brkMin, intent.getStringExtra(EXTRA_SESSION_ID));
+                String sid = intent.getStringExtra(EXTRA_SESSION_ID);
+                NotificationHelper.enqueuePendingEvent(context, "brk", now, brkMin, sid);
+                NotificationHelper.setNativeBreakSessionId(context, (sid != null && !sid.trim().isEmpty()) ? sid.trim() : "*");
+                NotificationHelper.cancelTimerAutoSync(context);
                 long breakEnd = now + brkMin * 60_000L;
                 try {
                     JSONObject payload = new JSONObject();

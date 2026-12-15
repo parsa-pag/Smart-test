@@ -342,19 +342,17 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         return obj.toString();
     }
 
-    public void putKv(final String key, final String value) {
-        if (key == null || value == null) return;
+    public boolean putKv(final String key, final String value) {
+        if (key == null || value == null) return false;
         ensureCacheLoaded();
 
         // Reject corrupt/truncated JSON writes to primary DB so good user data is never destroyed
         if (PRIMARY_DB_KEY.equals(key) && !isValidJsonObject(value)) {
-            return;
+            return false;
         }
 
-        String prev = kvCache.put(key, value);
-        if (PRIMARY_DB_KEY.equals(key)) {
-            kvCache.put(LAST_GOOD_DB_KEY, value);
-        }
+        boolean mirrorOk = false;
+        boolean sqliteOk = false;
 
         // Synchronous mirror to SharedPreferences + SQLite app_kv so data is NEVER lost on immediate app exit
         try {
@@ -362,7 +360,7 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             if (PRIMARY_DB_KEY.equals(key)) {
                 ed.putString(LAST_GOOD_DB_KEY, value);
             }
-            ed.commit();
+            mirrorOk = ed.commit();
         } catch (Exception ignored) {
         }
 
@@ -385,6 +383,7 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         db.insertWithOnConflict("app_kv", null, bcv, SQLiteDatabase.CONFLICT_REPLACE);
                     }
                     db.setTransactionSuccessful();
+                    sqliteOk = true;
                 } finally {
                     db.endTransaction();
                 }
@@ -392,7 +391,16 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             }
         }
 
-        if (value.equals(prev)) return;
+        if (!mirrorOk && !sqliteOk) {
+            return false;
+        }
+
+        String prev = kvCache.put(key, value);
+        if (PRIMARY_DB_KEY.equals(key)) {
+            kvCache.put(LAST_GOOD_DB_KEY, value);
+        }
+
+        if (value.equals(prev)) return true;
 
         if (PRIMARY_DB_KEY.equals(key)) {
             // Coalesce rapid successive writes into a single normalized SQLite update
@@ -423,6 +431,7 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 || "sts_pl_v1".equals(key) || "sts_m3_v1".equals(key)) {
             dbExecutor.execute(() -> syncNormalizedTable(key, value));
         }
+        return true;
     }
 
     public void removeKv(final String key) {

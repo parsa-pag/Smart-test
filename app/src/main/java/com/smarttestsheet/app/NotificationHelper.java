@@ -29,6 +29,8 @@ public final class NotificationHelper {
     private static final String PREFS_NAME = "sts_native_prefs";
     private static final String KEY_PENDING_EVENTS = "pending_events";
     private static final String KEY_DAILY_REMINDERS = "daily_reminders";
+    private static final String KEY_NATIVE_BREAK_SESSION = "native_break_session_id";
+    private static final String KEY_EVENT_SEQ = "pending_event_seq";
 
     private NotificationHelper() {}
 
@@ -121,6 +123,7 @@ public final class NotificationHelper {
                     .setContentIntent(openAppIntent(context));
 
             if ("w".equals(ph)) {
+                setNativeBreakSessionId(context, null);
                 if (end > 0L) {
                     builder.setContentTitle("پومودورو • " + title)
                             .setContentText("در حال تمرکز")
@@ -190,6 +193,7 @@ public final class NotificationHelper {
 
     public static void clearTimerNotification(Context context) {
         cancelTimerAutoSync(context);
+        setNativeBreakSessionId(context, null);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIF_TIMER_ID);
@@ -364,6 +368,27 @@ public final class NotificationHelper {
         enqueuePendingEvent(context, action, timeMillis, breakMinutes, null);
     }
 
+    public static synchronized void setNativeBreakSessionId(Context context, String sessionId) {
+        if (context == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String clean = sessionId != null ? sessionId.trim() : "";
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_NATIVE_BREAK_SESSION).apply();
+        } else {
+            prefs.edit().putString(KEY_NATIVE_BREAK_SESSION, clean).commit();
+        }
+    }
+
+    public static synchronized boolean isNativeBreakActiveForSession(Context context, String sessionId) {
+        if (context == null) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String marked = prefs.getString(KEY_NATIVE_BREAK_SESSION, "");
+        if (marked == null || marked.isEmpty()) return false;
+        if ("*".equals(marked)) return true;
+        if (sessionId == null || sessionId.trim().isEmpty()) return true;
+        return marked.equals(sessionId.trim());
+    }
+
     public static synchronized void enqueuePendingEvent(Context context, String action, long timeMillis, int breakMinutes, String sessionId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         try {
@@ -385,13 +410,49 @@ public final class NotificationHelper {
                 }
                 arr = filtered;
             }
+            long nextSeq = prefs.getLong(KEY_EVENT_SEQ, 0L) + 1L;
             JSONObject ev = new JSONObject();
+            ev.put("id", "ev_" + nextSeq);
             ev.put("a", action);
             ev.put("t", timeMillis);
             if (breakMinutes > 0) ev.put("m", breakMinutes);
             if (!cleanSid.isEmpty()) ev.put("sid", cleanSid);
             arr.put(ev);
-            prefs.edit().putString(KEY_PENDING_EVENTS, arr.toString()).apply();
+            prefs.edit()
+                    .putLong(KEY_EVENT_SEQ, nextSeq)
+                    .putString(KEY_PENDING_EVENTS, arr.toString())
+                    .commit();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static synchronized String peekPendingEvents(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_PENDING_EVENTS, "[]");
+    }
+
+    public static synchronized void ackPendingEvents(Context context, String ackIdsJson) {
+        if (context == null || ackIdsJson == null || ackIdsJson.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        try {
+            JSONArray ackArr = new JSONArray(ackIdsJson);
+            if (ackArr.length() == 0) return;
+            java.util.HashSet<String> ackSet = new java.util.HashSet<>();
+            for (int i = 0; i < ackArr.length(); i++) {
+                String id = ackArr.optString(i, "");
+                if (!id.isEmpty()) ackSet.add(id);
+            }
+            if (ackSet.isEmpty()) return;
+            JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_EVENTS, "[]"));
+            JSONArray remaining = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject ev = arr.optJSONObject(i);
+                if (ev == null) continue;
+                String id = ev.optString("id", "");
+                if (!id.isEmpty() && ackSet.contains(id)) continue;
+                remaining.put(ev);
+            }
+            prefs.edit().putString(KEY_PENDING_EVENTS, remaining.toString()).commit();
         } catch (Exception ignored) {
         }
     }
@@ -399,7 +460,7 @@ public final class NotificationHelper {
     public static synchronized String drainPendingEvents(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String out = prefs.getString(KEY_PENDING_EVENTS, "[]");
-        prefs.edit().putString(KEY_PENDING_EVENTS, "[]").apply();
+        prefs.edit().putString(KEY_PENDING_EVENTS, "[]").commit();
         return out;
     }
 }

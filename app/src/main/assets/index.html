@@ -3118,15 +3118,15 @@ function addDays(k, n) {
   const delta = Math.trunc(Number(n) || 0);
   return formatUtcNoonDateKey(Date.UTC(a[0], a[1] - 1, a[2] + delta, 12, 0, 0, 0));
 }
-function weekStartKey(offset=0) {
-  const now = new Date();
+function weekStartKey(offset=0, nowTs=undefined) {
+  const now = Number.isFinite(Number(nowTs)) && Number(nowTs) > 0 ? new Date(Number(nowTs)) : new Date();
   const y = now.getFullYear(), m = now.getMonth(), day = now.getDate();
   const daysFromSat = (now.getDay() + 1) % 7;
   const off = Math.trunc(Number(offset) || 0);
   return formatUtcNoonDateKey(Date.UTC(y, m, day - daysFromSat + off * 7, 12, 0, 0, 0));
 }
-function weekDays(offset=0) {
-  const s = weekStartKey(offset);
+function weekDays(offset=0, nowTs=undefined) {
+  const s = weekStartKey(offset, nowTs);
   return [0,1,2,3,4,5,6].map(i => addDays(s, i));
 }
 function fmtJalali(kOrTs, opts) {
@@ -3434,6 +3434,103 @@ const TIMER_TRANSITIONS = {
   completed: new Set(['idle', 'running'])
 };
 
+const _focusMonoAnchors = new Map();
+
+function timerMonoNow() {
+  try {
+    if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') {
+      const v = performance.now();
+      if (Number.isFinite(v)) return v;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function setFocusMonoAnchor(f, nowTs) {
+  if (!f || f.phase !== 'work' || f.isPaused || !f.sessionId) return;
+  const mono = timerMonoNow();
+  if (mono === null) return;
+  const segs = sanitizeSegments(f.segments);
+  const openSeg = segs.find(s => !s.endTs);
+  const segStartTs = openSeg ? openSeg.startTs : (Number(f.startedAt) || Number(nowTs) || Date.now());
+  _focusMonoAnchors.set(String(f.sessionId), { segStartTs, monoStart: mono });
+}
+
+function clearFocusMonoAnchor(sessionId) {
+  if (!sessionId) return;
+  _focusMonoAnchors.delete(String(sessionId));
+}
+
+function resolveOpenSegmentEndMs(f, segStartTs, nowTs, opts) {
+  const wallNow = Number.isFinite(Number(nowTs)) && Number(nowTs) > 0 ? Number(nowTs) : Date.now();
+  const wallDelta = wallNow - segStartTs;
+  if (opts && opts.explicitEndTs && wallDelta >= 0) {
+    return segStartTs + Math.max(0, wallDelta);
+  }
+  if (f && f.sessionId) {
+    const anchor = _focusMonoAnchors.get(String(f.sessionId));
+    const monoNow = timerMonoNow();
+    if (anchor && anchor.segStartTs === segStartTs && monoNow !== null && monoNow >= anchor.monoStart) {
+      const monoDelta = monoNow - anchor.monoStart;
+      // If system clock jumped backward (even slightly), trust monotonic elapsed time so timer never freezes or goes negative.
+      if (wallDelta < 0 || wallDelta < monoDelta - 2000) {
+        return segStartTs + Math.max(0, monoDelta);
+      }
+      // If wall clock is ahead by >2s (OS sleep/background suspend or explicit recovery timestamp), preserve real wall elapsed.
+      if (wallDelta > monoDelta + 2000) {
+        return segStartTs + Math.max(0, wallDelta);
+      }
+      return segStartTs + Math.max(0, monoDelta);
+    }
+  }
+  return segStartTs + Math.max(0, wallDelta);
+}
+
+function canTransitionTimerState(fromState, toState) {
+  const from = VALID_TIMER_STATES.has(fromState) ? fromState : 'idle';
+  const allowed = TIMER_TRANSITIONS[from];
+  return !!(allowed && allowed.has(toState));
+}
+
+function normTaskId(id) {
+  if (id === undefined || id === null || id === '' || id === 0 || id === '0') return 0;
+  if (typeof id === 'number') return Number.isFinite(id) && id > 0 ? id : 0;
+  const s = String(id).trim();
+  if (!s || s === '0') return 0;
+  return /^\d+$/.test(s) ? Number(s) : s;
+}
+
+function isSameTaskId(a, b) {
+  const na = normTaskId(a);
+  const nb = normTaskId(b);
+  if (!na || !nb) return false;
+  return String(na) === String(nb);
+}
+
+function cloneTimerStateSnapshot(taskId) {
+  const focusSnap = DB.focus ? JSON.parse(JSON.stringify(DB.focus)) : null;
+  const sessionsSnap = Array.isArray(DB.sessions) ? DB.sessions.slice() : [];
+  const completedSnap = (DB.meta && DB.meta.completedFocusSessions && typeof DB.meta.completedFocusSessions === 'object')
+    ? { ...DB.meta.completedFocusSessions }
+    : {};
+  const t = taskId ? (DB.tasks || []).find(x => x && isSameTaskId(x.id, taskId)) : null;
+  const taskSnap = t ? { task: t, spent: t.spent, spentUpdatedAt: t.spentUpdatedAt, updatedAt: t.updatedAt } : null;
+  return { focusSnap, sessionsSnap, completedSnap, taskSnap };
+}
+
+function restoreTimerStateSnapshot(snap) {
+  if (!snap) return;
+  DB.focus = snap.focusSnap;
+  DB.sessions = snap.sessionsSnap;
+  DB.meta = DB.meta || {};
+  DB.meta.completedFocusSessions = snap.completedSnap;
+  if (snap.taskSnap && snap.taskSnap.task) {
+    snap.taskSnap.task.spent = snap.taskSnap.spent;
+    snap.taskSnap.task.spentUpdatedAt = snap.taskSnap.spentUpdatedAt;
+    snap.taskSnap.task.updatedAt = snap.taskSnap.updatedAt;
+  }
+}
+
 function generateFocusSessionId(nowTs) {
   const ts = Number.isFinite(Number(nowTs)) ? Math.floor(Number(nowTs)) : Date.now();
   let rand = '';
@@ -3607,8 +3704,8 @@ function normalizeFocusState(rawFocus, completedMap, sessionsList) {
     phase,
     state,
     sessionId,
-    taskId: Number(rawFocus.taskId) || 0,
-    catId: Number(rawFocus.catId) || 0,
+    taskId: normTaskId(rawFocus.taskId),
+    catId: normTaskId(rawFocus.catId) || 0,
     isPom: !!rawFocus.isPom,
     startedAt: safeStartedAt,
     originStartedAt: Number(rawFocus.originStartedAt) > 0 ? Number(rawFocus.originStartedAt) : (segments[0] ? segments[0].startTs : safeStartedAt),
@@ -3620,7 +3717,7 @@ function normalizeFocusState(rawFocus, completedMap, sessionsList) {
   };
 }
 
-function getEffectiveFocusSegments(f, nowTs) {
+function getEffectiveFocusSegments(f, nowTs, opts) {
   if (!f || f.phase !== 'work') return [];
   const now = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
   const raw = sanitizeSegments(f.segments);
@@ -3640,7 +3737,8 @@ function getEffectiveFocusSegments(f, nowTs) {
   return out.map(seg => {
     if (seg.endTs > 0) return { startTs: seg.startTs, endTs: Math.max(seg.startTs, seg.endTs) };
     if (f.isPaused) return null;
-    return { startTs: seg.startTs, endTs: Math.max(seg.startTs, now) };
+    const effEnd = resolveOpenSegmentEndMs(f, seg.startTs, now, opts);
+    return { startTs: seg.startTs, endTs: Math.max(seg.startTs, effEnd) };
   }).filter(Boolean);
 }
 
@@ -5212,8 +5310,13 @@ function writeDbRawSafe(raw) {
   let lastErr = null;
   if (AB && typeof AB.dbPut === 'function') {
     try {
-      AB.dbPut(DB_KEY, raw);
-      nativeOk = true;
+      const res = AB.dbPut(DB_KEY, raw);
+      if (res === false) {
+        nativeOk = false;
+        lastErr = new Error('native dbPut rejected write');
+      } else {
+        nativeOk = true;
+      }
     } catch (e) {
       lastErr = e;
     }
@@ -5303,7 +5406,7 @@ const NB = {
       abCall('clearTimer');
       return;
     }
-    const t = f.taskId ? DB.tasks.find(x => x.id === f.taskId) : null;
+    const t = f.taskId ? DB.tasks.find(x => x && isSameTaskId(x.id, f.taskId)) : null;
     const startMs = f.phase === 'work'
       ? (Date.now() - Math.round(activeTaskElapsedSec() * 1000))
       : (f.startedAt || Date.now());
@@ -5425,12 +5528,12 @@ const COMMUNITY = {
       };
     }
 
-    const tk = dateKey();
+    const tk = dateKey(now);
     const evs = allStudyEvents();
-    const g = calcGamification();
-    const ws = weekSummary(0);
-    const liveSec = Math.round(liveFocusSec());
-    const todaySec = Math.round(dayStudySec(tk));
+    const g = calcGamification(now);
+    const ws = weekSummary(0, now);
+    const liveSec = Math.round(liveFocusSec(null, now));
+    const todaySec = Math.round(dayStudySec(tk, now));
     const rawStudying = !!(DB.focus && DB.focus.phase === 'work' && !DB.focus.isPaused);
     const activeFocusTask = (rawStudying && DB.focus.taskId) ? getTaskById(DB.focus.taskId) : null;
     const studyingNow = rawStudying && !isTaskExcludedFromStats(activeFocusTask);
@@ -5476,8 +5579,8 @@ const COMMUNITY = {
     });
     if (liveSec > 0 && DB.focus) {
       const activeCid = DB.focus.catId || 0;
-      const liveTodaySec = Math.round(liveFocusSec(tk));
-      const liveWeekSec = Math.round(ws.days.reduce((a, d) => a + liveFocusSec(d.key), 0));
+      const liveTodaySec = Math.round(liveFocusSec(tk, now));
+      const liveWeekSec = Math.round(ws.days.reduce((a, d) => a + liveFocusSec(d.key, now), 0));
       secByCat[activeCid] = (secByCat[activeCid] || 0) + liveSec;
       if (liveTodaySec > 0) todaySecByCat[activeCid] = (todaySecByCat[activeCid] || 0) + liveTodaySec;
       if (liveWeekSec > 0) weekSecByCat[activeCid] = (weekSecByCat[activeCid] || 0) + liveWeekSec;
@@ -5582,7 +5685,7 @@ const COMMUNITY = {
         weekStudySec: Math.round(Math.max(0, ws.totalSec)),
         todayStudySec: Math.max(0, Math.min(86400, todaySec)),
         dailyGoalHours: DB.settings.dailyGoalHours || 4,
-        streak: calcStreak(),
+        streak: calcStreak(now),
         level: g.level,
         xp: g.xp,
         examCount: scoredExams.length,
@@ -6718,7 +6821,7 @@ function allStudyEvents() {
     if (isSessionExcludedFromStudyTime(s)) return;
     const dur = Number(s.durationSec);
     if (!Number.isFinite(dur) || dur <= 0 || dur > TIMER_MAX_SESSION_SEC) return;
-    if (s.taskId) sessionTaskIds.add(Number(s.taskId));
+    if (s.taskId) sessionTaskIds.add(String(normTaskId(s.taskId)));
     const segs = Array.isArray(s.segments) ? sanitizeSegments(s.segments).filter(x => x.endTs > x.startTs) : [];
     if (segs.length > 0) {
       let segTotalSec = 0;
@@ -6748,7 +6851,7 @@ function allStudyEvents() {
     if (!t || typeof t !== 'object') return;
     if (isTaskTimeExcludedAnywhere(t)) return;
     // Prevent double-counting if stopwatch session(s) already recorded study time for this task
-    if (sessionTaskIds.has(Number(t.id))) return;
+    if (sessionTaskIds.has(String(normTaskId(t.id)))) return;
     if (t.done && t.mode === 'time' && t.doneDay) {
       const dur = taskDurSec(t);
       if (dur > 0) {
@@ -6758,7 +6861,8 @@ function allStudyEvents() {
   });
   Object.keys(DB.legacyLog || {}).forEach(k => {
     const val = Number(DB.legacyLog[k]);
-    if (Number.isFinite(val) && val > 0 && val <= 86400) out.push({ d: k, sec: val, catId: 0, hour: -1 });
+    const dk = normalizeDateKeyStr(k) || k;
+    if (Number.isFinite(val) && val > 0 && val <= 86400) out.push({ d: dk, sec: val, catId: 0, hour: -1 });
   });
   return out;
 }
@@ -6787,7 +6891,7 @@ function liveFocusSec(forDayKey = null, nowTs = undefined) {
       if (p.d === forDayKey) daySec += p.sec;
     });
   });
-  return daySec;
+  return Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, daySec));
 }
 function totalStudyAdjustmentsSec() {
   return normalizeStudyAdjustments(DB.studyAdjustments).reduce((sum, a) => sum + a.deductedSec, 0);
@@ -6826,8 +6930,12 @@ function applyTotalStudyAdjustment({ id, deductedSec, reason, ts }) {
     prevTotalSec,
     newTotalSec
   };
+  const prevAdjs = DB.studyAdjustments.slice();
   DB.studyAdjustments.push(entry);
-  saveDB();
+  if (!saveDB()) {
+    DB.studyAdjustments = prevAdjs;
+    return { ok: false, error: 'خطا در ذخیره‌سازی اصلاح! فضای حافظه را بررسی کن.' };
+  }
   COMMUNITY.scheduleAutoSync();
   return { ok: true, entry, prevTotalSec, newTotalSec };
 }
@@ -6835,24 +6943,25 @@ function sumSecForDays(keys) {
   const set = new Set(keys);
   return allStudyEvents().filter(e => set.has(e.d)).reduce((a, e) => a + e.sec, 0);
 }
-function dayStudySec(k) {
-  return sumSecForDays([k]) + liveFocusSec(k);
+function dayStudySec(k, nowTs) {
+  return sumSecForDays([k]) + liveFocusSec(k, nowTs);
 }
-function calcStreak() {
+function calcStreak(nowTsOpt) {
+  const nowTs = Number.isFinite(Number(nowTsOpt)) && Number(nowTsOpt) > 0 ? Number(nowTsOpt) : Date.now();
   const goalSec = (DB.settings.dailyGoalHours || 3) * 3600;
   const byDay = {};
   allStudyEvents().forEach(e => { byDay[e.d] = (byDay[e.d] || 0) + e.sec; });
-  let cur = dateKey();
-  if ((byDay[cur] || 0) + liveFocusSec(cur) < goalSec) cur = addDays(cur, -1);
+  let cur = dateKey(nowTs);
+  if ((byDay[cur] || 0) + liveFocusSec(cur, nowTs) < goalSec) cur = addDays(cur, -1);
   let streak = 0;
-  while ((byDay[cur] || 0) >= goalSec && streak < 999) {
+  while (((byDay[cur] || 0) + liveFocusSec(cur, nowTs)) >= goalSec && streak < 999) {
     streak++;
     cur = addDays(cur, -1);
   }
   return streak;
 }
-function calcGamification() {
-  const totalSec = netTotalStudySec();
+function calcGamification(nowTsOpt) {
+  const totalSec = netTotalStudySec(nowTsOpt);
   const doneTasks = getStatVisibleTasks(DB.tasks).filter(t => t.done).length;
   const examCount = DB.exams.length;
   const xp = Math.floor(totalSec / 600) + doneTasks * 10 + examCount * 25 + (DB.meta.rvDone || 0) * 6 + (DB.meta.fcDone || 0) * 3;
@@ -6949,25 +7058,42 @@ function ensureWeeklyRepeats() {
   }
   return added;
 }
-function weekSummary(offset) {
-  const ds = weekDays(offset);
+function weekSummary(offset, nowTsOpt) {
+  const nowTs = Number.isFinite(Number(nowTsOpt)) && Number(nowTsOpt) > 0 ? Number(nowTsOpt) : Date.now();
+  const ds = weekDays(offset, nowTs);
   const set = new Set(ds);
   const evs = allStudyEvents().filter(e => set.has(e.d));
-  const days = ds.map((k, i) => ({
-    key: k,
-    name: DAY_NAMES[i],
-    sec: evs.filter(e => e.d === k).reduce((a, e) => a + e.sec, 0) + liveFocusSec(k),
-    tasks: dayTasks(k)
-  }));
+  let liveWeekSec = 0;
+  const days = ds.map((k, i) => {
+    const liveDay = liveFocusSec(k, nowTs);
+    liveWeekSec += liveDay;
+    return {
+      key: k,
+      name: DAY_NAMES[i],
+      sec: evs.filter(e => e.d === k).reduce((a, e) => a + e.sec, 0) + liveDay,
+      tasks: dayTasks(k)
+    };
+  });
   const tasks = getStatVisibleTasks(weekAllTasks(offset));
   const doneCount = tasks.filter(t => t.done).length;
   const exams = DB.exams.filter(ex => set.has(dateKey(ex.ts)));
   const avgPct = exams.length ? exams.reduce((a, x) => a + x.percent, 0) / exams.length : null;
   const byCat = {};
   evs.forEach(e => { byCat[e.catId] = (byCat[e.catId] || 0) + e.sec; });
+  if (liveWeekSec > 0 && DB.focus && DB.focus.phase === 'work') {
+    const activeCid = DB.focus.catId || 0;
+    byCat[activeCid] = (byCat[activeCid] || 0) + liveWeekSec;
+  }
   const reasons = { k: 0, c: 0, t: 0 };
   exams.forEach(ex => Object.values(ex.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
-  const forestCount = deduplicateSessions(DB.sessions, (DB.meta && DB.meta.sessionDeletions) || {}).filter(s => set.has(dateKey(s.startTs)) && !isSessionExcludedFromStats(s) && !isSessionExcludedFromStudyTime(s) && Number(s.durationSec) >= 900).length;
+  const forestCount = deduplicateSessions(DB.sessions, (DB.meta && DB.meta.sessionDeletions) || {}).filter(s => {
+    if (!s || isSessionExcludedFromStats(s) || isSessionExcludedFromStudyTime(s) || Number(s.durationSec) < 900) return false;
+    const segs = Array.isArray(s.segments) ? sanitizeSegments(s.segments).filter(x => x.endTs > x.startTs) : [];
+    if (segs.length > 0) {
+      return segs.some(seg => splitIntervalByLocalDay(seg.startTs, (seg.endTs - seg.startTs) / 1000).some(p => set.has(p.d)));
+    }
+    return set.has(dateKey(s.startTs));
+  }).length;
   const totalSec = days.reduce((a, d) => a + d.sec, 0);
   return { ds, days, totalSec, tasks, doneCount, taskPct: calcCompletionPct(tasks), exams, avgPct, byCat, reasons, forestCount };
 }
@@ -7141,12 +7267,12 @@ function formatMinutesInputValue(sec) {
     : String(m).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 }
 function isTaskTimerRunning(taskId) {
-  return !!(taskId && DB.focus && DB.focus.phase === 'work' && DB.focus.taskId === taskId);
+  return !!(taskId && DB.focus && DB.focus.phase === 'work' && isSameTaskId(DB.focus.taskId, taskId));
 }
 function getTaskSessions(taskId) {
-  if (!taskId) return [];
+  if (!normTaskId(taskId)) return [];
   const deduped = deduplicateSessions(DB.sessions, (DB.meta && DB.meta.sessionDeletions) || {});
-  return deduped.filter(s => s && Number(s.taskId) === Number(taskId));
+  return deduped.filter(s => s && isSameTaskId(s.taskId, taskId));
 }
 function getTaskRecordedSessionSec(taskId) {
   return getTaskSessions(taskId).reduce((sum, s) => sum + Math.max(0, Number(s.durationSec) || 0), 0);
@@ -7304,7 +7430,7 @@ function logActiveFocusChunk(endTs, opts = {}) {
     return 0;
   }
 
-  const closedSegs = getEffectiveFocusSegments(f, now).map(seg => ({
+  const closedSegs = getEffectiveFocusSegments(f, now, opts).map(seg => ({
     startTs: seg.startTs,
     endTs: Math.max(seg.startTs, seg.endTs)
   }));
@@ -7321,6 +7447,7 @@ function logActiveFocusChunk(endTs, opts = {}) {
   if (elapsed >= TIMER_MIN_COMMIT_SEC) {
     const firstStart = closedSegs.length > 0 ? closedSegs[0].startTs : (Number(f.originStartedAt) || Number(f.startedAt) || now);
     const lastEnd = closedSegs.length > 0 ? closedSegs[closedSegs.length - 1].endTs : now;
+    const resolvedTaskId = normTaskId(f.taskId);
     const newSession = {
       id: sid,
       focusSessionId: sid,
@@ -7329,14 +7456,14 @@ function logActiveFocusChunk(endTs, opts = {}) {
       segments: closedSegs.length > 0 ? closedSegs : [{ startTs: firstStart, endTs: Math.max(firstStart, lastEnd) }],
       durationSec: elapsed,
       catId: Number(f.catId) || 0,
-      taskId: Number(f.taskId) || 0,
+      taskId: resolvedTaskId,
       mode: f.isPom ? 'pom' : 'free',
       updatedAt: now
     };
     DB.sessions.push(newSession);
     DB.sessions = deduplicateSessions(DB.sessions, DB.meta.sessionDeletions || {});
-    if (f.taskId) {
-      const t = DB.tasks.find(x => x && Number(x.id) === Number(f.taskId));
+    if (resolvedTaskId) {
+      const t = DB.tasks.find(x => x && isSameTaskId(x.id, resolvedTaskId));
       if (t) {
         // Reconcile strictly from deduplicated session ledger (prevents permanent drift)
         t.spent = getTaskRecordedSessionSec(t.id);
@@ -7351,14 +7478,14 @@ function logActiveFocusChunk(endTs, opts = {}) {
 
 function startFocusSession(taskId, opts = {}) {
   if (_timerTransitionInFlight) return { ok: false, reason: 'busy' };
-  const tid = Number(taskId) || 0;
+  const tid = normTaskId(taskId);
   const now = Number.isFinite(Number(opts.nowTs)) && Number(opts.nowTs) > 0 ? Number(opts.nowTs) : Date.now();
 
   if (DB.focus && DB.focus.phase === 'work') {
-    if (opts.autoSwitch && Number(DB.focus.taskId || 0) !== tid) {
+    if (opts.autoSwitch && !isSameTaskId(DB.focus.taskId, tid)) {
       const prevRes = stopFocusSession(now, { silent: true });
-      if (!prevRes || prevRes.reason === 'busy') return { ok: false, reason: 'busy' };
-    } else if (opts.autoSwitch && Number(DB.focus.taskId || 0) === tid) {
+      if (!prevRes || !prevRes.ok) return { ok: false, reason: (prevRes && prevRes.reason) || 'stop_failed' };
+    } else if (opts.autoSwitch && isSameTaskId(DB.focus.taskId, tid)) {
       return { ok: false, reason: 'already_running' };
     } else {
       toast('یک جلسه مطالعه در حال اجراست. ابتدا آن را متوقف کن.', 'warn');
@@ -7368,8 +7495,9 @@ function startFocusSession(taskId, opts = {}) {
 
   _timerTransitionInFlight = true;
   UI.timerBusy = true;
+  const snap = cloneTimerStateSnapshot(tid);
   try {
-    const task = tid ? DB.tasks.find(x => x && Number(x.id) === tid) : null;
+    const task = tid ? DB.tasks.find(x => x && isSameTaskId(x.id, tid)) : null;
     const isPom = (opts.mode ? opts.mode === 'pom' : UI.focusMode === 'pom');
     const prevCycle = (DB.focus && DB.focus.cycle) || 0;
     const sessionId = generateFocusSessionId(now);
@@ -7391,8 +7519,12 @@ function startFocusSession(taskId, opts = {}) {
       idleWarnSec: (DB.settings.idleHours || 3) * 3600,
       updatedAt: now
     };
+    if (!saveDB()) {
+      restoreTimerStateSnapshot(snap);
+      return { ok: false, reason: 'persist_failed' };
+    }
+    setFocusMonoAnchor(DB.focus, now);
     NB.cancelBreak();
-    saveDB();
     NB.syncTimer();
     NB.syncWidget();
     renderAll(true);
@@ -7407,12 +7539,21 @@ function startFocusSession(taskId, opts = {}) {
   }
 }
 
-function toggleFocusPause(atTs) {
+function toggleFocusPause(atTs, opts = {}) {
   if (_timerTransitionInFlight) return { ok: false, reason: 'busy' };
   const f = DB.focus;
   if (!f || f.phase !== 'work') return { ok: false, reason: 'not_running' };
+  const currentState = f.isPaused ? 'paused' : 'running';
+  const targetState = f.isPaused ? 'running' : 'paused';
+  if (opts && opts.targetState && opts.targetState !== targetState) {
+    return { ok: false, reason: 'invalid_transition', state: currentState };
+  }
+  if (!canTransitionTimerState(currentState, targetState)) {
+    return { ok: false, reason: 'invalid_transition', state: currentState };
+  }
   const now = Number.isFinite(Number(atTs)) && Number(atTs) > 0 ? Number(atTs) : Date.now();
   _timerTransitionInFlight = true;
+  const snap = cloneTimerStateSnapshot(f.taskId);
   try {
     const segs = sanitizeSegments(f.segments);
     if (!f.isPaused) {
@@ -7421,13 +7562,14 @@ function toggleFocusPause(atTs) {
       }
       const openIdx = segs.findIndex(s => !s.endTs);
       if (openIdx >= 0) {
-        segs[openIdx].endTs = Math.max(segs[openIdx].startTs, now);
+        segs[openIdx].endTs = Math.max(segs[openIdx].startTs, resolveOpenSegmentEndMs(f, segs[openIdx].startTs, now));
       } else {
         const st = Number(f.startedAt) || now;
-        segs.push({ startTs: st, endTs: Math.max(st, now) });
+        segs.push({ startTs: st, endTs: Math.max(st, resolveOpenSegmentEndMs(f, st, now)) });
       }
       f.segments = segs;
-      f.pausedElapsedSec = Math.max(0, segs.reduce((sum, s) => sum + Math.max(0, s.endTs - s.startTs), 0) / 1000);
+      const totalPausedSec = segs.reduce((sum, s) => sum + Math.max(0, s.endTs - s.startTs), 0) / 1000;
+      f.pausedElapsedSec = Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, totalPausedSec));
       if (f.isPom && f.endAt) f.pomRemainingMs = Math.max(1000, f.endAt - now);
       f.isPaused = true;
       f.state = 'paused';
@@ -7440,8 +7582,14 @@ function toggleFocusPause(atTs) {
       f.state = 'running';
       f.updatedAt = now;
     }
-    saveDB();
+    if (!saveDB()) {
+      restoreTimerStateSnapshot(snap);
+      return { ok: false, reason: 'persist_failed', state: currentState };
+    }
+    if (f.isPaused) clearFocusMonoAnchor(f.sessionId);
+    else setFocusMonoAnchor(f, now);
     NB.syncTimer();
+    NB.syncWidget();
     renderAll(true);
     return { ok: true, state: f.state, pausedElapsedSec: f.pausedElapsedSec };
   } finally {
@@ -7456,21 +7604,36 @@ function stopFocusSession(atTs, opts = {}) {
   if (opts && opts.expectedSessionId && f.phase === 'work' && f.sessionId && String(opts.expectedSessionId) !== String(f.sessionId)) {
     return { ok: false, reason: 'session_mismatch', sec: 0 };
   }
+  const prevSid = f.sessionId || '';
+  const hadWork = f.phase === 'work';
+  if (hadWork) {
+    const curState = f.isPaused ? 'paused' : (VALID_TIMER_STATES.has(f.state) ? f.state : 'running');
+    if (curState === 'stopping' || curState === 'completed') {
+      return { ok: false, reason: 'already_finalizing', sec: 0 };
+    }
+    if (!canTransitionTimerState(curState, 'stopping')) {
+      return { ok: false, reason: 'invalid_transition', sec: 0 };
+    }
+  }
   _timerTransitionInFlight = true;
   UI.timerBusy = true;
+  const snap = cloneTimerStateSnapshot(f.taskId);
   try {
     let sec = 0;
-    const hadWork = f.phase === 'work';
     if (hadWork) {
       f.state = 'stopping';
       sec = logActiveFocusChunk(atTs, opts);
-    } else if (f.sessionId) {
-      markFocusSessionCompleted(f.sessionId, Number(atTs) || Date.now());
+    } else if (prevSid) {
+      markFocusSessionCompleted(prevSid, Number(atTs) || Date.now());
     }
     DB.focus = null;
+    if (!saveDB()) {
+      restoreTimerStateSnapshot(snap);
+      return { ok: false, reason: 'persist_failed', sec: 0 };
+    }
+    clearFocusMonoAnchor(prevSid);
     NB.cancelBreak();
     NB.syncTimer();
-    saveDB();
     NB.syncWidget();
     renderAll(true);
     if (!opts.silent && sec >= TIMER_MIN_COMMIT_SEC) {
@@ -7495,6 +7658,8 @@ function startBreakSession(mins, atTs, opts = {}) {
   }
   _timerTransitionInFlight = true;
   UI.timerBusy = true;
+  const prevSid = (f && f.sessionId) ? f.sessionId : '';
+  const snap = cloneTimerStateSnapshot(f ? f.taskId : 0);
   try {
     const prev = f || { taskId: UI.focusSelectedTask || 0, catId: 0, isPom: false, cycle: 0 };
     const wasWork = !!(f && f.phase === 'work');
@@ -7504,18 +7669,23 @@ function startBreakSession(mins, atTs, opts = {}) {
       phase: 'break',
       state: 'idle',
       sessionId: '',
-      taskId: prev.taskId || 0,
-      catId: prev.catId || 0,
+      taskId: normTaskId(prev.taskId),
+      catId: Number(prev.catId) || 0,
       isPom: !!prev.isPom,
       cycle: (prev.cycle || 0) + 1,
       startedAt: now,
+      updatedAt: now,
       endAt: now + m * 60000,
       pausedElapsedSec: 0,
       isPaused: false,
       segments: []
     };
+    if (!saveDB()) {
+      restoreTimerStateSnapshot(snap);
+      return { ok: false, reason: 'persist_failed' };
+    }
+    clearFocusMonoAnchor(prevSid);
     closeModal();
-    saveDB();
     NB.syncTimer();
     NB.scheduleBreak(DB.focus.endAt);
     NB.syncWidget();
@@ -7530,16 +7700,22 @@ function startBreakSession(mins, atTs, opts = {}) {
 }
 
 function finishBreakSession() {
-  if (_timerTransitionInFlight) return;
-  if (!DB.focus || DB.focus.phase !== 'break') return;
+  if (_timerTransitionInFlight) return false;
+  if (!DB.focus || DB.focus.phase !== 'break') return false;
+  const snap = cloneTimerStateSnapshot(DB.focus.taskId);
   DB.focus.phase = 'breakDone';
   DB.focus.state = 'idle';
   DB.focus.startedAt = Date.now();
+  DB.focus.updatedAt = DB.focus.startedAt;
+  if (!saveDB()) {
+    restoreTimerStateSnapshot(snap);
+    return false;
+  }
   AUDIO.chime();
   NB.syncTimer();
   NB.notify('وقت استراحت تمام شد ☕', 'برگرد و زمان‌سنج درس بعدی رو شروع کن 💪');
-  saveDB();
   renderAll(true);
+  return true;
 }
 
 /* ==================== RENDERERS: SOUND STUDIO ==================== */
@@ -7610,7 +7786,7 @@ function renderTodayTab() {
         <div class="field" style="margin-bottom:10px">
           <select id="focusTaskSelect" class="select" onchange="APP.setFocusTask(this.value)">
             <option value="0">مطالعه آزاد (بدون تسک خاص)</option>
-            ${pendingToday.map(t => `<option value="${t.id}" ${UI.focusSelectedTask === t.id ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}
+            ${pendingToday.map(t => `<option value="${esc(t.id)}" ${isSameTaskId(UI.focusSelectedTask, t.id) ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}
           </select>
         </div>
         <button class="btn btn-primary btn-full" onclick="APP.startFocus()">▶ شروع جلسه مطالعه</button>
@@ -7749,7 +7925,7 @@ function renderTaskRow(t, allowSelect) {
   const act = ACT_TYPES.find(a => a[0] === t.actType) || ACT_TYPES[0];
   const isSel = allowSelect && UI.planSelectMode;
   const checked = isSel ? UI.planPicked.has(t.id) : t.done;
-  const isRunning = DB.focus && DB.focus.phase === 'work' && DB.focus.taskId === t.id;
+  const isRunning = DB.focus && DB.focus.phase === 'work' && isSameTaskId(DB.focus.taskId, t.id);
   const liveSpent = (t.spent || 0) + (isRunning ? activeTaskElapsedSec() : 0);
 
   return `
@@ -8374,19 +8550,28 @@ function renderExamReport(ex) {
 
 /* ==================== TAB 4: STATS (آمار و تحلیل درسیتا) ==================== */
 function renderStatsTab() {
-  const tk = dateKey();
+  const nowTs = Date.now();
+  const tk = dateKey(nowTs);
   const d7 = [...Array(7)].map((_, i) => addDays(tk, i - 6));
   const d30 = [...Array(30)].map((_, i) => addDays(tk, i - 29));
+  const wd0 = weekDays(0);
   const evs = allStudyEvents();
   const totalAdjSec = totalStudyAdjustmentsSec();
-  const allSec = netTotalStudySec();
-  const sToday = dayStudySec(tk);
-  const sWeek = sumSecForDays(weekDays(0)) + weekDays(0).reduce((a, d) => a + liveFocusSec(d), 0);
-  const sMonth = sumSecForDays(d30) + d30.reduce((a, d) => a + liveFocusSec(d), 0);
+  const allSec = netTotalStudySec(nowTs);
+  const sToday = dayStudySec(tk, nowTs);
+  const sWeek = sumSecForDays(wd0) + wd0.reduce((a, d) => a + liveFocusSec(d, nowTs), 0);
+  const sMonth = sumSecForDays(d30) + d30.reduce((a, d) => a + liveFocusSec(d, nowTs), 0);
 
-  const periodKeys = UI.statsPeriod === 'week' ? new Set(weekDays(0)) : UI.statsPeriod === 'month' ? new Set(d30) : null;
+  const periodKeys = UI.statsPeriod === 'week' ? new Set(wd0) : UI.statsPeriod === 'month' ? new Set(d30) : null;
   const byCat = {};
   evs.forEach(e => { if (!periodKeys || periodKeys.has(e.d)) byCat[e.catId] = (byCat[e.catId] || 0) + e.sec; });
+  if (DB.focus && DB.focus.phase === 'work') {
+    const activeCid = DB.focus.catId || 0;
+    const liveInPeriod = periodKeys
+      ? [...periodKeys].reduce((sum, dk) => sum + liveFocusSec(dk, nowTs), 0)
+      : liveFocusSec(null, nowTs);
+    if (liveInPeriod > 0) byCat[activeCid] = (byCat[activeCid] || 0) + liveInPeriod;
+  }
   const catMax = Math.max(1, ...Object.values(byCat));
   const catRows = [{ id: 0, name: 'بدون دسته', color: '#94a3b8' }].concat(DB.categories)
     .filter(c => byCat[c.id] > 0)
@@ -8401,6 +8586,15 @@ function renderStatsTab() {
 
   const hoursArr = Array(24).fill(0);
   evs.forEach(e => { if (e.hour >= 0 && e.hour < 24) hoursArr[e.hour] += e.sec; });
+  if (DB.focus && DB.focus.phase === 'work') {
+    getEffectiveFocusSegments(DB.focus, nowTs).forEach(seg => {
+      const sDur = Math.max(0, (seg.endTs - seg.startTs) / 1000);
+      if (sDur <= 0) return;
+      splitIntervalByLocalDay(seg.startTs, sDur).forEach(p => {
+        if (p.hour >= 0 && p.hour < 24) hoursArr[p.hour] += p.sec;
+      });
+    });
+  }
   const hMax = Math.max(1, ...hoursArr);
   const topHours = hoursArr.map((s, h) => [s, h]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => fa(x[1]) + ':۰۰').join('، ');
 
@@ -10208,7 +10402,7 @@ window._stsGlobalTickHandle = setInterval(() => {
   if (f) {
     if (f.phase === 'work' && !f.isPaused) {
       if (f.isPom && now >= f.endAt) {
-        const brkRes = startBreakSession(DB.settings.pomBreak || 5, f.endAt);
+        const brkRes = startBreakSession(DB.settings.pomBreak || 5, f.endAt, { explicitEndTs: true });
         if (brkRes && brkRes.ok) {
           AUDIO.chime();
           NB.notify('جلسه پومودورو تمام شد 🍅', `وقت استراحت ${fa(DB.settings.pomBreak || 5)} دقیقه‌ای رسیده!`);
@@ -10246,7 +10440,8 @@ window._stsGlobalTickHandle = setInterval(() => {
       return;
     }
   }
-  const todayTotalSec = dayStudySec(curDayKey);
+  const elSecGlobal = f && f.phase === 'work' ? activeTaskElapsedSec(now) : 0;
+  const todayTotalSec = dayStudySec(curDayKey, now);
   const heroEl = $('#heroStudyTime');
   if (heroEl) heroEl.textContent = fmtHMS(todayTotalSec);
   const planTodayEl = $('[data-plan-day-dur="today"]');
@@ -10259,18 +10454,17 @@ window._stsGlobalTickHandle = setInterval(() => {
   const fcEl = $('#focusClock');
   if (fcEl && f && (f.phase === 'work' || f.phase === 'break')) {
     if (f.phase === 'work') {
-      const elSec = activeTaskElapsedSec();
-      fcEl.textContent = fmtHMS(f.isPom ? Math.max(0, (f.isPaused ? (f.pomRemainingMs||0) : (f.endAt - now))/1000) : elSec);
+      fcEl.textContent = fmtHMS(f.isPom ? Math.max(0, (f.isPaused ? (f.pomRemainingMs||0) : (f.endAt - now))/1000) : elSecGlobal);
       const tr = $('#focusTree');
-      if (tr) tr.textContent = treeEmoji(elSec / 60);
+      if (tr) tr.textContent = treeEmoji(elSecGlobal / 60);
     } else {
       fcEl.textContent = fmtClock(Math.max(0, (f.endAt - now) / 1000));
     }
   }
   const liveTaskEl = $('[data-live-task="1"]');
   if (liveTaskEl && f && f.phase === 'work' && f.taskId) {
-    const t = DB.tasks.find(x => x.id === f.taskId);
-    if (t) liveTaskEl.textContent = fmtHMS((t.spent || 0) + activeTaskElapsedSec());
+    const t = DB.tasks.find(x => x && isSameTaskId(x.id, f.taskId));
+    if (t) liveTaskEl.textContent = fmtHMS((t.spent || 0) + elSecGlobal);
   }
   const liveMyTodayEl = $('[data-live-my-today="1"]');
   if (liveMyTodayEl && UI.tab === 'users' && f && f.phase === 'work' && !f.isPaused && (!UI.usersDateKey || UI.usersDateKey === dateKey())) {
@@ -10547,17 +10741,18 @@ window.APP = {
 
   // Focus & Break
   setFocusMode(m) { UI.focusMode = m; renderAll(true); },
-  setFocusTask(id) { UI.focusSelectedTask = Number(id) || 0; },
+  setFocusTask(id) { UI.focusSelectedTask = normTaskId(id); },
   startFocus() {
     const sel = $('#focusTaskSelect');
-    const id = sel ? Number(sel.value) : UI.focusSelectedTask;
+    const id = sel ? normTaskId(sel.value) : normTaskId(UI.focusSelectedTask);
     UI.focusSelectedTask = id;
     startFocusSession(id);
   },
   startTaskFocus(id) {
     UI.focusMode = 'free';
-    UI.focusSelectedTask = Number(id) || 0;
-    startFocusSession(id, { autoSwitch: true, switched: !!(DB.focus && DB.focus.phase === 'work' && Number(DB.focus.taskId || 0) !== Number(id || 0)) });
+    const tid = normTaskId(id);
+    UI.focusSelectedTask = tid;
+    startFocusSession(tid, { autoSwitch: true, switched: !!(DB.focus && DB.focus.phase === 'work' && !isSameTaskId(DB.focus.taskId, tid)) });
   },
   toggleFocusPause,
   stopFocus() { stopFocusSession(); },
@@ -10706,24 +10901,55 @@ window.APP = {
   startBreak(m) { startBreakSession(m); },
   startCustomBreak() { const el = $('#customBrkIn'); startBreakSession(Number(en(el ? el.value : ''))); },
   startNextFromBreak() {
+    if (_timerTransitionInFlight) return { ok: false, reason: 'busy' };
     const sel = $('#nextTaskSelect');
-    const tid = sel ? Number(sel.value) : (DB.focus ? DB.focus.taskId : 0);
-    if (DB.focus && DB.focus.phase === 'work') stopFocusSession(Date.now(), { silent: true });
-    else DB.focus = null;
-    startFocusSession(tid);
+    const tid = sel ? normTaskId(sel.value) : (DB.focus ? normTaskId(DB.focus.taskId) : 0);
+    if (DB.focus && DB.focus.phase === 'work') {
+      const stopRes = stopFocusSession(Date.now(), { silent: true });
+      if (!stopRes || !stopRes.ok) return stopRes;
+    } else if (DB.focus) {
+      const snap = cloneTimerStateSnapshot(DB.focus.taskId);
+      DB.focus = null;
+      if (!saveDB()) {
+        restoreTimerStateSnapshot(snap);
+        return { ok: false, reason: 'persist_failed' };
+      }
+    }
+    return startFocusSession(tid);
   },
   trimIdleFocus(secLimit) {
+    if (_timerTransitionInFlight) return { ok: false, reason: 'busy' };
     const f = DB.focus;
     closeModal();
-    if (f && f.phase === 'work') {
-      const capSec = Math.max(0, Number(secLimit) || 0);
-      const origin = Number(f.originStartedAt) || Number(f.startedAt) || Date.now();
-      f.segments = [{ startTs: origin, endTs: origin + capSec * 1000 }];
-      f.pausedElapsedSec = capSec;
-      f.isPaused = true;
-      f.state = 'paused';
-      stopFocusSession(origin + capSec * 1000);
+    if (!f || f.phase !== 'work') return { ok: false, reason: 'idle' };
+    const now = Date.now();
+    const capSec = Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, Number(secLimit) || 0));
+    const capMs = Math.round(capSec * 1000);
+    const snap = cloneTimerStateSnapshot(f.taskId);
+    const effSegs = getEffectiveFocusSegments(f, now);
+    const trimmed = [];
+    let accMs = 0;
+    let lastEndTs = Number(f.originStartedAt) || Number(f.startedAt) || now;
+    for (let i = 0; i < effSegs.length; i++) {
+      if (accMs >= capMs) break;
+      const seg = effSegs[i];
+      const durMs = Math.max(0, seg.endTs - seg.startTs);
+      if (durMs <= 0) continue;
+      const takeMs = Math.min(durMs, capMs - accMs);
+      const endTs = seg.startTs + takeMs;
+      trimmed.push({ startTs: seg.startTs, endTs });
+      accMs += takeMs;
+      lastEndTs = endTs;
     }
+    f.segments = trimmed;
+    f.pausedElapsedSec = Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, accMs / 1000));
+    f.isPaused = true;
+    f.state = 'paused';
+    const res = stopFocusSession(lastEndTs);
+    if (!res || !res.ok) {
+      restoreTimerStateSnapshot(snap);
+    }
+    return res;
   },
   openDaySummary() {
     const tk = dateKey();
@@ -12798,31 +13024,70 @@ window.APP = {
 /* ==================== NATIVE EVENT POLLER & BACK BUTTON ==================== */
 window.NATIVE = {
   poll() {
-    if (!AB || typeof AB.pending !== 'function') return;
+    const useAck = !!(AB && typeof AB.peekPending === 'function' && typeof AB.ackPending === 'function');
+    if (!useAck && (!AB || typeof AB.pending !== 'function')) return;
     try {
-      const list = JSON.parse(AB.pending() || '[]');
+      const raw = useAck ? AB.peekPending() : AB.pending();
+      const list = JSON.parse(raw || '[]');
+      const ackIds = [];
       let changed = false;
       list.forEach(ev => {
+        if (!ev || typeof ev !== 'object') return;
+        const evId = typeof ev.id === 'string' ? ev.id : '';
         const f = DB.focus;
-        const evSid = (ev && typeof ev.sid === 'string') ? ev.sid : '';
+        const evSid = (typeof ev.sid === 'string') ? ev.sid : '';
+        let shouldAck = true;
         if (ev.a === 'stop' && f && f.phase === 'work') {
-          const r = stopFocusSession(ev.t, evSid ? { expectedSessionId: evSid } : {});
+          const stopOpts = { explicitEndTs: Number.isFinite(Number(ev.t)) && Number(ev.t) > 0 };
+          if (evSid) stopOpts.expectedSessionId = evSid;
+          const r = stopFocusSession(ev.t, stopOpts);
           if (r && r.ok) changed = true;
+          else if (r && (r.reason === 'persist_failed' || r.reason === 'busy')) shouldAck = false;
         }
         else if (ev.a === 'brk' && f && f.phase === 'work') {
-          const r = startBreakSession(ev.m || (DB.settings.breakPresets[0] || 10), ev.t, evSid ? { expectedSessionId: evSid } : {});
+          const brkOpts = { explicitEndTs: Number.isFinite(Number(ev.t)) && Number(ev.t) > 0 };
+          if (evSid) brkOpts.expectedSessionId = evSid;
+          const r = startBreakSession(ev.m || (DB.settings.breakPresets[0] || 10), ev.t, brkOpts);
           if (r && r.ok) changed = true;
+          else if (r && (r.reason === 'persist_failed' || r.reason === 'busy')) shouldAck = false;
         }
-        else if (ev.a === 'end' && f && f.phase === 'break') { DB.focus = null; NB.cancelBreak(); NB.syncTimer(); saveDB(); changed = true; }
-        else if (ev.a === 'brkend' && f && f.phase === 'break') { finishBreakSession(); changed = true; }
+        else if (ev.a === 'end' && f && f.phase === 'break') {
+          if (_timerTransitionInFlight) { shouldAck = false; }
+          else {
+            const snap = cloneTimerStateSnapshot(f.taskId);
+            DB.focus = null;
+            if (!saveDB()) { restoreTimerStateSnapshot(snap); shouldAck = false; }
+            else { NB.cancelBreak(); NB.syncTimer(); NB.syncWidget(); changed = true; }
+          }
+        }
+        else if (ev.a === 'brkend' && f && f.phase === 'break') {
+          if (_timerTransitionInFlight) { shouldAck = false; }
+          else if (finishBreakSession()) { changed = true; }
+          else { shouldAck = false; }
+        }
         else if (ev.a === 'next') {
-          if (f && f.phase === 'work') return; // Never interrupt an active work session with a stale break 'next' event
-          const tid = f ? f.taskId : 0;
-          DB.focus = null;
-          startFocusSession(tid);
-          changed = true;
+          if (f && f.phase === 'work') {
+            // Never interrupt an active work session with a stale break 'next' event
+            shouldAck = true;
+          } else if (_timerTransitionInFlight) {
+            shouldAck = false;
+          } else {
+            const tid = f ? normTaskId(f.taskId) : 0;
+            const snap = cloneTimerStateSnapshot(tid);
+            DB.focus = null;
+            const startRes = startFocusSession(tid);
+            if (startRes && startRes.ok) changed = true;
+            else {
+              restoreTimerStateSnapshot(snap);
+              if (startRes && (startRes.reason === 'persist_failed' || startRes.reason === 'busy')) shouldAck = false;
+            }
+          }
         }
+        if (useAck && shouldAck && evId) ackIds.push(evId);
       });
+      if (useAck && ackIds.length > 0) {
+        AB.ackPending(JSON.stringify(ackIds));
+      }
       if (changed) renderAll(true);
     } catch(e) {}
   }

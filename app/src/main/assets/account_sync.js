@@ -735,17 +735,21 @@
     if (!Number.isFinite(profile.registeredAt)) profile.registeredAt = 0;
 
     // Never resurrect a focus timer that has already been completed or recorded in sessions
-    function isFocusAlive(f) {
+    function isFocusAlive(f, otherDb) {
       if (!f || typeof f !== 'object') return false;
       if (f.phase === 'work' && f.sessionId) {
         var fSid = String(f.sessionId);
         if (mergedCompletedFocus[fSid]) return false;
         if (seenFocusIds[fSid] !== undefined) return false;
+      } else if ((f.phase === 'break' || f.phase === 'breakDone') && otherDb && !otherDb.focus) {
+        var otherMetaTs = Number((otherDb.meta && otherDb.meta.updatedAt) || 0);
+        var brkTs = Number(f.updatedAt || f.startedAt || 0);
+        if (otherMetaTs > brkTs) return false;
       }
       return true;
     }
-    var fA = isFocusAlive(a.focus) ? a.focus : null;
-    var fB = isFocusAlive(b.focus) ? b.focus : null;
+    var fA = isFocusAlive(a.focus, b) ? a.focus : null;
+    var fB = isFocusAlive(b.focus, a) ? b.focus : null;
     var focus = null;
     if (fA && fB) {
       var fuA = Number(fA.updatedAt || 0);

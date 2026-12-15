@@ -456,8 +456,11 @@ public final class GitHubCommunitySync {
                                 && "work".equals(focus.optString("phase", ""))
                                 && !"stopping".equals(focus.optString("state", ""))
                                 && !focus.optBoolean("isPaused", false);
+                        String focusSid = focus != null ? focus.optString("sessionId", "").trim() : "";
+                        boolean focusCompleted = isFocusSessionCompleted(root, focusSid);
+                        boolean nativeBreakActive = NotificationHelper.isNativeBreakActiveForSession(appCtx, focusSid);
 
-                        if (registered && runningWork && !isPrivate && !activeTaskExcluded) {
+                        if (registered && runningWork && !focusCompleted && !nativeBreakActive && !isPrivate && !activeTaskExcluded) {
                             keepScheduling = true;
                             String userId = profile.optString("userId", "");
                             SharedPreferences prefs = appCtx.getSharedPreferences(SYNC_CACHE_PREFS, Context.MODE_PRIVATE);
@@ -467,7 +470,6 @@ public final class GitHubCommunitySync {
                             long baseFocusStarted = prefs.getLong(KEY_BASE_FOCUS_STARTED, 0L);
 
                             long focusStartedAt = focus.optLong("startedAt", 0L);
-                            double pausedElapsed = Math.max(0.0, focus.optDouble("pausedElapsedSec", 0.0));
                             String todayKey = currentLocalDateKey();
 
                             if (!userId.isEmpty() && userId.equals(cachedUid)
@@ -477,9 +479,10 @@ public final class GitHubCommunitySync {
                                     && focusStartedAt > 0L
                                     && (baseFocusStarted == 0L || baseFocusStarted == focusStartedAt)) {
                                 long now = System.currentTimeMillis();
-                                long liveElapsedSec = Math.round(pausedElapsed + Math.max(0.0, (now - focusStartedAt) / 1000.0));
-                                // Guard against unrealistic clock jumps (> 18h continuous session)
-                                if (liveElapsedSec >= 30L && liveElapsedSec <= 18L * 3600L) {
+                                long maxSessionSec = 7L * 86400L;
+                                long liveElapsedSec = computeFocusElapsedSec(focus, now, maxSessionSec);
+                                long liveTodaySec = Math.min(86400L, computeFocusDayElapsedSec(focus, now, todayKey, maxSessionSec));
+                                if (liveElapsedSec >= 30L && liveElapsedSec <= maxSessionSec) {
                                     long baseTotal = prefs.getLong(KEY_BASE_TOTAL_SEC, -1L);
                                     long baseWeek = prefs.getLong(KEY_BASE_WEEK_SEC, -1L);
                                     long baseToday = prefs.getLong(KEY_BASE_TODAY_SEC, -1L);
@@ -492,7 +495,7 @@ public final class GitHubCommunitySync {
                                         if (stats != null) {
                                             stats.put("totalStudySec", baseTotal + liveElapsedSec);
                                             stats.put("weekStudySec", baseWeek + liveElapsedSec);
-                                            stats.put("todayStudySec", Math.min(86400L, baseToday + liveElapsedSec));
+                                            stats.put("todayStudySec", Math.min(86400L, baseToday + liveTodaySec));
                                         }
 
                                         JSONObject style = snap.optJSONObject("studyStyle");
@@ -501,7 +504,7 @@ public final class GitHubCommunitySync {
                                             if (daily7 != null && daily7.length() > 0) {
                                                 JSONObject todayItem = daily7.optJSONObject(daily7.length() - 1);
                                                 if (todayItem != null && todayKey.equals(todayItem.optString("d", ""))) {
-                                                    todayItem.put("sec", Math.min(86400L, baseToday + liveElapsedSec));
+                                                    todayItem.put("sec", Math.min(86400L, baseToday + liveTodaySec));
                                                 }
                                             }
                                         }
@@ -535,15 +538,97 @@ public final class GitHubCommunitySync {
         }
     }
 
+    private static boolean isFocusSessionCompleted(JSONObject dbRoot, String sessionId) {
+        if (dbRoot == null || sessionId == null || sessionId.isEmpty()) return false;
+        JSONObject meta = dbRoot.optJSONObject("meta");
+        if (meta == null) return false;
+        JSONObject completed = meta.optJSONObject("completedFocusSessions");
+        return completed != null && completed.optLong(sessionId, 0L) > 0L;
+    }
+
+    private static long computeFocusElapsedSec(JSONObject focus, long nowMs, long maxSec) {
+        if (focus == null || !"work".equals(focus.optString("phase", ""))) return 0L;
+        boolean isPaused = focus.optBoolean("isPaused", false);
+        double totalMs = 0.0;
+        JSONArray segs = focus.optJSONArray("segments");
+        if (segs != null && segs.length() > 0) {
+            for (int i = 0; i < segs.length(); i++) {
+                JSONObject seg = segs.optJSONObject(i);
+                if (seg == null) continue;
+                long st = seg.optLong("startTs", 0L);
+                long et = seg.optLong("endTs", 0L);
+                if (st <= 0L) continue;
+                if (et > 0L) {
+                    totalMs += Math.max(0L, et - st);
+                } else if (!isPaused) {
+                    totalMs += Math.max(0L, nowMs - st);
+                }
+            }
+        } else {
+            double paused = Math.max(0.0, focus.optDouble("pausedElapsedSec", 0.0));
+            long startedAt = focus.optLong("startedAt", 0L);
+            totalMs = paused * 1000.0;
+            if (!isPaused && startedAt > 0L) {
+                totalMs += Math.max(0L, nowMs - startedAt);
+            }
+        }
+        return Math.min(maxSec, Math.max(0L, Math.round(totalMs / 1000.0)));
+    }
+
+    private static long computeFocusDayElapsedSec(JSONObject focus, long nowMs, String targetDayKey, long maxSec) {
+        if (focus == null || targetDayKey == null || targetDayKey.isEmpty()) return 0L;
+        if (!"work".equals(focus.optString("phase", ""))) return 0L;
+        boolean isPaused = focus.optBoolean("isPaused", false);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        double dayMs = 0.0;
+        JSONArray segs = focus.optJSONArray("segments");
+        if (segs != null && segs.length() > 0) {
+            for (int i = 0; i < segs.length(); i++) {
+                JSONObject seg = segs.optJSONObject(i);
+                if (seg == null) continue;
+                long st = seg.optLong("startTs", 0L);
+                long et = seg.optLong("endTs", 0L);
+                if (st <= 0L) continue;
+                long effEnd = et > 0L ? Math.max(st, et) : (isPaused ? st : Math.max(st, nowMs));
+                if (effEnd <= st) continue;
+                long cur = st;
+                while (cur < effEnd) {
+                    cal.setTimeInMillis(cur);
+                    String dk = fmt.format(cal.getTime());
+                    cal.set(java.util.Calendar.HOUR_OF_DAY, 23);
+                    cal.set(java.util.Calendar.MINUTE, 59);
+                    cal.set(java.util.Calendar.SECOND, 59);
+                    cal.set(java.util.Calendar.MILLISECOND, 999);
+                    long dayEnd = cal.getTimeInMillis() + 1L;
+                    long chunkEnd = Math.min(effEnd, dayEnd);
+                    if (targetDayKey.equals(dk)) {
+                        dayMs += Math.max(0L, chunkEnd - cur);
+                    }
+                    cur = chunkEnd > cur ? chunkEnd : effEnd;
+                }
+            }
+            return Math.min(maxSec, Math.max(0L, Math.round(dayMs / 1000.0)));
+        }
+        return computeFocusElapsedSec(focus, nowMs, maxSec);
+    }
+
+    private static String normalizeTaskIdString(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return "";
+        String raw = String.valueOf(obj.opt(key)).trim();
+        if (raw.isEmpty() || "0".equals(raw) || "null".equalsIgnoreCase(raw)) return "";
+        return raw;
+    }
+
     private static boolean isFocusTaskExcluded(JSONObject dbRoot, JSONObject focus) {
         if (dbRoot == null || focus == null) return false;
-        long taskId = focus.optLong("taskId", 0L);
-        if (taskId == 0L) return false;
+        String taskId = normalizeTaskIdString(focus, "taskId");
+        if (taskId.isEmpty()) return false;
         JSONArray tasks = dbRoot.optJSONArray("tasks");
         if (tasks == null) return false;
         for (int i = 0; i < tasks.length(); i++) {
             JSONObject t = tasks.optJSONObject(i);
-            if (t != null && t.optLong("id", -1L) == taskId) {
+            if (t != null && taskId.equals(normalizeTaskIdString(t, "id"))) {
                 return t.optBoolean("excludeFromStats", false) || t.optBoolean("excludeFromStudyTime", false);
             }
         }
@@ -558,22 +643,22 @@ public final class GitHubCommunitySync {
         if (context == null || userId == null || sanitizedSnap == null) return;
         try {
             long liveSecIncluded = 0L;
+            long liveTodayIncluded = 0L;
             long focusStartedAt = 0L;
             String todayKey = currentLocalDateKey();
+            long maxSessionSec = 7L * 86400L;
             String dbRaw = SmartTestDatabase.getInstance(context).getKv("sts_v5_db");
             if (dbRaw != null && !dbRaw.isEmpty()) {
                 JSONObject dbRoot = new JSONObject(dbRaw);
                 JSONObject focus = dbRoot.optJSONObject("focus");
+                String focusSid = focus != null ? focus.optString("sessionId", "").trim() : "";
                 if (focus != null && "work".equals(focus.optString("phase", ""))
                         && !"stopping".equals(focus.optString("state", ""))
+                        && !isFocusSessionCompleted(dbRoot, focusSid)
                         && !isFocusTaskExcluded(dbRoot, focus)) {
                     focusStartedAt = focus.optLong("startedAt", 0L);
-                    double paused = Math.max(0.0, focus.optDouble("pausedElapsedSec", 0.0));
-                    if (focus.optBoolean("isPaused", false)) {
-                        liveSecIncluded = Math.round(paused);
-                    } else if (focusStartedAt > 0L) {
-                        liveSecIncluded = Math.round(paused + Math.max(0.0, (syncedAt - focusStartedAt) / 1000.0));
-                    }
+                    liveSecIncluded = computeFocusElapsedSec(focus, syncedAt, maxSessionSec);
+                    liveTodayIncluded = computeFocusDayElapsedSec(focus, syncedAt, todayKey, maxSessionSec);
                 }
             }
             JSONObject stats = sanitizedSnap.optJSONObject("stats");
@@ -589,7 +674,7 @@ public final class GitHubCommunitySync {
                     .putLong(KEY_LAST_SYNCED_AT, syncedAt)
                     .putLong(KEY_BASE_TOTAL_SEC, Math.max(0L, totalSec - liveSecIncluded))
                     .putLong(KEY_BASE_WEEK_SEC, Math.max(0L, weekSec - liveSecIncluded))
-                    .putLong(KEY_BASE_TODAY_SEC, Math.max(0L, todaySec - liveSecIncluded))
+                    .putLong(KEY_BASE_TODAY_SEC, Math.max(0L, todaySec - liveTodayIncluded))
                     .putString(KEY_BASE_DATE_KEY, todayKey)
                     .putLong(KEY_BASE_FOCUS_STARTED, focusStartedAt)
                     .remove(KEY_PENDING_UID)
