@@ -374,9 +374,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean dbPut(String key, String value) {
-            if (key == null || !SAFE_KV_KEY.matcher(key).matches() || value == null) return false;
-            if (value.length() > MAX_KV_VALUE_BYTES) return false;
-            return db.putKv(key, value);
+            if (key == null || !SAFE_KV_KEY.matcher(key).matches() || value == null) {
+                android.util.Log.w("SmartTestSheet", "dbPut rejected invalid key or null value");
+                return false;
+            }
+            if (value.length() > MAX_KV_VALUE_BYTES) {
+                android.util.Log.w("SmartTestSheet", "dbPut rejected oversized value len=" + value.length() + " key=" + key);
+                return false;
+            }
+            boolean ok = db.putKv(key, value);
+            if (!ok) {
+                android.util.Log.e("SmartTestSheet", "dbPut failed in SmartTestDatabase key=" + key);
+            }
+            return ok;
         }
 
         @JavascriptInterface

@@ -2327,31 +2327,115 @@ const _rawLocalRemoveItem = (window.localStorage && typeof Storage !== 'undefine
   ? Storage.prototype.removeItem
   : null;
 
+const _DB_ARRAY_KEYS = ['categories', 'tasks', 'sessions', 'studyAdjustments', 'exams', 'cards', 'flashcards', 'notes'];
+const _DB_OBJECT_KEYS = ['meta', 'settings', 'profile', 'legacyLog', 'activeExam', 'ui', 'communityCache'];
+const _DB_LAST_GOOD_KEY = 'sts_v5_db_last_good';
+
+function isValidDbObject(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return false;
+  let recognized = 0;
+  for (let i = 0; i < _DB_ARRAY_KEYS.length; i++) {
+    const k = _DB_ARRAY_KEYS[i];
+    if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== null && obj[k] !== undefined) {
+      if (!Array.isArray(obj[k])) return false;
+      recognized++;
+    }
+  }
+  for (let i = 0; i < _DB_OBJECT_KEYS.length; i++) {
+    const k = _DB_OBJECT_KEYS[i];
+    if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== null && obj[k] !== undefined) {
+      if (typeof obj[k] !== 'object' || Array.isArray(obj[k])) return false;
+      recognized++;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, 'focus')) {
+    if (obj.focus !== null && obj.focus !== undefined && (typeof obj.focus !== 'object' || Array.isArray(obj.focus))) return false;
+    recognized++;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, 'version') && obj.version !== null && obj.version !== undefined) {
+    if (typeof obj.version !== 'number' || !Number.isFinite(obj.version)) return false;
+    recognized++;
+  }
+  return recognized >= 2;
+}
+
+function getDbTimestamp(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  const metaTs = obj.meta && Number(obj.meta.updatedAt || 0);
+  if (Number.isFinite(metaTs) && metaTs > 0) return metaTs;
+  const topTs = Number(obj.updatedAt || 0);
+  return Number.isFinite(topTs) && topTs > 0 ? topTs : 0;
+}
+
+function hasDbUserRecords(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  for (let i = 0; i < _DB_ARRAY_KEYS.length; i++) {
+    const arr = obj[_DB_ARRAY_KEYS[i]];
+    if (Array.isArray(arr) && arr.length > 0) return true;
+  }
+  if (obj.legacyLog && typeof obj.legacyLog === 'object' && Object.keys(obj.legacyLog).length > 0) return true;
+  if (obj.profile && obj.profile.registered) return true;
+  return false;
+}
+
+function hasDbDeletionTombstones(obj) {
+  const m = obj && obj.meta;
+  if (!m || typeof m !== 'object') return false;
+  return ['taskDeletions', 'sessionDeletions', 'noteDeletions', 'cardDeletions', 'taskSeriesStops']
+    .some(k => m[k] && typeof m[k] === 'object' && Object.keys(m[k]).length > 0);
+}
+
+function isUnintendedEmptyDbOverwrite(existingObj, candidateObj) {
+  if (!isValidDbObject(existingObj) || !isValidDbObject(candidateObj)) return false;
+  const existingTs = getDbTimestamp(existingObj);
+  const candidateTs = getDbTimestamp(candidateObj);
+  if (candidateTs > 0 && candidateTs >= existingTs) return false;
+  if (hasDbDeletionTombstones(candidateObj)) return false;
+  return existingTs > 0 && candidateTs === 0 && hasDbUserRecords(existingObj) && !hasDbUserRecords(candidateObj);
+}
+
+function safeParseValidDb(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const obj = JSON.parse(raw);
+    return isValidDbObject(obj) ? obj : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 (function syncNativeSqliteAtBoot(){
   try {
     if (!AB) return;
     const rawAll = abCall('dbLoadAll');
     if (rawAll) {
-      const kv = JSON.parse(rawAll);
-      const keys = Object.keys(kv || {});
+      let kv = null;
+      try { kv = JSON.parse(rawAll); } catch(e) { kv = null; }
+      const keys = kv && typeof kv === 'object' ? Object.keys(kv) : [];
       if (keys.length > 0) {
         keys.forEach(k => {
           try {
             if (kv[k] !== null && kv[k] !== undefined) {
-              // Keep newer localStorage DB snapshot during boot hydration instead of clobbering it with stale SQLite data
+              const nextVal = String(kv[k]);
+              // Never overwrite valid localStorage DB snapshot with corrupt or stale SQLite data
               if (k === 'sts_v5_db') {
+                const nObj = safeParseValidDb(nextVal);
                 const curLocal = window.localStorage.getItem(k);
-                if (curLocal) {
-                  try {
-                    const nObj = JSON.parse(String(kv[k]));
-                    const lObj = JSON.parse(curLocal);
-                    const nTs = Number((nObj && nObj.meta && nObj.meta.updatedAt) || (nObj && nObj.updatedAt) || 0);
-                    const lTs = Number((lObj && lObj.meta && lObj.meta.updatedAt) || (lObj && lObj.updatedAt) || 0);
-                    if (lTs > nTs) return;
-                  } catch(e) {}
+                const lObj = safeParseValidDb(curLocal);
+                if (!nObj) {
+                  if (lObj) return;
+                  return;
+                }
+                if (lObj) {
+                  const nTs = getDbTimestamp(nObj);
+                  const lTs = getDbTimestamp(lObj);
+                  if (lTs > nTs) return;
                 }
               }
-              window.localStorage.setItem(k, String(kv[k]));
+              if (_rawLocalSetItem) _rawLocalSetItem.call(window.localStorage, k, nextVal);
+              else window.localStorage.setItem(k, nextVal);
             }
           } catch(e) {}
         });
@@ -4734,21 +4818,35 @@ function readRawKV(key) {
     const l = localStorage.getItem(key);
     if (l && typeof l === 'string' && l.length > 0) fromLocal = l;
   } catch(e) {}
-  if (key === DB_KEY && fromNative && fromLocal) {
-    let nObj = null;
-    let lObj = null;
-    try { nObj = JSON.parse(fromNative); } catch(e) {}
-    try { lObj = JSON.parse(fromLocal); } catch(e) {}
-    const nValid = nObj && typeof nObj === 'object' && !Array.isArray(nObj);
-    const lValid = lObj && typeof lObj === 'object' && !Array.isArray(lObj);
-    if (nValid && lValid) {
-      const nTs = Number((nObj.meta && nObj.meta.updatedAt) || nObj.updatedAt || 0);
-      const lTs = Number((lObj.meta && lObj.meta.updatedAt) || lObj.updatedAt || 0);
+  if (key === DB_KEY) {
+    const nObj = safeParseValidDb(fromNative);
+    const lObj = safeParseValidDb(fromLocal);
+    if (nObj && lObj) {
+      const nTs = getDbTimestamp(nObj);
+      const lTs = getDbTimestamp(lObj);
       if (lTs > nTs) return fromLocal;
       return fromNative;
     }
-    if (lValid && !nValid) return fromLocal;
-    if (nValid && !lValid) return fromNative;
+    if (lObj && !nObj) return fromLocal;
+    if (nObj && !lObj) return fromNative;
+    // Both missing or invalid: fall back to independent last-known-good snapshot
+    if (key !== _DB_LAST_GOOD_KEY) {
+      let backupNative = null;
+      let backupLocal = null;
+      try {
+        const bn = abCall('dbGet', _DB_LAST_GOOD_KEY);
+        if (bn && typeof bn === 'string' && bn.length > 0) backupNative = bn;
+      } catch(e) {}
+      try {
+        const bl = localStorage.getItem(_DB_LAST_GOOD_KEY);
+        if (bl && typeof bl === 'string' && bl.length > 0) backupLocal = bl;
+      } catch(e) {}
+      const bnObj = safeParseValidDb(backupNative);
+      const blObj = safeParseValidDb(backupLocal);
+      if (bnObj && blObj) return getDbTimestamp(blObj) > getDbTimestamp(bnObj) ? backupLocal : backupNative;
+      if (bnObj) return backupNative;
+      if (blObj) return backupLocal;
+    }
   }
   return fromNative || fromLocal || null;
 }
@@ -5170,13 +5268,29 @@ function normalizeLoadedDB(p, def) {
 
 function loadDB() {
   const def = makeDefaultDB();
+  let hadRawPrimary = false;
   try {
     const raw = readRawKV(DB_KEY);
     if (raw) {
+      hadRawPrimary = true;
       const p = JSON.parse(raw);
-      return normalizeLoadedDB(p, def);
+      if (isValidDbObject(p)) {
+        return normalizeLoadedDB(p, def);
+      }
+      // Structurally invalid primary payload: try independent last_good before giving up
+      const backupRaw = readRawKV(_DB_LAST_GOOD_KEY);
+      const backupObj = safeParseValidDb(backupRaw);
+      if (backupObj) {
+        return normalizeLoadedDB(backupObj, def);
+      }
     }
-  } catch(e) {}
+  } catch(e) {
+    const backupRaw = readRawKV(_DB_LAST_GOOD_KEY);
+    const backupObj = safeParseValidDb(backupRaw);
+    if (backupObj) {
+      return normalizeLoadedDB(backupObj, def);
+    }
+  }
 
   // Seamless one-time migration from v1-v4 keys if present
   const oldSet = loadLegacy('sts_set_v1', null);
@@ -5290,11 +5404,14 @@ function loadDB() {
       completedAt: oldEx.completedAt || ''
     };
   }
-  try {
-    const migratedJson = JSON.stringify(def);
-    abCall('dbPut', DB_KEY, migratedJson);
-    localStorage.setItem(DB_KEY, migratedJson);
-  } catch(e) {}
+  const hasLegacyData = Boolean(oldSet || (Array.isArray(oldCat) && oldCat.length) || oldPl || (Array.isArray(oldHis) && oldHis.length) || oldM3 || (oldEx && oldEx.questionCount));
+  // Never overwrite a corrupt or potentially unread primary DB with an empty default shell
+  if (hasLegacyData && !hadRawPrimary) {
+    try {
+      const migratedJson = JSON.stringify(def);
+      writeDbRawSafe(migratedJson);
+    } catch(e) {}
+  }
   return def;
 }
 
@@ -5304,15 +5421,37 @@ let _lastPersistedRaw = '';
 try { _lastPersistedRaw = readRawKV(DB_KEY) || ''; } catch(e) {}
 let _lastSeenDateKey = dateKey();
 
+function promoteLastGoodLocal(raw, parsedObj) {
+  try {
+    const existingRaw = localStorage.getItem(_DB_LAST_GOOD_KEY);
+    const existingObj = safeParseValidDb(existingRaw);
+    if (existingObj) {
+      if (isUnintendedEmptyDbOverwrite(existingObj, parsedObj)) return;
+      const existingTs = getDbTimestamp(existingObj);
+      const newTs = getDbTimestamp(parsedObj);
+      if (existingTs > 0 && newTs > 0 && newTs < existingTs) return;
+    }
+    if (raw === existingRaw) return;
+    if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, _DB_LAST_GOOD_KEY, raw);
+    else localStorage.setItem(_DB_LAST_GOOD_KEY, raw);
+  } catch (e) {}
+}
+
 function writeDbRawSafe(raw) {
+  const parsed = safeParseValidDb(raw);
+  if (!parsed) {
+    throw new Error('refusing to write invalid database JSON');
+  }
+  const hasNativePut = Boolean(AB && typeof AB.dbPut === 'function');
   let nativeOk = false;
   let localOk = false;
   let lastErr = null;
-  if (AB && typeof AB.dbPut === 'function') {
+
+  if (hasNativePut) {
+    // Write native SQLite FIRST so a failed native write never leaves a newer divergent copy in localStorage
     try {
       const res = AB.dbPut(DB_KEY, raw);
       if (res === false) {
-        nativeOk = false;
         lastErr = new Error('native dbPut rejected write');
       } else {
         nativeOk = true;
@@ -5320,7 +5459,21 @@ function writeDbRawSafe(raw) {
     } catch (e) {
       lastErr = e;
     }
+    if (!nativeOk) {
+      throw lastErr || new Error('native bridge write failed');
+    }
+    try {
+      if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, DB_KEY, raw);
+      else localStorage.setItem(DB_KEY, raw);
+      localOk = true;
+    } catch (e) {
+      // Native SQLite committed atomically; localStorage mirror failure (e.g. quota) is non-fatal
+      lastErr = e;
+    }
+    return { nativeOk, localOk };
   }
+
+  // PWA / Web mode: write primary DB first, then promote independent last_good in a separate try/catch
   try {
     if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, DB_KEY, raw);
     else localStorage.setItem(DB_KEY, raw);
@@ -5328,20 +5481,18 @@ function writeDbRawSafe(raw) {
   } catch (e) {
     lastErr = e;
   }
-  if (!nativeOk && !localOk) {
+  if (!localOk) {
     throw lastErr || new Error('storage write failed');
   }
-  if (AB && typeof AB.dbPut === 'function' && !nativeOk) {
-    throw lastErr || new Error('native bridge write failed');
-  }
+  promoteLastGoodLocal(raw, parsed);
   return { nativeOk, localOk };
 }
 
 function saveDB() {
   if (_isRestoringBackup) return true;
+  DB.meta = DB.meta || {};
+  const prevUpdatedAt = Number(DB.meta.updatedAt || 0);
   try {
-    DB.meta = DB.meta || {};
-    const prevUpdatedAt = Number(DB.meta.updatedAt || 0);
     DB.meta.updatedAt = Math.max(Date.now(), prevUpdatedAt + 1);
     const raw = JSON.stringify(DB);
     JSON.parse(raw); // ensure valid serialized JSON before overwriting storage
@@ -5352,6 +5503,7 @@ function saveDB() {
     }
     return true;
   } catch(e) {
+    DB.meta.updatedAt = prevUpdatedAt;
     try {
       if (typeof toast === 'function') {
         toast('خطا در ذخیره‌سازی اطلاعات! فضای حافظه را بررسی کن.', 'err');
@@ -5363,6 +5515,7 @@ function saveDB() {
 function flushDB() {
   if (_isRestoringBackup) return true;
   try {
+    if (!isValidDbObject(DB)) return false;
     const raw = JSON.stringify(DB);
     if (raw === _lastPersistedRaw) return true;
     writeDbRawSafe(raw);
@@ -12865,16 +13018,27 @@ window.APP = {
               const rawDb = JSON.stringify(sanitizedDb);
               JSON.parse(rawDb); // verify serializable round-trip before overwriting storage
               const writeKvStrict = (key, val) => {
-                let nativeOk = false, localOk = false, lastErr = null;
-                if (AB && typeof AB.dbPut === 'function') {
-                  try { AB.dbPut(key, val); nativeOk = true; } catch(e) { lastErr = e; }
+                if (key === DB_KEY) {
+                  writeDbRawSafe(val);
+                  return;
                 }
-                try { localStorage.setItem(key, val); localOk = true; } catch(e) { lastErr = e; }
+                const hasNativePut = Boolean(AB && typeof AB.dbPut === 'function');
+                let nativeOk = false, localOk = false, lastErr = null;
+                if (hasNativePut) {
+                  try {
+                    const res = AB.dbPut(key, val);
+                    if (res === false) lastErr = new Error('native dbPut rejected write');
+                    else nativeOk = true;
+                  } catch(e) { lastErr = e; }
+                  if (!nativeOk) throw lastErr || new Error('native bridge write failed');
+                }
+                try {
+                  if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, key, val);
+                  else localStorage.setItem(key, val);
+                  localOk = true;
+                } catch(e) { lastErr = e; }
                 if (!nativeOk && !localOk) {
                   throw lastErr || new Error('storage write failed');
-                }
-                if (AB && typeof AB.dbPut === 'function' && !nativeOk) {
-                  throw lastErr || new Error('native bridge write failed');
                 }
               };
               writeKvStrict(DB_KEY, rawDb);
@@ -12901,9 +13065,17 @@ window.APP = {
                 const v = typeof item.parsed[k] === 'string' ? item.parsed[k] : JSON.stringify(item.parsed[k]);
                 let wrote = false, lastErr = null;
                 if (AB && typeof AB.dbPut === 'function') {
-                  try { AB.dbPut(k, v); wrote = true; } catch(e) { lastErr = e; }
+                  try {
+                    const res = AB.dbPut(k, v);
+                    if (res === false) lastErr = new Error('native dbPut rejected legacy key');
+                    else wrote = true;
+                  } catch(e) { lastErr = e; }
                 }
-                try { localStorage.setItem(k, v); wrote = true; } catch(e) { lastErr = e; }
+                try {
+                  if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, k, v);
+                  else localStorage.setItem(k, v);
+                  wrote = true;
+                } catch(e) { lastErr = e; }
                 if (!wrote) throw lastErr || new Error('legacy backup storage write failed');
               });
               abCall('dbRemove', DB_KEY);
@@ -12932,7 +13104,10 @@ window.APP = {
               if (prevNativeRaw !== null && prevNativeRaw !== undefined) abCall('dbPut', DB_KEY, prevNativeRaw);
             } catch(e) {}
             try {
-              if (prevLocalRaw !== null && prevLocalRaw !== undefined) localStorage.setItem(DB_KEY, prevLocalRaw);
+              if (prevLocalRaw !== null && prevLocalRaw !== undefined) {
+                if (_rawLocalSetItem) _rawLocalSetItem.call(localStorage, DB_KEY, prevLocalRaw);
+                else localStorage.setItem(DB_KEY, prevLocalRaw);
+              }
             } catch(e) {}
             _isRestoringBackup = false;
             toast('خطا در اعمال فایل پشتیبان؛ اطلاعات قبلی حفظ شد', 'err');

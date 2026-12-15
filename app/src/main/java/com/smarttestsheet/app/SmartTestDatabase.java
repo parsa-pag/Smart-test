@@ -7,13 +7,17 @@ import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,11 +27,44 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class SmartTestDatabase extends SQLiteOpenHelper {
+    private static final String TAG = "SmartTestDatabase";
     private static final String DB_NAME = "smart_test_sheet.db";
     private static final int DB_VERSION = 5;
     private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
     static final String PRIMARY_DB_KEY = "sts_v5_db";
     static final String LAST_GOOD_DB_KEY = "sts_v5_db_last_good";
+
+    // Keep direct Cursor reads well below Android's ~2MB CursorWindow limit even for 4-byte UTF-8
+    static final int DIRECT_READ_MAX_CHARS = 256 * 1024;
+    // Chunked substr() reads stay under ~256KB even if every character is a 4-byte emoji
+    static final int CHUNK_READ_CODEPOINTS = 65536;
+    private static final int MAX_CHUNK_ITERATIONS = 4096;
+    // Avoid bloating SharedPreferences XML heap with multi-megabyte JSON snapshots
+    static final int MAX_MIRROR_PREFS_CHARS = 512 * 1024;
+
+    private static final String[] DB_ARRAY_KEYS = {
+            "categories", "tasks", "sessions", "studyAdjustments",
+            "exams", "cards", "flashcards", "notes"
+    };
+    private static final String[] DB_OBJECT_KEYS = {
+            "meta", "settings", "profile", "legacyLog",
+            "activeExam", "ui", "communityCache"
+    };
+
+    enum CacheLoadState {
+        UNLOADED,
+        LOADED,
+        FAILED
+    }
+
+    /** Optional fault-injection seam for Robolectric unit tests (null in production). */
+    interface TestFaultHooks {
+        default void beforeQueryAppKv() {}
+        default void onReadRow(String key, int index) {}
+        default boolean forceDirectReadOverflow(String key) { return false; }
+        default boolean forcePrimaryWriteFailure(String key) { return false; }
+        default boolean forceLastGoodWriteFailure() { return false; }
+    }
 
     private static SmartTestDatabase instance;
     private final Context appContext;
@@ -42,6 +79,10 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
     private final AtomicReference<String> pendingV5Payload = new AtomicReference<>(null);
     private final AtomicBoolean v5SyncScheduled = new AtomicBoolean(false);
     private volatile boolean cacheLoaded = false;
+    private volatile CacheLoadState loadState = CacheLoadState.UNLOADED;
+    private volatile String lastLoadError = null;
+    private volatile boolean primaryExplicitlyRemoved = false;
+    private volatile TestFaultHooks testHooks = null;
 
     public static synchronized SmartTestDatabase getInstance(Context context) {
         if (instance == null) {
@@ -50,10 +91,35 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         return instance;
     }
 
+    /** Isolated helper factory for unit tests without replacing the app singleton. */
+    static SmartTestDatabase createForTests(Context context, String dbName, String prefsName) {
+        return new SmartTestDatabase(context.getApplicationContext(), dbName, prefsName);
+    }
+
+    void setTestFaultHooks(TestFaultHooks hooks) {
+        this.testHooks = hooks;
+    }
+
+    boolean isCacheLoadedForTests() {
+        return cacheLoaded;
+    }
+
+    CacheLoadState getLoadStateForTests() {
+        return loadState;
+    }
+
+    String getLastLoadErrorForTests() {
+        return lastLoadError;
+    }
+
     private SmartTestDatabase(Context context) {
-        super(context, DB_NAME, null, DB_VERSION);
+        this(context, DB_NAME, BACKUP_PREFS);
+    }
+
+    private SmartTestDatabase(Context context, String dbName, String prefsName) {
+        super(context, dbName, null, DB_VERSION);
         this.appContext = context.getApplicationContext();
-        this.mirrorPrefs = this.appContext.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE);
+        this.mirrorPrefs = this.appContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE);
     }
 
     @Override
@@ -172,7 +238,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         if (oldVersion < 2) {
             try {
                 db.execSQL("ALTER TABLE flashcards ADD COLUMN category_id INTEGER NOT NULL DEFAULT 0");
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "onUpgrade v2 flashcards.category_id failed", e);
             }
         }
         if (oldVersion < 4) {
@@ -196,91 +263,261 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     break;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "PRAGMA table_info failed for " + table, e);
         }
         if (!found) {
             try {
                 db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + col + " " + sqlType);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "ALTER TABLE failed for " + table + "." + col, e);
             }
         }
+    }
+
+    private String readKvValueFromSqlite(SQLiteDatabase db, String key, long sqlCodePointLen) {
+        if (sqlCodePointLen == 0L) return "";
+        TestFaultHooks hooks = this.testHooks;
+        boolean skipDirect = sqlCodePointLen > DIRECT_READ_MAX_CHARS
+                || (hooks != null && hooks.forceDirectReadOverflow(key));
+        if (!skipDirect) {
+            try (Cursor vc = db.rawQuery("SELECT v FROM app_kv WHERE k = ?", new String[]{key})) {
+                if (!vc.moveToFirst()) {
+                    throw new IllegalStateException("Row disappeared while reading key=" + key);
+                }
+                String v = vc.getString(0);
+                if (v == null) {
+                    throw new IllegalStateException("Null value returned for non-null key=" + key);
+                }
+                return v;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Direct SQLite read failed for key=" + key + ", falling back to chunked read", e);
+            }
+        }
+        return readKvValueChunked(db, key, sqlCodePointLen);
+    }
+
+    private String readKvValueChunked(SQLiteDatabase db, String key, long expectedCodePoints) {
+        StringBuilder sb = new StringBuilder(expectedCodePoints > 0 && expectedCodePoints < Integer.MAX_VALUE
+                ? (int) Math.min(expectedCodePoints, 8 * 1024 * 1024) : 1024);
+        long offset = 1L; // SQLite substr() is 1-indexed by Unicode codepoints
+        long readCodePoints = 0L;
+        for (int iter = 0; iter < MAX_CHUNK_ITERATIONS; iter++) {
+            String chunk = null;
+            try (Cursor cc = db.rawQuery(
+                    "SELECT substr(v, ?, ?) FROM app_kv WHERE k = ?",
+                    new String[]{String.valueOf(offset), String.valueOf(CHUNK_READ_CODEPOINTS), key})) {
+                if (!cc.moveToFirst()) {
+                    throw new IllegalStateException("Row disappeared during chunked read for key=" + key);
+                }
+                chunk = cc.getString(0);
+            }
+            if (chunk == null || chunk.isEmpty()) {
+                break;
+            }
+            int cpCount = chunk.codePointCount(0, chunk.length());
+            sb.append(chunk);
+            readCodePoints += cpCount;
+            offset += cpCount;
+            if (expectedCodePoints > 0L && readCodePoints >= expectedCodePoints) {
+                break;
+            }
+            if (cpCount == 0) {
+                break;
+            }
+        }
+        if (expectedCodePoints > 0L && readCodePoints < expectedCodePoints) {
+            throw new IllegalStateException(
+                    "Truncated chunked SQLite read for key=" + key + " got=" + readCodePoints + " expected=" + expectedCodePoints);
+        }
+        return sb.toString();
     }
 
     private void ensureCacheLoaded() {
         if (cacheLoaded) return;
         synchronized (dbLock) {
             if (cacheLoaded) return;
+
+            Map<String, String> mirrorMap = new HashMap<>();
+            boolean mirrorReadOk = true;
             try {
                 Map<String, ?> allPrefs = mirrorPrefs.getAll();
                 if (allPrefs != null) {
                     for (Map.Entry<String, ?> entry : allPrefs.entrySet()) {
                         if (entry.getKey() != null && entry.getValue() instanceof String) {
-                            kvCache.put(entry.getKey(), (String) entry.getValue());
+                            mirrorMap.put(entry.getKey(), (String) entry.getValue());
                         }
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                mirrorReadOk = false;
+                Log.e(TAG, "Failed to read mirrorPrefs during cache load", e);
             }
 
+            Map<String, String> sqliteMap = new HashMap<>();
+            boolean sqliteReadOk = false;
             try {
+                TestFaultHooks hooks = this.testHooks;
+                if (hooks != null) hooks.beforeQueryAppKv();
+
                 SQLiteDatabase db = getReadableDatabase();
-                try (Cursor c = db.rawQuery("SELECT k, v FROM app_kv", null)) {
+                Map<String, Long> keyLengths = new HashMap<>();
+                try (Cursor c = db.rawQuery("SELECT k, length(v) FROM app_kv", null)) {
                     while (c.moveToNext()) {
                         String k = c.getString(0);
-                        String v = c.getString(1);
-                        if (k != null && v != null) {
-                            if (PRIMARY_DB_KEY.equals(k)) {
-                                String mirrorVal = kvCache.get(k);
-                                boolean mirrorValid = isValidJsonObject(mirrorVal);
-                                boolean sqliteValid = isValidJsonObject(v);
-                                if (mirrorValid && !sqliteValid) {
-                                    // Never overwrite a valid mirror snapshot with corrupt SQLite JSON
-                                    continue;
-                                }
-                                if (mirrorValid && sqliteValid) {
-                                    long mirrorTs = extractDbUpdatedAt(mirrorVal);
-                                    long sqliteTs = extractDbUpdatedAt(v);
-                                    if (mirrorTs > sqliteTs) {
-                                        // Keep newer mirrorPrefs snapshot instead of resurrecting stale SQLite state
-                                        continue;
-                                    }
-                                }
-                            }
-                            kvCache.put(k, v);
+                        long len = c.isNull(1) ? -1L : c.getLong(1);
+                        if (k != null) {
+                            keyLengths.put(k, len);
                         }
                     }
                 }
-            } catch (Exception ignored) {
+
+                int idx = 0;
+                for (Map.Entry<String, Long> entry : keyLengths.entrySet()) {
+                    String k = entry.getKey();
+                    if (hooks != null) hooks.onReadRow(k, idx);
+                    String v = readKvValueFromSqlite(db, k, entry.getValue());
+                    sqliteMap.put(k, v);
+                    idx++;
+                }
+                sqliteReadOk = true;
+            } catch (Exception e) {
+                sqliteReadOk = false;
+                lastLoadError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                loadState = CacheLoadState.FAILED;
+                Log.e(TAG, "SQLite cache load failed; refusing to mark cacheLoaded=true", e);
             }
 
-            // Ensure mirrorPrefs and SQLite are mutually synced in a single fast transaction
-            try {
-                SharedPreferences.Editor editor = mirrorPrefs.edit();
-                SQLiteDatabase db = getWritableDatabase();
-                long now = System.currentTimeMillis();
-                db.beginTransaction();
+            if (!sqliteReadOk) {
+                // Preserve any existing valid cache entries; do NOT treat failed/partial read as empty DB
+                for (Map.Entry<String, String> me : mirrorMap.entrySet()) {
+                    String k = me.getKey();
+                    String mv = me.getValue();
+                    if (isDbSnapshotKey(k) && !isValidPrimaryDbJson(mv)) continue;
+                    kvCache.putIfAbsent(k, mv);
+                }
+                return;
+            }
+
+            // Reconcile mirrorMap and sqliteMap safely without overwriting newer or valid snapshots
+            Set<String> allKeys = new HashSet<>();
+            allKeys.addAll(mirrorMap.keySet());
+            allKeys.addAll(sqliteMap.keySet());
+
+            Map<String, String> reconciled = new HashMap<>();
+            Map<String, String> sqliteBackfill = new HashMap<>();
+            Map<String, String> mirrorBackfill = new HashMap<>();
+
+            for (String k : allKeys) {
+                String mv = mirrorMap.get(k);
+                String sv = sqliteMap.get(k);
+                String chosen;
+
+                if (isDbSnapshotKey(k)) {
+                    boolean mValid = isValidPrimaryDbJson(mv);
+                    boolean sValid = isValidPrimaryDbJson(sv);
+                    if (mValid && sValid) {
+                        long mTs = extractDbUpdatedAt(mv);
+                        long sTs = extractDbUpdatedAt(sv);
+                        chosen = (mTs > sTs) ? mv : sv;
+                    } else if (mValid) {
+                        chosen = mv;
+                        Log.w(TAG, "Recovering invalid SQLite snapshot for key=" + k + " from mirrorPrefs");
+                    } else if (sValid) {
+                        chosen = sv;
+                    } else {
+                        chosen = (sv != null) ? sv : mv;
+                    }
+
+                    if (isValidPrimaryDbJson(chosen)) {
+                        if (!chosen.equals(sv)) {
+                            sqliteBackfill.put(k, chosen);
+                        }
+                        if (mirrorReadOk && chosen.length() <= MAX_MIRROR_PREFS_CHARS && !chosen.equals(mv)) {
+                            mirrorBackfill.put(k, chosen);
+                        }
+                    }
+                } else {
+                    chosen = (sv != null) ? sv : mv;
+                    if (chosen != null) {
+                        if (sv == null) {
+                            sqliteBackfill.put(k, chosen);
+                        }
+                        if (mirrorReadOk && chosen.length() <= MAX_MIRROR_PREFS_CHARS && mv == null) {
+                            mirrorBackfill.put(k, chosen);
+                        }
+                    }
+                }
+
+                if (chosen != null) {
+                    reconciled.put(k, chosen);
+                }
+            }
+
+            // Heal corrupt/missing primary DB from valid last_good inside the reconciled snapshot
+            String primaryVal = reconciled.get(PRIMARY_DB_KEY);
+            String lastGoodVal = reconciled.get(LAST_GOOD_DB_KEY);
+            if (((primaryVal == null && !primaryExplicitlyRemoved)
+                    || (primaryVal != null && !isValidPrimaryDbJson(primaryVal)))
+                    && isValidPrimaryDbJson(lastGoodVal)) {
+                Log.w(TAG, "Primary DB missing or invalid at boot; recovering from " + LAST_GOOD_DB_KEY);
+                reconciled.put(PRIMARY_DB_KEY, lastGoodVal);
+                sqliteBackfill.put(PRIMARY_DB_KEY, lastGoodVal);
+                if (mirrorReadOk && lastGoodVal.length() <= MAX_MIRROR_PREFS_CHARS) {
+                    mirrorBackfill.put(PRIMARY_DB_KEY, lastGoodVal);
+                }
+            }
+
+            // Write back ONLY keys that actually need repair/backfill (no unnecessary full DB writes)
+            if (!sqliteBackfill.isEmpty()) {
                 try {
-                    for (Map.Entry<String, String> e : kvCache.entrySet()) {
-                        if (PRIMARY_DB_KEY.equals(e.getKey()) && !isValidJsonObject(e.getValue())) {
-                            continue;
+                    SQLiteDatabase db = getWritableDatabase();
+                    long now = System.currentTimeMillis();
+                    db.beginTransaction();
+                    try {
+                        for (Map.Entry<String, String> e : sqliteBackfill.entrySet()) {
+                            ContentValues cv = new ContentValues();
+                            cv.put("k", e.getKey());
+                            cv.put("v", e.getValue());
+                            cv.put("updated_at", now);
+                            long rowId = db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                            if (rowId == -1L) {
+                                throw new IllegalStateException("Failed to backfill app_kv row for key=" + e.getKey());
+                            }
                         }
-                        editor.putString(e.getKey(), e.getValue());
-                        ContentValues cv = new ContentValues();
-                        cv.put("k", e.getKey());
-                        cv.put("v", e.getValue());
-                        cv.put("updated_at", now);
-                        db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
                     }
-                    db.setTransactionSuccessful();
-                } finally {
-                    db.endTransaction();
+                } catch (Exception e) {
+                    Log.w(TAG, "SQLite reconciliation backfill failed", e);
                 }
-                editor.apply();
-            } catch (Exception ignored) {
             }
 
+            if (!mirrorBackfill.isEmpty()) {
+                try {
+                    SharedPreferences.Editor editor = mirrorPrefs.edit();
+                    for (Map.Entry<String, String> e : mirrorBackfill.entrySet()) {
+                        editor.putString(e.getKey(), e.getValue());
+                    }
+                    if (!editor.commit()) {
+                        Log.w(TAG, "mirrorPrefs reconciliation backfill commit returned false");
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "mirrorPrefs reconciliation backfill failed", e);
+                }
+            }
+
+            kvCache.clear();
+            kvCache.putAll(reconciled);
+            lastLoadError = null;
+            loadState = CacheLoadState.LOADED;
             cacheLoaded = true;
         }
+    }
+
+    private static boolean isDbSnapshotKey(String key) {
+        return PRIMARY_DB_KEY.equals(key) || LAST_GOOD_DB_KEY.equals(key);
     }
 
     static long extractDbUpdatedAt(String raw) {
@@ -298,16 +535,92 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         }
     }
 
-    private static boolean isValidJsonObject(String raw) {
+    static boolean isValidPrimaryDbJson(String raw) {
         if (raw == null) return false;
         String trimmed = raw.trim();
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
         try {
-            new JSONObject(trimmed);
-            return true;
+            JSONObject obj = new JSONObject(trimmed);
+            if (obj.length() == 0) return false;
+
+            int recognizedKeys = 0;
+            for (String k : DB_ARRAY_KEYS) {
+                if (obj.has(k) && !obj.isNull(k)) {
+                    if (!(obj.get(k) instanceof JSONArray)) return false;
+                    recognizedKeys++;
+                }
+            }
+            for (String k : DB_OBJECT_KEYS) {
+                if (obj.has(k) && !obj.isNull(k)) {
+                    if (!(obj.get(k) instanceof JSONObject)) return false;
+                    recognizedKeys++;
+                }
+            }
+            if (obj.has("focus")) {
+                if (!obj.isNull("focus") && !(obj.get("focus") instanceof JSONObject)) return false;
+                recognizedKeys++;
+            }
+            if (obj.has("version") && !obj.isNull("version")) {
+                if (!(obj.get("version") instanceof Number)) return false;
+                recognizedKeys++;
+            }
+            return recognizedKeys >= 2;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static boolean hasUserAuthoredRecords(JSONObject obj) {
+        for (String k : new String[]{"tasks", "sessions", "exams", "cards", "flashcards", "notes", "categories", "studyAdjustments"}) {
+            JSONArray arr = obj.optJSONArray(k);
+            if (arr != null && arr.length() > 0) return true;
+        }
+        JSONObject legacyLog = obj.optJSONObject("legacyLog");
+        if (legacyLog != null && legacyLog.length() > 0) return true;
+        JSONObject profile = obj.optJSONObject("profile");
+        if (profile != null && profile.optBoolean("registered", false)) return true;
+        return false;
+    }
+
+    private static boolean hasDeletionTombstones(JSONObject obj) {
+        JSONObject meta = obj.optJSONObject("meta");
+        if (meta == null) return false;
+        for (String k : new String[]{"taskDeletions", "sessionDeletions", "noteDeletions", "cardDeletions", "taskSeriesStops"}) {
+            JSONObject map = meta.optJSONObject(k);
+            if (map != null && map.length() > 0) return true;
+        }
+        return false;
+    }
+
+    private static boolean isUnintendedEmptyOverwrite(String existingRaw, String candidateRaw) {
+        if (!isValidPrimaryDbJson(existingRaw) || !isValidPrimaryDbJson(candidateRaw)) return false;
+        try {
+            JSONObject existing = new JSONObject(existingRaw);
+            JSONObject candidate = new JSONObject(candidateRaw);
+            long existingTs = extractDbUpdatedAt(existingRaw);
+            long candidateTs = extractDbUpdatedAt(candidateRaw);
+            // Legitimate deletions always carry a strictly advancing updatedAt or deletion tombstones
+            if (candidateTs > 0L && candidateTs >= existingTs) return false;
+            if (hasDeletionTombstones(candidate)) return false;
+            return existingTs > 0L
+                    && candidateTs == 0L
+                    && hasUserAuthoredRecords(existing)
+                    && !hasUserAuthoredRecords(candidate);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean shouldPromoteLastGood(String existingLastGood, String newPrimary) {
+        if (!isValidPrimaryDbJson(newPrimary)) return false;
+        if (!isValidPrimaryDbJson(existingLastGood)) return true;
+        if (isUnintendedEmptyOverwrite(existingLastGood, newPrimary)) return false;
+        long existingTs = extractDbUpdatedAt(existingLastGood);
+        long newTs = extractDbUpdatedAt(newPrimary);
+        if (existingTs > 0L && newTs > 0L && newTs < existingTs) {
+            return false;
+        }
+        return true;
     }
 
     public String getKv(String key) {
@@ -315,13 +628,25 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         ensureCacheLoaded();
         String val = kvCache.get(key);
         if (val == null) {
-            val = mirrorPrefs.getString(key, null);
+            try {
+                val = mirrorPrefs.getString(key, null);
+            } catch (Exception e) {
+                Log.w(TAG, "mirrorPrefs fallback read failed for key=" + key, e);
+            }
         }
-        // Auto-recover from rolling last-known-good snapshot if primary DB JSON was ever corrupted
-        if (PRIMARY_DB_KEY.equals(key) && val != null && !isValidJsonObject(val)) {
+        // Auto-recover from independent last-known-good snapshot if primary DB is missing or invalid
+        if (PRIMARY_DB_KEY.equals(key)
+                && ((val == null && !primaryExplicitlyRemoved) || (val != null && !isValidPrimaryDbJson(val)))) {
             String backup = kvCache.get(LAST_GOOD_DB_KEY);
-            if (backup == null) backup = mirrorPrefs.getString(LAST_GOOD_DB_KEY, null);
-            if (isValidJsonObject(backup)) {
+            if (backup == null) {
+                try {
+                    backup = mirrorPrefs.getString(LAST_GOOD_DB_KEY, null);
+                } catch (Exception e) {
+                    Log.w(TAG, "mirrorPrefs last_good read failed", e);
+                }
+            }
+            if (isValidPrimaryDbJson(backup)) {
+                Log.w(TAG, "Returning recovered " + LAST_GOOD_DB_KEY + " for " + PRIMARY_DB_KEY);
                 return backup;
             }
         }
@@ -336,36 +661,63 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 if (LAST_GOOD_DB_KEY.equals(entry.getKey())) continue;
                 String v = PRIMARY_DB_KEY.equals(entry.getKey()) ? getKv(PRIMARY_DB_KEY) : entry.getValue();
                 if (v != null) obj.put(entry.getKey(), v);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "Failed serializing kv entry key=" + entry.getKey(), e);
+            }
+        }
+        if (!obj.has(PRIMARY_DB_KEY) && !primaryExplicitlyRemoved) {
+            String recovered = getKv(PRIMARY_DB_KEY);
+            if (isValidPrimaryDbJson(recovered)) {
+                try {
+                    obj.put(PRIMARY_DB_KEY, recovered);
+                } catch (Exception e) {
+                    Log.w(TAG, "Failed attaching recovered primary DB to getAllKvJson", e);
+                }
             }
         }
         return obj.toString();
     }
 
     public boolean putKv(final String key, final String value) {
-        if (key == null || value == null) return false;
+        if (key == null || key.isEmpty() || value == null) return false;
         ensureCacheLoaded();
 
-        // Reject corrupt/truncated JSON writes to primary DB so good user data is never destroyed
-        if (PRIMARY_DB_KEY.equals(key) && !isValidJsonObject(value)) {
+        // Never allow writes to overwrite unread SQLite rows after a failed/partial load
+        if (!cacheLoaded) {
+            Log.e(TAG, "Refusing putKv for key=" + key + " because SQLite cache load failed: " + lastLoadError);
             return false;
         }
 
-        boolean mirrorOk = false;
-        boolean sqliteOk = false;
-
-        // Synchronous mirror to SharedPreferences + SQLite app_kv so data is NEVER lost on immediate app exit
-        try {
-            SharedPreferences.Editor ed = mirrorPrefs.edit().putString(key, value);
-            if (PRIMARY_DB_KEY.equals(key)) {
-                ed.putString(LAST_GOOD_DB_KEY, value);
+        if (PRIMARY_DB_KEY.equals(key)) {
+            if (!isValidPrimaryDbJson(value)) {
+                Log.w(TAG, "Rejected structurally invalid JSON write to " + PRIMARY_DB_KEY);
+                return false;
             }
-            mirrorOk = ed.commit();
-        } catch (Exception ignored) {
+            String currentPrimary = kvCache.get(PRIMARY_DB_KEY);
+            if (isUnintendedEmptyOverwrite(currentPrimary, value)) {
+                Log.w(TAG, "Rejected unintended empty shell overwrite of populated " + PRIMARY_DB_KEY);
+                return false;
+            }
+            if (value.equals(currentPrimary)) {
+                // Ensure last_good exists without rewriting primary needlessly
+                if (!isValidPrimaryDbJson(kvCache.get(LAST_GOOD_DB_KEY))) {
+                    promoteLastGoodIndependently(value);
+                }
+                return true;
+            }
+        } else {
+            String existing = kvCache.get(key);
+            if (value.equals(existing)) return true;
         }
 
+        // Phase 1: Write ONLY the target key atomically to SQLite first (keep last_good untouched during write)
+        boolean sqliteOk = false;
         synchronized (dbLock) {
             try {
+                TestFaultHooks hooks = this.testHooks;
+                if (hooks != null && hooks.forcePrimaryWriteFailure(key)) {
+                    throw new IllegalStateException("Injected primary write failure for key=" + key);
+                }
                 SQLiteDatabase db = getWritableDatabase();
                 long now = System.currentTimeMillis();
                 db.beginTransaction();
@@ -374,30 +726,41 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     cv.put("k", key);
                     cv.put("v", value);
                     cv.put("updated_at", now);
-                    db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-                    if (PRIMARY_DB_KEY.equals(key)) {
-                        ContentValues bcv = new ContentValues();
-                        bcv.put("k", LAST_GOOD_DB_KEY);
-                        bcv.put("v", value);
-                        bcv.put("updated_at", now);
-                        db.insertWithOnConflict("app_kv", null, bcv, SQLiteDatabase.CONFLICT_REPLACE);
+                    long rowId = db.insertWithOnConflict("app_kv", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                    if (rowId == -1L) {
+                        throw new IllegalStateException("SQLite insertWithOnConflict returned -1 for key=" + key);
                     }
                     db.setTransactionSuccessful();
                     sqliteOk = true;
                 } finally {
                     db.endTransaction();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e(TAG, "SQLite write failed for key=" + key, e);
             }
         }
 
-        if (!mirrorOk && !sqliteOk) {
+        if (!sqliteOk) {
             return false;
+        }
+
+        // Mirror to SharedPreferences only when size is safe for XML heap loading
+        if (value.length() <= MAX_MIRROR_PREFS_CHARS) {
+            try {
+                boolean committed = mirrorPrefs.edit().putString(key, value).commit();
+                if (!committed) {
+                    Log.w(TAG, "mirrorPrefs commit returned false for key=" + key + " (SQLite write succeeded)");
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "mirrorPrefs write failed for key=" + key + " (SQLite write succeeded)", e);
+            }
         }
 
         String prev = kvCache.put(key, value);
         if (PRIMARY_DB_KEY.equals(key)) {
-            kvCache.put(LAST_GOOD_DB_KEY, value);
+            primaryExplicitlyRemoved = false;
+            // Phase 2: Promote last_good in an independent transaction AFTER primary succeeded
+            promoteLastGoodIndependently(value);
         }
 
         if (value.equals(prev)) return true;
@@ -434,21 +797,97 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         return true;
     }
 
+    private void promoteLastGoodIndependently(final String validatedPrimary) {
+        String existingLastGood = kvCache.get(LAST_GOOD_DB_KEY);
+        if (!shouldPromoteLastGood(existingLastGood, validatedPrimary)) {
+            return;
+        }
+        if (validatedPrimary.equals(existingLastGood)) {
+            return;
+        }
+
+        boolean backupSqliteOk = false;
+        synchronized (dbLock) {
+            try {
+                TestFaultHooks hooks = this.testHooks;
+                if (hooks != null && hooks.forceLastGoodWriteFailure()) {
+                    throw new IllegalStateException("Injected last_good write failure");
+                }
+                SQLiteDatabase db = getWritableDatabase();
+                long now = System.currentTimeMillis();
+                db.beginTransaction();
+                try {
+                    ContentValues bcv = new ContentValues();
+                    bcv.put("k", LAST_GOOD_DB_KEY);
+                    bcv.put("v", validatedPrimary);
+                    bcv.put("updated_at", now);
+                    long rowId = db.insertWithOnConflict("app_kv", null, bcv, SQLiteDatabase.CONFLICT_REPLACE);
+                    if (rowId == -1L) {
+                        throw new IllegalStateException("SQLite insertWithOnConflict returned -1 for " + LAST_GOOD_DB_KEY);
+                    }
+                    db.setTransactionSuccessful();
+                    backupSqliteOk = true;
+                } finally {
+                    db.endTransaction();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Independent promotion of " + LAST_GOOD_DB_KEY + " failed; keeping previous backup", e);
+            }
+        }
+
+        if (!backupSqliteOk) return;
+
+        if (validatedPrimary.length() <= MAX_MIRROR_PREFS_CHARS) {
+            try {
+                if (!mirrorPrefs.edit().putString(LAST_GOOD_DB_KEY, validatedPrimary).commit()) {
+                    Log.w(TAG, "mirrorPrefs commit returned false for " + LAST_GOOD_DB_KEY);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "mirrorPrefs backup write failed for " + LAST_GOOD_DB_KEY, e);
+            }
+        }
+        kvCache.put(LAST_GOOD_DB_KEY, validatedPrimary);
+    }
+
     public void removeKv(final String key) {
         if (key == null) return;
         ensureCacheLoaded();
-        kvCache.remove(key);
-        try {
-            mirrorPrefs.edit().remove(key).commit();
-        } catch (Exception ignored) {
+        if (!cacheLoaded) {
+            Log.e(TAG, "Refusing removeKv for key=" + key + " because SQLite cache load failed");
+            return;
         }
-
+        boolean removed = false;
         synchronized (dbLock) {
             try {
                 SQLiteDatabase db = getWritableDatabase();
-                db.delete("app_kv", "k = ?", new String[]{key});
-            } catch (Exception ignored) {
+                db.beginTransaction();
+                try {
+                    db.delete("app_kv", "k = ?", new String[]{key});
+                    if (PRIMARY_DB_KEY.equals(key)) {
+                        db.delete("app_kv", "k = ?", new String[]{LAST_GOOD_DB_KEY});
+                    }
+                    db.setTransactionSuccessful();
+                    removed = true;
+                } finally {
+                    db.endTransaction();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to remove key=" + key + " from SQLite", e);
             }
+        }
+        if (!removed) return;
+
+        kvCache.remove(key);
+        if (PRIMARY_DB_KEY.equals(key)) {
+            primaryExplicitlyRemoved = true;
+            kvCache.remove(LAST_GOOD_DB_KEY);
+        }
+        try {
+            SharedPreferences.Editor ed = mirrorPrefs.edit().remove(key);
+            if (PRIMARY_DB_KEY.equals(key)) ed.remove(LAST_GOOD_DB_KEY);
+            ed.commit();
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to remove key=" + key + " from mirrorPrefs", e);
         }
 
         dbExecutor.execute(() -> clearNormalizedForKey(key));
@@ -456,12 +895,11 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
 
     public void clearAll() {
         ensureCacheLoaded();
-        kvCache.clear();
-        try {
-            mirrorPrefs.edit().clear().commit();
-        } catch (Exception ignored) {
+        if (!cacheLoaded) {
+            Log.e(TAG, "Refusing clearAll because SQLite cache load failed");
+            return;
         }
-
+        boolean cleared = false;
         synchronized (dbLock) {
             try {
                 SQLiteDatabase db = getWritableDatabase();
@@ -474,12 +912,24 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     db.delete("tasks", null, null);
                     db.delete("study_sessions", null, null);
                     db.delete("flashcards", null, null);
+                    db.delete("notes", null, null);
                     db.setTransactionSuccessful();
+                    cleared = true;
                 } finally {
                     db.endTransaction();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to clear SQLite database", e);
             }
+        }
+        if (!cleared) return;
+
+        kvCache.clear();
+        primaryExplicitlyRemoved = true;
+        try {
+            mirrorPrefs.edit().clear().commit();
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to clear mirrorPrefs", e);
         }
     }
 
@@ -487,7 +937,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
         try {
             Future<?> barrier = dbExecutor.submit(() -> {});
             barrier.get(800, TimeUnit.MILLISECONDS);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "flush barrier interrupted or timed out", e);
         }
     }
 
@@ -500,7 +951,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     c.moveToFirst();
                 }
                 db.execSQL("VACUUM");
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "optimizeDatabase failed", e);
             }
         }
         return getDatabaseStatsJson();
@@ -524,7 +976,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 File walFile = new File(dbFile.getPath() + "-wal");
                 if (walFile.exists()) size += walFile.length();
                 obj.put("sizeBytes", size);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "getDatabaseStatsJson failed", e);
             }
         }
         return obj.toString();
@@ -693,7 +1146,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 }
 
                 db.setTransactionSuccessful();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e(TAG, "syncV5NormalizedTables failed", e);
             } finally {
                 db.endTransaction();
             }
@@ -717,7 +1171,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     db.delete("flashcards", null, null);
                 }
                 db.setTransactionSuccessful();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e(TAG, "clearNormalizedForKey failed for key=" + key, e);
             } finally {
                 db.endTransaction();
             }
@@ -852,7 +1307,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     }
                 }
                 db.setTransactionSuccessful();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e(TAG, "syncNormalizedTable failed for key=" + key, e);
             } finally {
                 db.endTransaction();
             }
