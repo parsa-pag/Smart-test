@@ -280,17 +280,18 @@ class LocalAiManager(
             var candidate: Engine? = null
             var initialized = false
             try {
-                candidate = Engine(
+                val newEngine = Engine(
                     EngineConfig(
                         modelPath = modelFile.absolutePath,
                         backend = backend,
                         cacheDir = cache.absolutePath
                     )
                 )
-                runBlocking { candidate.initialize() }
+                candidate = newEngine
+                runBlocking { newEngine.initialize() }
                 initialized = true
-                val candidateConversation = candidate.createConversation(system)
-                engine = candidate
+                val candidateConversation = newEngine.createConversation(system)
+                engine = newEngine
                 conversation = candidateConversation
                 loadedBackend = label
                 return true
