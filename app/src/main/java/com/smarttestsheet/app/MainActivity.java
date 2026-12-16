@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
     private String pendingBackupContent;
     private SmartTestDatabase db;
     private SmartMediaStore mediaStore;
+    private LocalAiManager aiManager;
     private boolean askedNotifThisSession = false;
     private Object backInvokedCallback;
 
@@ -443,6 +444,46 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String aiStatus() {
+            return aiManager != null ? aiManager.statusJson() : "{}";
+        }
+
+        @JavascriptInterface
+        public void aiDownloadModel(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches() || aiManager == null) return;
+            aiManager.downloadModel(callbackId);
+        }
+
+        @JavascriptInterface
+        public void aiCancelDownload() {
+            if (aiManager != null) aiManager.cancelDownload();
+        }
+
+        @JavascriptInterface
+        public void aiLoadModel(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches() || aiManager == null) return;
+            aiManager.loadModel(callbackId);
+        }
+
+        @JavascriptInterface
+        public void aiSendMessage(String prompt, String contextJson, String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches() || aiManager == null) return;
+            if (prompt == null || prompt.length() > 6000 || contextJson == null || contextJson.length() > 9000) return;
+            aiManager.sendMessage(prompt, contextJson, callbackId);
+        }
+
+        @JavascriptInterface
+        public void aiResetConversation() {
+            if (aiManager != null) aiManager.resetConversation();
+        }
+
+        @JavascriptInterface
+        public void aiDeleteModel(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches() || aiManager == null) return;
+            aiManager.deleteModel(callbackId);
+        }
+
+        @JavascriptInterface
         public void pickImageFromCamera(String reqId, String target) {
             if (reqId == null || !SAFE_CALLBACK_ID.matcher(reqId).matches()) return;
             final String safeTarget = target != null && target.length() <= 40 ? target : "note";
@@ -591,6 +632,16 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void deliverAiCallback(String callbackId, String payloadJson) {
+        if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
+        final String safeId = JSONObject.quote(callbackId);
+        final String safePayload = JSONObject.quote(payloadJson != null ? payloadJson : "{}");
+        runSafeUi(() -> {
+            if (web == null) return;
+            web.evaluateJavascript("window.__aiCallback && window.__aiCallback(" + safeId + "," + safePayload + ")", null);
+        });
+    }
+
     private void deliverGhCallback(String callbackId, String jsonResult) {
         if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
         final String safeJson = jsonResult != null ? jsonResult : "{}";
@@ -611,6 +662,7 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         db = SmartTestDatabase.getInstance(this);
         mediaStore = new SmartMediaStore(this);
+        aiManager = new LocalAiManager(getApplicationContext(), this::deliverAiCallback);
         imageExecutor = Executors.newSingleThreadExecutor();
         NotificationHelper.ensureChannels(this);
         if (savedInstanceState != null) {
@@ -1290,6 +1342,15 @@ public class MainActivity extends Activity {
         } else {
             super.onActivityResult(req, res, data);
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (aiManager != null) {
+            aiManager.close();
+            aiManager = null;
+        }
+        super.onDestroy();
     }
 
     @Override
