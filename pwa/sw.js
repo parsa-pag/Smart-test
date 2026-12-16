@@ -1,8 +1,11 @@
-const CACHE_NAME = 'pag-smart-sheet-pwa-v5.6.0';
+const CACHE_NAME = 'pag-smart-sheet-pwa-v5.7.0';
 const APP_SHELL = [
   './',
   './index.html',
   './account_sync.js',
+  './assistant.js',
+  './studious-launcher.js',
+  './studious/index.html',
   './logo.png',
   './manifest.webmanifest',
   './icons/icon-192.png',

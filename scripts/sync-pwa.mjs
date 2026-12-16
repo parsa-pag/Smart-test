@@ -16,6 +16,7 @@ fs.mkdirSync(pwaDir, { recursive: true });
 
 const srcHtml = fs.readFileSync(path.join(assetsDir, 'index.html'), 'utf8');
 const srcAccountJs = fs.readFileSync(path.join(assetsDir, 'account_sync.js'), 'utf8');
+const srcAssistantJs = fs.readFileSync(path.join(assetsDir, 'assistant.js'), 'utf8');
 
 // Inject PWA manifest + apple-touch-icon links cleanly and strip Android-only file:///android_res/font rule
 let pwaHtml = srcHtml.replace(
@@ -30,10 +31,16 @@ pwaHtml = pwaHtml.replace(
 
 fs.writeFileSync(path.join(pwaDir, 'index.html'), pwaHtml, 'utf8');
 fs.writeFileSync(path.join(pwaDir, 'account_sync.js'), srcAccountJs, 'utf8');
+fs.writeFileSync(path.join(pwaDir, 'assistant.js'), srcAssistantJs, 'utf8');
+const srcStudiousLauncher = fs.readFileSync(path.join(assetsDir, 'studious-launcher.js'), 'utf8');
+fs.writeFileSync(path.join(pwaDir, 'studious-launcher.js'), srcStudiousLauncher, 'utf8');
+const studiousPwaDir = path.join(pwaDir, 'studious');
+fs.mkdirSync(studiousPwaDir, { recursive: true });
+fs.copyFileSync(path.join(assetsDir, 'studious', 'index.html'), path.join(studiousPwaDir, 'index.html'));
 
 const logoSrc = path.join(assetsDir, 'logo.png');
 if (fs.existsSync(logoSrc)) {
   fs.copyFileSync(logoSrc, path.join(pwaDir, 'logo.png'));
 }
 
-console.log('[sync-pwa] Synced pwa/index.html, pwa/account_sync.js, and pwa/logo.png from app/src/main/assets/');
+console.log('[sync-pwa] Synced pwa/index.html, pwa/account_sync.js, pwa/assistant.js, and pwa/logo.png from app/src/main/assets/');

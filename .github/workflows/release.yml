@@ -86,10 +86,10 @@ jobs:
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           fi
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
       - name: Prepare secure release sync environment (SYNC_BACKEND_URL only — no PAT in APK)
         id: sync_env
@@ -173,10 +173,15 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           printf '%s  PAG-Smart-Sheet-%s-universal.apk\n' "$APK_SHA256" "$TAG" > "${APK_OUT}.sha256"
           cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/PAG-Smart-Sheet-${TAG}.aab"
-          if [ -f app/src/main/assets/index.html ]; then
-            cp app/src/main/assets/index.html "release-artifacts/PAG-Smart-Sheet-${TAG}.html"
-          fi
           ls -lh release-artifacts/
+
+      - name: Build complete offline web package
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          node scripts/sync-pwa.mjs
+          mkdir -p release-artifacts
+          (cd pwa && zip -qr "../release-artifacts/PAG-Smart-Sheet-${TAG}-web.zip" .)
 
       - name: Clean up temporary keystores and environment files
         if: always()
@@ -204,9 +209,9 @@ jobs:
             - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}-universal.apk`** — فایل نصبی یونیورسال سازگار با تمام گوشی‌های اندروید (Android 8.0 تا 16، پردازنده‌های 32 و 64 بیتی)
             - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}-universal.apk.sha256`** — فایل بررسی اصالت SHA-256
             - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}.aab`** — بسته استاندارد انتشار در مارکت‌ها
-            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}.html`** — نسخه مستقل وب/آفلاین
+            - **`PAG-Smart-Sheet-${{ steps.tag.outputs.name }}-web.zip`** — بسته کامل وب/آفلاین شامل چت‌بات و ماژول Studious
           files: |
             release-artifacts/*.apk
             release-artifacts/*.sha256
             release-artifacts/*.aab
-            release-artifacts/*.html
+            release-artifacts/*.zip
