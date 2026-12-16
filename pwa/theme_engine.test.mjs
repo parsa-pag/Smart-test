@@ -585,7 +585,7 @@ test('Android HTML and synced PWA assets + Service Worker cache v5.6.0 stay alig
 
   assert.equal(androidSync, pwaSync);
   assert.match(pwaHtml, /manifest\.webmanifest/);
-  assert.match(swJs, /pag-smart-sheet-pwa-v5\.6\.0/);
+  assert.match(swJs, /pag-smart-sheet-pwa-v5\\.7\\.0/);
 
   const pwaHarness = createThemeHarness({}, 'pwa/index.html');
   assert.equal(Object.keys(pwaHarness.api.THEME_REGISTRY).length, 41);
