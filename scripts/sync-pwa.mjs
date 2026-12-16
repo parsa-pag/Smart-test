@@ -32,6 +32,9 @@ pwaHtml = pwaHtml.replace(
 fs.writeFileSync(path.join(pwaDir, 'index.html'), pwaHtml, 'utf8');
 fs.writeFileSync(path.join(pwaDir, 'account_sync.js'), srcAccountJs, 'utf8');
 fs.writeFileSync(path.join(pwaDir, 'assistant.js'), srcAssistantJs, 'utf8');
+const studiousPwaDir = path.join(pwaDir, 'studious');
+fs.mkdirSync(studiousPwaDir, { recursive: true });
+fs.copyFileSync(path.join(assetsDir, 'studious', 'index.html'), path.join(studiousPwaDir, 'index.html'));
 
 const logoSrc = path.join(assetsDir, 'logo.png');
 if (fs.existsSync(logoSrc)) {
