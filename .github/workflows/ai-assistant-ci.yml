@@ -69,6 +69,13 @@ jobs:
           fi
       - name: Run Android unit tests and assemble debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pag-smart-sheet-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Remove temporary debug key
         if: always()
         run: rm -f debug.keystore
