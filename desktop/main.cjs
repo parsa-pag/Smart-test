@@ -1,10 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, shell, dialog, session } = require('electron');
+const { app, BrowserWindow, shell, dialog, session, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
+const { createDesktopAiStore, ALLOWED_IPC_CHANNELS } = require('./ai_local_store.cjs');
 const APP_URL = 'https://parsa-pag.github.io/Smart-test/';
 const APP_ORIGIN = new URL(APP_URL).origin;
 const APP_PATH_PREFIX = '/Smart-test/';
+let aiStore = null;
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -32,7 +34,7 @@ function createWindow() {
     backgroundColor: '#090f24',
     title: 'PAG Smart Sheet',
     webPreferences: {
-      preload: undefined,
+      preload: path.join(__dirname, 'ai_storage_preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -98,6 +100,30 @@ app.whenReady().then(() => {
     }
     item.setSavePath(result.filePath);
   });
+
+  aiStore = createDesktopAiStore({
+    userDataDir: app.getPath('userData'),
+    safeStorage
+  });
+
+  for (const channel of ALLOWED_IPC_CHANNELS) {
+    ipcMain.handle(channel, (event, payload) => {
+      try {
+        const frameUrl = event && event.senderFrame ? event.senderFrame.url : '';
+        const parsed = new URL(frameUrl);
+        if (parsed.origin !== APP_ORIGIN || !parsed.pathname.startsWith(APP_PATH_PREFIX)) {
+          return { ok: false, code: 'ORIGIN_DENIED' };
+        }
+      } catch {
+        return { ok: false, code: 'ORIGIN_DENIED' };
+      }
+      try {
+        return aiStore.handle(channel, payload);
+      } catch {
+        return { ok: false, code: 'DESKTOP_STORE_ERROR' };
+      }
+    });
+  }
 
   createWindow();
 

@@ -36,6 +36,7 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
+import com.smarttestsheet.app.ai.AiBridgeRouter;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -86,6 +87,7 @@ public class MainActivity extends Activity {
     private ExecutorService imageExecutor;
     private String pendingBackupContent;
     private SmartTestDatabase db;
+    private AiBridgeRouter aiBridge;
     private SmartMediaStore mediaStore;
     private boolean askedNotifThisSession = false;
     private Object backInvokedCallback;
@@ -580,6 +582,148 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        // ==================== SMART AI INFRASTRUCTURE BRIDGE (NO RAW KEY GETTER) ====================
+
+        @JavascriptInterface
+        public String aiStoreStatus() {
+            return aiBridge != null ? aiBridge.getStatusJson() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiCreateConversation(String payloadJson) {
+            return aiBridge != null ? aiBridge.createConversation(payloadJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiListConversations(boolean includeDeleted) {
+            return aiBridge != null ? aiBridge.listConversations(includeDeleted) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiRenameConversation(String id, String newTitle) {
+            return aiBridge != null ? aiBridge.renameConversation(id, newTitle) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiDeleteConversation(String id) {
+            return aiBridge != null ? aiBridge.deleteConversation(id) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiRestoreConversation(String id) {
+            return aiBridge != null ? aiBridge.restoreConversation(id) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiPurgeConversation(String id) {
+            return aiBridge != null ? aiBridge.purgeConversation(id) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiAppendMessage(String payloadJson) {
+            return aiBridge != null ? aiBridge.appendMessage(payloadJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiListMessages(String conversationId, int limit) {
+            return aiBridge != null ? aiBridge.listMessages(conversationId, limit) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiUpsertMemory(String payloadJson) {
+            return aiBridge != null ? aiBridge.upsertMemory(payloadJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiListMemories(String categoryFilter, boolean activeOnly) {
+            return aiBridge != null ? aiBridge.listMemories(categoryFilter, activeOnly) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiDeleteMemory(String id) {
+            return aiBridge != null ? aiBridge.deleteMemory(id) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiSavePlanBatch(String payloadJson) {
+            return aiBridge != null ? aiBridge.savePlanBatch(payloadJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiUpdatePlanBatchStatus(String id, String status, String appliedTaskIdsJson, String previousSnapshotJson) {
+            return aiBridge != null ? aiBridge.updatePlanBatchStatus(id, status, appliedTaskIdsJson, previousSnapshotJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiListPlanBatches(int limit) {
+            return aiBridge != null ? aiBridge.listPlanBatches(limit) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiSetPreference(String key, String valueJson) {
+            return aiBridge != null ? aiBridge.setPreference(key, valueJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiGetPreference(String key) {
+            return aiBridge != null ? aiBridge.getPreference(key) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiDeleteAllData() {
+            return aiBridge != null ? aiBridge.deleteAllAiData() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiKeySet(String providerId, String rawKey) {
+            return aiBridge != null ? aiBridge.setApiKey(providerId, rawKey) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiKeyStatus(String providerId) {
+            return aiBridge != null ? aiBridge.getApiKeyStatus(providerId) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiKeyListConfigured() {
+            return aiBridge != null ? aiBridge.listConfiguredApiKeys() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiKeyDelete(String providerId) {
+            return aiBridge != null ? aiBridge.deleteApiKey(providerId) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String aiKeyClearAll() {
+            return aiBridge != null ? aiBridge.clearAllApiKeys() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String examDetailPut(String examId, String detailJson) {
+            return aiBridge != null ? aiBridge.putExamDetail(examId, detailJson) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String examDetailGet(String examId) {
+            return aiBridge != null ? aiBridge.getExamDetail(examId) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public boolean examDetailHas(String examId) {
+            return aiBridge != null && aiBridge.hasExamDetail(examId);
+        }
+
+        @JavascriptInterface
+        public String examDetailDelete(String examId) {
+            return aiBridge != null ? aiBridge.deleteExamDetail(examId) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String examDetailListIds() {
+            return aiBridge != null ? aiBridge.listExamDetailIds() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
     }
 
     private void runSafeUi(Runnable action) {
@@ -610,6 +754,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         activeInstance = new WeakReference<>(this);
         db = SmartTestDatabase.getInstance(this);
+        aiBridge = new AiBridgeRouter(this, db);
         mediaStore = new SmartMediaStore(this);
         imageExecutor = Executors.newSingleThreadExecutor();
         NotificationHelper.ensureChannels(this);

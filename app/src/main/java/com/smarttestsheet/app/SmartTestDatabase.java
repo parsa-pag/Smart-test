@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class SmartTestDatabase extends SQLiteOpenHelper {
     private static final String TAG = "SmartTestDatabase";
     private static final String DB_NAME = "smart_test_sheet.db";
-    private static final int DB_VERSION = 5;
+    private static final int DB_VERSION = 6;
     private static final String BACKUP_PREFS = "sts_kv_mirror_prefs";
     static final String PRIMARY_DB_KEY = "sts_v5_db";
     static final String LAST_GOOD_DB_KEY = "sts_v5_db_last_good";
@@ -230,6 +230,17 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                         "created_at INTEGER NOT NULL DEFAULT 0, " +
                         "updated_at INTEGER NOT NULL DEFAULT 0)"
         );
+
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS exam_details (" +
+                        "exam_id TEXT PRIMARY KEY, " +
+                        "schema_version INTEGER NOT NULL DEFAULT 1, " +
+                        "details_json TEXT NOT NULL, " +
+                        "key_complete INTEGER NOT NULL DEFAULT 0, " +
+                        "question_count INTEGER NOT NULL DEFAULT 0, " +
+                        "captured_at INTEGER NOT NULL DEFAULT 0, " +
+                        "updated_at INTEGER NOT NULL DEFAULT 0)"
+        );
     }
 
     @Override
@@ -250,6 +261,18 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             ensureColumnExists(db, "flashcards", "front_image_ref", "TEXT NOT NULL DEFAULT ''");
             ensureColumnExists(db, "flashcards", "back_image_ref", "TEXT NOT NULL DEFAULT ''");
             ensureColumnExists(db, "flashcards", "updated_at", "INTEGER NOT NULL DEFAULT 0");
+        }
+        if (oldVersion < 6) {
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS exam_details (" +
+                            "exam_id TEXT PRIMARY KEY, " +
+                            "schema_version INTEGER NOT NULL DEFAULT 1, " +
+                            "details_json TEXT NOT NULL, " +
+                            "key_complete INTEGER NOT NULL DEFAULT 0, " +
+                            "question_count INTEGER NOT NULL DEFAULT 0, " +
+                            "captured_at INTEGER NOT NULL DEFAULT 0, " +
+                            "updated_at INTEGER NOT NULL DEFAULT 0)"
+            );
         }
     }
 
@@ -913,6 +936,7 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                     db.delete("study_sessions", null, null);
                     db.delete("flashcards", null, null);
                     db.delete("notes", null, null);
+                    db.delete("exam_details", null, null);
                     db.setTransactionSuccessful();
                     cleared = true;
                 } finally {
@@ -971,6 +995,8 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
                 obj.put("tasks", DatabaseUtils.queryNumEntries(db, "tasks"));
                 obj.put("sessions", DatabaseUtils.queryNumEntries(db, "study_sessions"));
                 obj.put("flashcards", DatabaseUtils.queryNumEntries(db, "flashcards"));
+                obj.put("examDetails", DatabaseUtils.queryNumEntries(db, "exam_details"));
+                obj.put("dbVersion", DB_VERSION);
                 File dbFile = appContext.getDatabasePath(DB_NAME);
                 long size = dbFile.exists() ? dbFile.length() : 0L;
                 File walFile = new File(dbFile.getPath() + "-wal");
@@ -1314,4 +1340,158 @@ public class SmartTestDatabase extends SQLiteOpenHelper {
             }
         }
     }
+
+    // ==================== EXAM DETAILS (v6, ISOLATED FROM sts_v5_db) ====================
+
+    private static final int MAX_EXAM_DETAIL_CHARS = 512 * 1024;
+    private static final java.util.regex.Pattern SAFE_EXAM_DETAIL_ID =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_.-]{2,80}$");
+
+    private static boolean isValidExamDetailId(String examId) {
+        return examId != null && SAFE_EXAM_DETAIL_ID.matcher(examId).matches();
+    }
+
+    public String putExamDetail(String examId, String detailJson) {
+        try {
+            if (!isValidExamDetailId(examId)) {
+                return new JSONObject().put("ok", false).put("code", "INVALID_EXAM_ID").toString();
+            }
+            if (detailJson == null || detailJson.isEmpty() || detailJson.length() > MAX_EXAM_DETAIL_CHARS) {
+                return new JSONObject().put("ok", false).put("code", "INVALID_PAYLOAD").toString();
+            }
+            JSONObject obj = new JSONObject(detailJson);
+            int schemaVersion = Math.max(1, obj.optInt("schemaVersion", 1));
+            JSONObject keyStatus = obj.optJSONObject("keyStatus");
+            boolean keyComplete = keyStatus != null && keyStatus.optBoolean("complete", false);
+            int questionCount = Math.max(0, Math.min(2000, obj.optInt("count", 0)));
+            long now = System.currentTimeMillis();
+            long capturedAt = obj.optLong("capturedAt", now);
+            if (capturedAt <= 0L) capturedAt = now;
+
+            synchronized (dbLock) {
+                SQLiteDatabase db = getWritableDatabase();
+                ContentValues cv = new ContentValues();
+                cv.put("exam_id", examId);
+                cv.put("schema_version", schemaVersion);
+                cv.put("details_json", obj.toString());
+                cv.put("key_complete", keyComplete ? 1 : 0);
+                cv.put("question_count", questionCount);
+                cv.put("captured_at", capturedAt);
+                cv.put("updated_at", now);
+                long rowId = db.insertWithOnConflict("exam_details", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                if (rowId == -1L) {
+                    return new JSONObject().put("ok", false).put("code", "DB_WRITE_FAILED").toString();
+                }
+            }
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("examId", examId)
+                    .put("schemaVersion", schemaVersion)
+                    .put("keyComplete", keyComplete)
+                    .put("updatedAt", now)
+                    .toString();
+        } catch (Exception e) {
+            Log.w(TAG, "putExamDetail failed", e);
+            return "{\"ok\":false,\"code\":\"EXAM_DETAIL_ERROR\"}";
+        }
+    }
+
+    public String getExamDetailJson(String examId) {
+        try {
+            if (!isValidExamDetailId(examId)) {
+                return new JSONObject().put("ok", false).put("code", "INVALID_EXAM_ID").toString();
+            }
+            synchronized (dbLock) {
+                SQLiteDatabase db = getReadableDatabase();
+                try (Cursor c = db.rawQuery(
+                        "SELECT details_json, schema_version, key_complete, question_count, captured_at, updated_at " +
+                                "FROM exam_details WHERE exam_id = ?",
+                        new String[]{examId}
+                )) {
+                    if (c.moveToFirst()) {
+                        return new JSONObject()
+                                .put("ok", true)
+                                .put("found", true)
+                                .put("examId", examId)
+                                .put("schemaVersion", c.getInt(1))
+                                .put("keyComplete", c.getInt(2) != 0)
+                                .put("questionCount", c.getInt(3))
+                                .put("capturedAt", c.getLong(4))
+                                .put("updatedAt", c.getLong(5))
+                                .put("detail", new JSONObject(c.getString(0)))
+                                .toString();
+                    }
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("found", false)
+                            .put("examId", examId)
+                            .put("detailsStatus", "unavailable_legacy")
+                            .toString();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "getExamDetailJson failed", e);
+            return "{\"ok\":false,\"code\":\"EXAM_DETAIL_ERROR\"}";
+        }
+    }
+
+    public boolean hasExamDetail(String examId) {
+        if (!isValidExamDetailId(examId)) return false;
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getReadableDatabase();
+                try (Cursor c = db.rawQuery(
+                        "SELECT 1 FROM exam_details WHERE exam_id = ? LIMIT 1",
+                        new String[]{examId}
+                )) {
+                    return c.moveToFirst();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "hasExamDetail failed", e);
+                return false;
+            }
+        }
+    }
+
+    public String deleteExamDetail(String examId) {
+        try {
+            if (!isValidExamDetailId(examId)) {
+                return new JSONObject().put("ok", false).put("code", "INVALID_EXAM_ID").toString();
+            }
+            synchronized (dbLock) {
+                SQLiteDatabase db = getWritableDatabase();
+                int rows = db.delete("exam_details", "exam_id = ?", new String[]{examId});
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("examId", examId)
+                        .put("deleted", rows > 0)
+                        .toString();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "deleteExamDetail failed", e);
+            return "{\"ok\":false,\"code\":\"EXAM_DETAIL_ERROR\"}";
+        }
+    }
+
+    public String listExamDetailIdsJson() {
+        JSONArray ids = new JSONArray();
+        synchronized (dbLock) {
+            try {
+                SQLiteDatabase db = getReadableDatabase();
+                try (Cursor c = db.rawQuery(
+                        "SELECT exam_id FROM exam_details ORDER BY updated_at DESC",
+                        null
+                )) {
+                    while (c.moveToNext()) {
+                        ids.put(c.getString(0));
+                    }
+                }
+                return new JSONObject().put("ok", true).put("ids", ids).toString();
+            } catch (Exception e) {
+                Log.w(TAG, "listExamDetailIdsJson failed", e);
+                return "{\"ok\":false,\"code\":\"EXAM_DETAIL_ERROR\"}";
+            }
+        }
+    }
 }
+
