@@ -724,6 +724,19 @@ public class MainActivity extends Activity {
         public String examDetailListIds() {
             return aiBridge != null ? aiBridge.listExamDetailIds() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
         }
+
+        @JavascriptInterface
+        public String aiHttpRequest(String requestId, String specJson, String callbackId) {
+            if (aiBridge == null || callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) {
+                return "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+            }
+            return aiBridge.startAiHttpRequest(requestId, specJson, eventJson -> deliverAiCallback(callbackId, eventJson));
+        }
+
+        @JavascriptInterface
+        public boolean aiHttpCancel(String requestId) {
+            return aiBridge != null && aiBridge.cancelAiHttpRequest(requestId);
+        }
     }
 
     private void runSafeUi(Runnable action) {
@@ -743,6 +756,19 @@ public class MainActivity extends Activity {
             String encoded = JSONObject.quote(safeJson);
             web.evaluateJavascript(
                     "window.__ghCallback && window.__ghCallback('" + callbackId + "', " + encoded + ")",
+                    null
+            );
+        });
+    }
+
+    private void deliverAiCallback(String callbackId, String jsonEvent) {
+        if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
+        final String safeJson = jsonEvent != null ? jsonEvent : "{}";
+        runSafeUi(() -> {
+            if (web == null) return;
+            String encoded = JSONObject.quote(safeJson);
+            web.evaluateJavascript(
+                    "window.__smartAiHttpCallback && window.__smartAiHttpCallback('" + callbackId + "', " + encoded + ")",
                     null
             );
         });
@@ -1084,6 +1110,10 @@ public class MainActivity extends Activity {
         if (imageExecutor != null) {
             imageExecutor.shutdownNow();
             imageExecutor = null;
+        }
+        if (aiBridge != null) {
+            aiBridge.shutdown();
+            aiBridge = null;
         }
         if (activeInstance.get() == this) {
             activeInstance.clear();

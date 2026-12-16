@@ -35,7 +35,9 @@ const ALLOWED_CHANNELS = new Set([
   'ai:key:status',
   'ai:key:listConfigured',
   'ai:key:delete',
-  'ai:key:clearAll'
+  'ai:key:clearAll',
+  'ai:http:request',
+  'ai:http:cancel'
 ]);
 
 contextBridge.exposeInMainWorld('SMART_AI_DESKTOP', Object.freeze({
@@ -44,5 +46,15 @@ contextBridge.exposeInMainWorld('SMART_AI_DESKTOP', Object.freeze({
       return Promise.resolve({ ok: false, code: 'CHANNEL_DENIED' });
     }
     return ipcRenderer.invoke(channel, payload && typeof payload === 'object' ? payload : {});
+  },
+  onHttpEvent(handler) {
+    if (typeof handler !== 'function') return () => {};
+    const wrapped = (_event, data) => {
+      if (data && typeof data === 'object') handler(data);
+    };
+    ipcRenderer.on('ai:http:event', wrapped);
+    return () => {
+      ipcRenderer.removeListener('ai:http:event', wrapped);
+    };
   }
 }));

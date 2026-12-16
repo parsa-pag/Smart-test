@@ -100,7 +100,8 @@ test('Desktop preload is sandbox-safe and main.cjs enforces origin check on IPC 
   const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.doesNotMatch(preload, /require\(['"](node:)?(fs|path|child_process|os)['"]\)/);
   assert.match(preload, /ALLOWED_CHANNELS/);
-  assert.match(main, /parsed\.origin !== APP_ORIGIN/);
+  assert.match(main, /function isTrustedAppSender/);
+  assert.match(main, /parsed\.origin === APP_ORIGIN && parsed\.pathname\.startsWith\(APP_PATH_PREFIX\)/);
   assert.match(main, /ai_storage_preload\.cjs/);
   assert.match(main, /safeStorage/);
 });

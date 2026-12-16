@@ -2307,6 +2307,7 @@ html, body { overflow-x: clip; }
 
   <script src="account_sync.js"></script>
   <script src="smart_ai_core.js"></script>
+  <script src="smart_ai_providers.js"></script>
   <script>
 
 (function(){
@@ -13405,6 +13406,7 @@ setTimeout(() => {
       readProfile: () => ({
         displayName: (DB.profile && DB.profile.displayName) || '',
         goal: (DB.profile && DB.profile.goal) || '',
+        isPrivate: !!(DB.profile && DB.profile.isPrivate),
         examGoalName: (DB.settings && DB.settings.examGoalName) || '',
         examDate: (DB.settings && DB.settings.examDate) || '',
         dailyGoalHours: Number((DB.settings && DB.settings.dailyGoalHours) || 0)
@@ -13446,7 +13448,7 @@ setTimeout(() => {
         const days = weekDays(offset);
         const daySet = new Set(days);
         const tasks = Array.isArray(DB.tasks)
-          ? DB.tasks.filter(t => t && daySet.has(t.date)).map(t => ({
+          ? DB.tasks.filter(t => t && daySet.has(t.date) && !isTaskExcludedFromStats(t)).map(t => ({
               id: t.id,
               kind: t.kind || 'day',
               date: t.date,
@@ -13457,10 +13459,77 @@ setTimeout(() => {
               actType: t.actType || 'study',
               mode: t.mode || 'time',
               done: !!t.done,
-              repeatWeekly: !!t.repeatWeekly
+              repeatWeekly: !!t.repeatWeekly,
+              excludeFromStudyTime: !!t.excludeFromStudyTime
             }))
           : [];
         return { weekDays: days, tasks };
+      },
+      readSubjectPerformance: () => {
+        const byCat = {};
+        const catNames = {};
+        (Array.isArray(DB.categories) ? DB.categories : []).forEach(c => {
+          catNames[Number(c.id)] = String(c.name || c.n || '');
+        });
+        const wDays = new Set(weekDays(0));
+        allStudyEvents().forEach(ev => {
+          const cid = Number(ev.catId || 0);
+          if (!byCat[cid]) {
+            byCat[cid] = { catId: cid, name: catNames[cid] || '', totalSec: 0, weekSec: 0, examCount: 0, avgPercent: null, _pctSum: 0, _pctCount: 0 };
+          }
+          const sec = Math.max(0, Math.round(Number(ev.sec) || 0));
+          byCat[cid].totalSec += sec;
+          if (wDays.has(ev.d)) byCat[cid].weekSec += sec;
+        });
+        (Array.isArray(DB.exams) ? DB.exams : []).forEach(ex => {
+          if (!ex) return;
+          const cid = Number(ex.catId || 0);
+          if (!byCat[cid]) {
+            byCat[cid] = { catId: cid, name: catNames[cid] || '', totalSec: 0, weekSec: 0, examCount: 0, avgPercent: null, _pctSum: 0, _pctCount: 0 };
+          }
+          byCat[cid].examCount++;
+          if (!ex.incompleteKey && Number.isFinite(Number(ex.percent))) {
+            byCat[cid]._pctSum += Number(ex.percent);
+            byCat[cid]._pctCount++;
+          }
+        });
+        return Object.values(byCat).map(row => ({
+          catId: row.catId,
+          name: row.name,
+          totalSec: row.totalSec,
+          weekSec: row.weekSec,
+          examCount: row.examCount,
+          avgPercent: row._pctCount > 0 ? Math.round((row._pctSum / row._pctCount) * 10) / 10 : null
+        }));
+      },
+      readFlashcardsSummary: (opts) => {
+        const lim = opts && Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(30, Number(opts.limit))) : 10;
+        const subId = opts && opts.subjectId !== undefined && opts.subjectId !== null ? Number(opts.subjectId) : null;
+        return (Array.isArray(DB.cards) ? DB.cards : [])
+          .filter(c => c && (subId === null || Number(c.catId || 0) === subId))
+          .slice(0, lim)
+          .map(c => ({
+            id: c.id,
+            catId: Number(c.catId || 0),
+            front: String(c.front || '').slice(0, 160),
+            back: String(c.back || '').slice(0, 160),
+            box: Number(c.box || 0)
+          }));
+      },
+      readNotesSummary: (opts) => {
+        const lim = opts && Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(20, Number(opts.limit))) : 8;
+        const subId = opts && opts.subjectId !== undefined && opts.subjectId !== null ? Number(opts.subjectId) : null;
+        return (Array.isArray(DB.notes) ? DB.notes : [])
+          .filter(n => n && (subId === null || Number(n.subjectId || 0) === subId))
+          .slice(0, lim)
+          .map(n => ({
+            id: n.id,
+            subjectId: Number(n.subjectId || 0),
+            title: String(n.title || '').slice(0, 100),
+            description: String(n.description || '').slice(0, 220),
+            importance: n.importance || '',
+            difficulty: n.difficulty || ''
+          }));
       },
       applyTasks: (validatedTasks) => {
         if (!Array.isArray(validatedTasks) || !validatedTasks.length) return { ok: false, appliedTaskIds: [] };

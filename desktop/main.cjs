@@ -3,10 +3,12 @@
 const { app, BrowserWindow, shell, dialog, session, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const { createDesktopAiStore, ALLOWED_IPC_CHANNELS } = require('./ai_local_store.cjs');
+const { createDesktopAiHttpGateway } = require('./ai_provider_gateway.cjs');
 const APP_URL = 'https://parsa-pag.github.io/Smart-test/';
 const APP_ORIGIN = new URL(APP_URL).origin;
 const APP_PATH_PREFIX = '/Smart-test/';
 let aiStore = null;
+let aiHttpGateway = null;
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -105,16 +107,21 @@ app.whenReady().then(() => {
     userDataDir: app.getPath('userData'),
     safeStorage
   });
+  aiHttpGateway = createDesktopAiHttpGateway({ aiStore });
+
+  function isTrustedAppSender(event) {
+    try {
+      const frameUrl = event && event.senderFrame ? event.senderFrame.url : '';
+      const parsed = new URL(frameUrl);
+      return parsed.origin === APP_ORIGIN && parsed.pathname.startsWith(APP_PATH_PREFIX);
+    } catch {
+      return false;
+    }
+  }
 
   for (const channel of ALLOWED_IPC_CHANNELS) {
     ipcMain.handle(channel, (event, payload) => {
-      try {
-        const frameUrl = event && event.senderFrame ? event.senderFrame.url : '';
-        const parsed = new URL(frameUrl);
-        if (parsed.origin !== APP_ORIGIN || !parsed.pathname.startsWith(APP_PATH_PREFIX)) {
-          return { ok: false, code: 'ORIGIN_DENIED' };
-        }
-      } catch {
+      if (!isTrustedAppSender(event)) {
         return { ok: false, code: 'ORIGIN_DENIED' };
       }
       try {
@@ -125,6 +132,26 @@ app.whenReady().then(() => {
     });
   }
 
+  ipcMain.handle('ai:http:request', (event, payload) => {
+    if (!isTrustedAppSender(event)) {
+      return { ok: false, code: 'ORIGIN_DENIED' };
+    }
+    return aiHttpGateway.executeRequest(payload, evt => {
+      try {
+        if (event && event.sender && !event.sender.isDestroyed()) {
+          event.sender.send('ai:http:event', evt);
+        }
+      } catch { /* renderer closed */ }
+    });
+  });
+
+  ipcMain.handle('ai:http:cancel', (event, payload) => {
+    if (!isTrustedAppSender(event)) {
+      return { ok: false, code: 'ORIGIN_DENIED' };
+    }
+    return aiHttpGateway.cancel(payload && payload.requestId);
+  });
+
   createWindow();
 
   app.on('activate', () => {
@@ -133,6 +160,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (aiHttpGateway) aiHttpGateway.shutdown();
   if (process.platform !== 'darwin') app.quit();
 });
 

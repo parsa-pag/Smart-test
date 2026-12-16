@@ -4,6 +4,7 @@ const APP_SHELL = [
   './index.html',
   './account_sync.js',
   './smart_ai_core.js',
+  './smart_ai_providers.js',
   './logo.png',
   './manifest.webmanifest',
   './icons/icon-192.png',

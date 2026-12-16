@@ -16,11 +16,13 @@ public final class AiBridgeRouter {
     private final Context appContext;
     private final SmartAiDatabase aiDb;
     private final SmartTestDatabase mainDb;
+    private final AiProviderHttpGateway httpGateway;
 
     public AiBridgeRouter(Context context, SmartTestDatabase mainDb) {
         this.appContext = context.getApplicationContext();
         this.aiDb = SmartAiDatabase.getInstance(this.appContext);
         this.mainDb = mainDb;
+        this.httpGateway = new AiProviderHttpGateway(this.appContext);
     }
 
     public SmartAiDatabase getAiDatabase() {
@@ -139,5 +141,18 @@ public final class AiBridgeRouter {
 
     public String listExamDetailIds() {
         return mainDb.listExamDetailIdsJson();
+    }
+
+    // Trusted native HTTPS gateway for external OpenAI-compatible AI providers
+    public String startAiHttpRequest(String requestId, String specJson, AiProviderHttpGateway.EventEmitter emitter) {
+        return httpGateway.startRequest(requestId, specJson, emitter);
+    }
+
+    public boolean cancelAiHttpRequest(String requestId) {
+        return httpGateway.cancel(requestId);
+    }
+
+    public void shutdown() {
+        httpGateway.shutdown();
     }
 }

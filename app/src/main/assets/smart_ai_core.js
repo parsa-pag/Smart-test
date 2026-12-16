@@ -1225,13 +1225,37 @@
     return {
       async buildContext(options) {
         var opts = options || {};
-        var redactPii = opts.redactPii !== false;
-        var maxChars = Math.max(1000, Math.min(24000, Number(opts.maxChars) || 8000));
         var hooks = getHostHooks() || {};
-        var study = typeof hooks.readStudySummary === 'function' ? hooks.readStudySummary() : null;
-        var schedule = typeof hooks.readWeeklySchedule === 'function' ? hooks.readWeeklySchedule() : null;
-        var rawExams = typeof hooks.readExamHistory === 'function' ? hooks.readExamHistory() : [];
-        var memRes = await memoryManager.list('', true);
+        var profile = typeof hooks.readProfile === 'function' ? hooks.readProfile() : null;
+        var isPrivate = Boolean(profile && profile.isPrivate);
+        // Privacy setting always forces PII redaction regardless of caller override
+        var redactPii = isPrivate || opts.redactPii !== false;
+        var maxChars = Math.max(1000, Math.min(24000, Number(opts.maxChars) || 8000));
+
+        var includeStudy = opts.includeStudy !== false;
+        var includeSchedule = opts.includeSchedule !== false;
+        var includeExams = opts.includeExams !== false;
+        var includeMemories = opts.includeMemories !== false;
+        var includeSubjectPerformance = opts.includeSubjectPerformance === true;
+        var includeFlashcards = opts.includeFlashcards === true;
+        var includeNotes = opts.includeNotes === true;
+
+        var study = (includeStudy && typeof hooks.readStudySummary === 'function') ? hooks.readStudySummary() : null;
+        var rawSchedule = (includeSchedule && typeof hooks.readWeeklySchedule === 'function') ? hooks.readWeeklySchedule(opts.scheduleOptions) : null;
+        var schedule = null;
+        if (rawSchedule && typeof rawSchedule === 'object') {
+          var rawTasks = Array.isArray(rawSchedule.tasks) ? rawSchedule.tasks : [];
+          schedule = {
+            weekDays: Array.isArray(rawSchedule.weekDays) ? rawSchedule.weekDays : [],
+            tasks: rawTasks.filter(function (t) { return t && !t.excludeFromStats; }).map(function (t) {
+              if (!t.excludeFromStudyTime) return t;
+              return Object.assign({}, t, { excludeFromStudyTime: true });
+            })
+          };
+        }
+
+        var rawExams = (includeExams && typeof hooks.readExamHistory === 'function') ? hooks.readExamHistory() : [];
+        var memRes = includeMemories ? await memoryManager.list('', true) : { memories: [] };
         var memories = memRes && Array.isArray(memRes.memories)
           ? memRes.memories.map(function (m) {
               return { category: m.category, key: m.memoryKey, content: m.content };
@@ -1239,37 +1263,48 @@
           : [];
 
         var exams = [];
-        var limit = Math.max(1, Math.min(30, Number(opts.maxExams) || 12));
-        for (var i = 0; i < Math.min(rawExams.length, limit); i++) {
-          var ex = rawExams[i];
-          if (!ex) continue;
-          var hasDet = examDetailsManager ? (await examDetailsManager.get(ex.id)).found : false;
-          exams.push({
-            id: ex.id,
-            title: cleanText(ex.title || '', 80),
-            catId: Number(ex.catId || 0),
-            ts: Number(ex.ts || 0),
-            count: Number(ex.count || 0),
-            correct: Number(ex.correct || 0),
-            wrong: Number(ex.wrong || 0),
-            blank: Number(ex.blank || 0),
-            deleted: Number(ex.deleted || 0),
-            missingKey: Number(ex.missingKey || 0),
-            incompleteKey: Boolean(ex.incompleteKey || Number(ex.missingKey || 0) > 0),
-            // Never surface a misleading numeric score for an incomplete key
-            percent: (ex.incompleteKey || Number(ex.missingKey || 0) > 0) ? null : ex.percent,
-            elapsedSec: Number(ex.elapsedSec || 0),
-            avgQSec: Number(ex.avgQSec || 0),
-            detailsStatus: hasDet ? 'available' : 'unavailable_legacy'
-          });
+        if (includeExams) {
+          var limit = Math.max(1, Math.min(30, Number(opts.maxExams) || 12));
+          for (var i = 0; i < Math.min(rawExams.length, limit); i++) {
+            var ex = rawExams[i];
+            if (!ex) continue;
+            var hasDet = examDetailsManager ? (await examDetailsManager.get(ex.id)).found : false;
+            exams.push({
+              id: ex.id,
+              title: cleanText(ex.title || '', 80),
+              catId: Number(ex.catId || 0),
+              ts: Number(ex.ts || 0),
+              count: Number(ex.count || 0),
+              correct: Number(ex.correct || 0),
+              wrong: Number(ex.wrong || 0),
+              blank: Number(ex.blank || 0),
+              deleted: Number(ex.deleted || 0),
+              missingKey: Number(ex.missingKey || 0),
+              incompleteKey: Boolean(ex.incompleteKey || Number(ex.missingKey || 0) > 0),
+              // Never surface a misleading numeric score for an incomplete key
+              percent: (ex.incompleteKey || Number(ex.missingKey || 0) > 0) ? null : ex.percent,
+              elapsedSec: Number(ex.elapsedSec || 0),
+              avgQSec: Number(ex.avgQSec || 0),
+              detailsStatus: hasDet ? 'available' : 'unavailable_legacy'
+            });
+          }
         }
 
-        var profile = typeof hooks.readProfile === 'function' ? hooks.readProfile() : null;
         var safeProfile = null;
         if (profile && !redactPii) {
-          safeProfile = { displayName: profile.displayName || '', goal: profile.goal || '' };
+          safeProfile = {
+            displayName: profile.displayName || '',
+            goal: profile.goal || '',
+            examGoalName: profile.examGoalName || '',
+            examDate: profile.examDate || '',
+            dailyGoalHours: Number(profile.dailyGoalHours || 0)
+          };
         } else if (profile) {
-          safeProfile = { goal: profile.goal || '' };
+          safeProfile = {
+            goal: profile.goal || '',
+            examGoalName: profile.examGoalName || '',
+            dailyGoalHours: Number(profile.dailyGoalHours || 0)
+          };
         }
 
         var payload = {
@@ -1281,8 +1316,23 @@
           exams: exams,
           memories: memories
         };
+
+        if (includeSubjectPerformance && typeof hooks.readSubjectPerformance === 'function') {
+          payload.subjectPerformance = hooks.readSubjectPerformance(opts);
+        }
+        if (includeFlashcards && typeof hooks.readFlashcardsSummary === 'function') {
+          var maxCards = Math.max(1, Math.min(30, Number(opts.maxFlashcards) || 10));
+          payload.flashcards = hooks.readFlashcardsSummary({ limit: maxCards, subjectId: opts.subjectId });
+        }
+        if (includeNotes && typeof hooks.readNotesSummary === 'function') {
+          var maxNotes = Math.max(1, Math.min(20, Number(opts.maxNotes) || 8));
+          payload.notes = hooks.readNotesSummary({ limit: maxNotes, subjectId: opts.subjectId });
+        }
+
         var serialized = JSON.stringify(payload);
         if (serialized.length > maxChars) {
+          if (payload.notes) payload.notes = payload.notes.slice(0, Math.min(3, payload.notes.length));
+          if (payload.flashcards) payload.flashcards = payload.flashcards.slice(0, Math.min(4, payload.flashcards.length));
           payload.exams = payload.exams.slice(0, Math.min(5, payload.exams.length));
           payload.truncated = true;
           serialized = JSON.stringify(payload);
