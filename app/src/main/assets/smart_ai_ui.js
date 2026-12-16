@@ -460,6 +460,8 @@
     var opts = options || {};
     var aiCore = opts.aiCore || null;
     var providers = opts.providers || null;
+    var intelligence = opts.intelligence || null;
+    var getIntelligenceInput = typeof opts.getIntelligenceInput === 'function' ? opts.getIntelligenceInput : null;
     var onChange = typeof opts.onChange === 'function' ? opts.onChange : function () {};
     var onStreamDelta = typeof opts.onStreamDelta === 'function' ? opts.onStreamDelta : function () {};
     var onToast = typeof opts.onToast === 'function' ? opts.onToast : function () {};
@@ -471,7 +473,7 @@
     var state = {
       initialized: false,
       loading: false,
-      subView: 'chat', // 'chat' | 'providers' | 'memory'
+      subView: 'chat', // 'chat' | 'insights' | 'providers' | 'memory'
       historyDrawerOpen: false,
       searchQuery: '',
       introDismissed: false,
@@ -515,7 +517,14 @@
       chatError: null,
       confirmPending: null,
       renameConvId: '',
-      renameTitleDraft: ''
+      renameTitleDraft: '',
+
+      // Phase 3B Educational Intelligence & Plan Batch state
+      intelReport: null,
+      planBatches: [],
+      editingBatchId: '',
+      editingBatchTasks: null,
+      planStatusMsg: null
     };
 
     var activeAbortController = null;
@@ -678,7 +687,7 @@
     }
 
     function setSubView(view) {
-      if (view !== 'chat' && view !== 'providers' && view !== 'memory') return;
+      if (view !== 'chat' && view !== 'insights' && view !== 'providers' && view !== 'memory') return;
       state.subView = view;
       state.historyDrawerOpen = false;
       state.providerStatusMsg = null;
@@ -686,6 +695,7 @@
       state.memoryError = null;
       if (view === 'providers') refreshProviders().then(emit);
       if (view === 'memory') refreshMemories().then(emit);
+      if (view === 'insights') refreshIntelligence().then(emit);
       emit();
     }
 
@@ -954,15 +964,37 @@
         payloadMessages = [{ role: 'user', content: text }];
       }
 
+      var effectiveSystemPrompt = DEFAULT_SYSTEM_PROMPT;
+      var effectiveIncludeContext = state.includeContext;
+      if (intelligence && typeof intelligence.buildPersonalizedPromptPack === 'function') {
+        try {
+          var intelSnapshot = state.intelReport || (getIntelligenceInput ? await computeIntelligenceSnapshot() : null);
+          var activeMems = state.memoryEnabled ? state.memories.filter(function (m) { return m && m.isActive; }) : [];
+          var rawIn = getIntelligenceInput ? getIntelligenceInput() : null;
+          var pack = intelligence.buildPersonalizedPromptPack(text, intelSnapshot, {
+            includeContext: state.includeContext,
+            includeMemories: state.memoryEnabled,
+            memories: activeMems,
+            isPrivate: Boolean(rawIn && rawIn.isPrivate),
+            redactPii: true
+          });
+          if (pack && pack.systemPrompt) {
+            effectiveSystemPrompt = pack.systemPrompt;
+            // Already embedded minimized verified facts; avoid duplicating raw context blob
+            effectiveIncludeContext = false;
+          }
+        } catch (e) {}
+      }
+
       var res;
       try {
         res = await providers.sendChatCompletion({
           requestId: requestId,
           providerId: cfg.id,
           model: cfg.model,
-          systemPrompt: DEFAULT_SYSTEM_PROMPT,
+          systemPrompt: effectiveSystemPrompt,
           messages: payloadMessages,
-          includeContext: state.includeContext,
+          includeContext: effectiveIncludeContext,
           contextOptions: {
             includeMemories: state.memoryEnabled,
             redactPii: true,
@@ -1534,8 +1566,186 @@
       toggleMemoryItemActive: toggleMemoryItemActive,
       deleteMemoryItem: deleteMemoryItem,
       clearAllMemories: clearAllMemories,
-      setMemoryFilter: setMemoryFilter
+      setMemoryFilter: setMemoryFilter,
+      refreshIntelligence: refreshIntelligence,
+      generateStudyPlanPreview: generateStudyPlanPreview,
+      startEditBatch: startEditBatch,
+      cancelEditBatch: cancelEditBatch,
+      saveEditedBatch: saveEditedBatch,
+      rejectPlanBatch: rejectPlanBatch,
+      applyPlanBatch: applyPlanBatch,
+      undoPlanBatch: undoPlanBatch
     };
+
+    async function computeIntelligenceSnapshot() {
+      if (!intelligence || !getIntelligenceInput) return null;
+      var raw = getIntelligenceInput() || {};
+      var detailsById = {};
+      if (aiCore && aiCore.examDetails && Array.isArray(raw.exams)) {
+        for (var i = 0; i < Math.min(raw.exams.length, 30); i++) {
+          var ex = raw.exams[i];
+          if (!ex || !ex.id) continue;
+          try {
+            var detRes = await aiCore.examDetails.get(ex.id);
+            if (detRes && detRes.found && detRes.detail) {
+              detailsById[ex.id] = detRes.detail;
+            }
+          } catch (e) {}
+        }
+      }
+      var studyReport = intelligence.analyzeStudyPerformance({
+        today: raw.today,
+        events: raw.events || [],
+        tasks: raw.tasks || [],
+        categories: raw.categories || [],
+        exams: raw.exams || [],
+        dailyGoalHours: raw.dailyGoalHours || 0,
+        streakDays: raw.streakDays,
+        totalSec: raw.totalSec
+      });
+      var examReport = intelligence.analyzeExams({
+        exams: raw.exams || [],
+        examDetailsById: detailsById,
+        categories: raw.categories || []
+      });
+      var reviewPlan = intelligence.buildSmartReviewPlan({
+        dueHardQuestions: raw.dueHardQuestions || [],
+        dueFlashcards: raw.dueFlashcards || [],
+        examReport: examReport,
+        studyReport: studyReport
+      });
+      return {
+        raw: raw,
+        studyReport: studyReport,
+        examReport: examReport,
+        reviewPlan: reviewPlan
+      };
+    }
+
+    async function refreshIntelligence() {
+      if (!intelligence) return null;
+      try {
+        state.intelReport = await computeIntelligenceSnapshot();
+        if (aiCore && aiCore.plans && typeof aiCore.plans.listBatches === 'function') {
+          var bRes = await aiCore.plans.listBatches(20);
+          state.planBatches = (bRes && Array.isArray(bRes.batches)) ? bRes.batches : [];
+        }
+      } catch (e) {}
+      emit();
+      return state.intelReport;
+    }
+
+    async function generateStudyPlanPreview(optsPlan) {
+      if (!intelligence || !aiCore || !aiCore.gateway) return { ok: false, code: 'UNAVAILABLE' };
+      var snap = state.intelReport || await computeIntelligenceSnapshot();
+      if (!snap || !snap.raw) return { ok: false, code: 'NO_DATA' };
+      var plan = intelligence.buildIntelligentStudyPlan({
+        today: snap.raw.today,
+        weekDays: snap.raw.weekDays,
+        existingTasks: snap.raw.tasks || [],
+        events: snap.raw.events || [],
+        categories: snap.raw.categories || [],
+        exams: snap.raw.exams || [],
+        upcomingExams: snap.raw.upcomingExams || [],
+        dailyGoalHours: snap.raw.dailyGoalHours || 3,
+        studyReport: snap.studyReport,
+        examReport: snap.examReport,
+        reviewPlan: snap.reviewPlan
+      }, optsPlan || {});
+      var propRes = await aiCore.gateway.proposePlanBatch({
+        conversationId: state.activeConversationId || '',
+        title: plan.title,
+        proposedTasks: plan.proposedTasks
+      });
+      if (!propRes || !propRes.ok) {
+        state.planStatusMsg = { tone: 'bad', text: 'ایجاد پیش‌نمایش برنامه ناموفق بود.' };
+        emit();
+        return propRes;
+      }
+      state.planStatusMsg = {
+        tone: plan.conflicts && plan.conflicts.length ? 'warn' : 'ok',
+        text: 'پیش‌نمایش برنامه آماده است (هیچ تغییری بدون تأیید شما روی برنامه اصلی اعمال نشده است).'
+      };
+      await refreshIntelligence();
+      return { ok: true, batch: propRes.batch, plan: plan };
+    }
+
+    function startEditBatch(batchId) {
+      var batch = state.planBatches.find(function (b) { return b.id === batchId; });
+      if (!batch || batch.status !== 'proposed') return;
+      state.editingBatchId = batchId;
+      state.editingBatchTasks = JSON.parse(JSON.stringify(batch.proposedTasks || []));
+      emit();
+    }
+
+    function cancelEditBatch() {
+      state.editingBatchId = '';
+      state.editingBatchTasks = null;
+      emit();
+    }
+
+    async function saveEditedBatch(batchId, updatedTasks) {
+      if (!aiCore || !aiCore.gateway || typeof aiCore.gateway.editProposedPlanBatch !== 'function') {
+        return { ok: false, code: 'UNAVAILABLE' };
+      }
+      var res = await aiCore.gateway.editProposedPlanBatch(batchId, updatedTasks);
+      if (!res || !res.ok) {
+        state.planStatusMsg = { tone: 'bad', text: 'ویرایش برنامه معتبر نبود؛ لطفاً تاریخ و بازه ساعت را بررسی کن.' };
+        emit();
+        return res;
+      }
+      state.editingBatchId = '';
+      state.editingBatchTasks = null;
+      state.planStatusMsg = { tone: 'ok', text: 'ویرایش پیش‌نمایش برنامه ذخیره شد.' };
+      await refreshIntelligence();
+      return res;
+    }
+
+    async function rejectPlanBatch(batchId) {
+      if (!aiCore || !aiCore.gateway || typeof aiCore.gateway.rejectPlanBatch !== 'function') return { ok: false };
+      var res = await aiCore.gateway.rejectPlanBatch(batchId);
+      if (res && res.ok) {
+        state.planStatusMsg = { tone: 'ok', text: 'برنامه پیشنهادی رد شد و هیچ تغییری در برنامه شما ایجاد نشد.' };
+        onToast('برنامه پیشنهادی رد شد', 'ok');
+        await refreshIntelligence();
+      }
+      return res;
+    }
+
+    async function applyPlanBatch(batchId, optsApply) {
+      if (!aiCore || !aiCore.gateway) return { ok: false };
+      var approved = Boolean(optsApply && optsApply.userApproved === true);
+      var replaceExisting = Boolean(optsApply && optsApply.replaceExisting === true);
+      var res = await aiCore.gateway.applyApprovedPlanBatch(batchId, approved, { replaceExisting: replaceExisting });
+      if (!res || !res.ok) {
+        state.planStatusMsg = { tone: 'bad', text: 'اعمال برنامه انجام نشد (' + ((res && res.code) || 'ERROR') + ').' };
+        emit();
+        return res;
+      }
+      state.planStatusMsg = {
+        tone: 'ok',
+        text: replaceExisting
+          ? 'برنامه جایگزین شد. در صورت نیاز می‌توانی از دکمه بازگردانی (Undo) استفاده کنی.'
+          : 'برنامه با تأیید شما به برنامه هفتگی اضافه شد. امکان بازگردانی (Undo) فعال است.'
+      };
+      onToast('برنامه اعمال شد', 'ok');
+      await refreshIntelligence();
+      return res;
+    }
+
+    async function undoPlanBatch(batchId, userApproved) {
+      if (!aiCore || !aiCore.gateway) return { ok: false };
+      var res = await aiCore.gateway.undoPlanBatch(batchId, userApproved === true);
+      if (!res || !res.ok) {
+        state.planStatusMsg = { tone: 'bad', text: 'بازگردانی برنامه انجام نشد (' + ((res && res.code) || 'ERROR') + ').' };
+        emit();
+        return res;
+      }
+      state.planStatusMsg = { tone: 'ok', text: 'تغییرات برنامه با موفقیت بازگردانی شد.' };
+      onToast('برنامه بازگردانی شد', 'ok');
+      await refreshIntelligence();
+      return res;
+    }
   }
 
   /* ==================== SCOPED THEME-AWARE CSS ==================== */
@@ -2173,15 +2383,122 @@
     );
   }
 
+  function renderInsightsView(st) {
+    if (!global.SMART_AI_INTELLIGENCE) {
+      return '<div class="sai-scroll-pane"><div class="sai-banner warn">موتور تحلیل آموزشی بارگذاری نشده است.</div></div>';
+    }
+    var intel = st.intelReport;
+    var study = intel && intel.studyReport;
+    var exam = intel && intel.examReport;
+    var rev = intel && intel.reviewPlan;
+    var f = study && study.verifiedFacts;
+
+    var studyCard = f
+      ? '<div class="sai-card">' +
+          '<div class="sai-between"><b>📊 آمار تأییدشده مطالعه</b><span class="sai-badge ok">محاسبه قطعی (بدون حدس AI)</span></div>' +
+          '<div class="sai-grid-2">' +
+            '<div class="sai-muted">هفته اخیر: <b>' + toFa(f.weekHours) + ' ساعت</b> (' + toFa(f.activeDays7) + ' روز فعال)</div>' +
+            '<div class="sai-muted">ماه اخیر: <b>' + toFa(f.monthHours) + ' ساعت</b> (' + toFa(f.activeDays30) + ' روز فعال)</div>' +
+            '<div class="sai-muted">پیوستگی مطالعه: <b>' + toFa(f.consistencyScore) + '/۱۰۰</b></div>' +
+            '<div class="sai-muted">استریک فعلی: <b>' + toFa(f.streakDays) + ' روز</b></div>' +
+          '</div>' +
+          (study.classifications.weak.length ? '<div class="sai-muted">نیازمند تقویت (بر اساس آزمون کامل): <b>' + study.classifications.weak.map(function (x) { return escapeHtml(x.name + ' (' + x.avgPercent + '٪)'); }).join('، ') + '</b></div>' : '') +
+          (study.classifications.underAttended.length ? '<div class="sai-muted">کم‌توجه (به معنی ضعف علمی نیست): <b>' + study.classifications.underAttended.map(function (x) { return escapeHtml(x.name); }).join('، ') + '</b></div>' : '') +
+          (study.warnings.length ? '<div class="sai-banner warn">' + study.warnings.map(function (w) { return '<div>• ' + escapeHtml(w) + '</div>'; }).join('') + '</div>' : '') +
+        '</div>'
+      : '<div class="sai-card"><div class="sai-muted">برای مشاهده آمار تحلیلی روی «بروزرسانی تحلیل» بزن.</div></div>';
+
+    var examCard = exam
+      ? '<div class="sai-card">' +
+          '<div class="sai-between"><b>📝 تحلیل پیشرفته آزمون‌ها</b><span class="sai-badge">' + toFa(exam.detailedExams) + ' با جزئیات / ' + toFa(exam.legacyExams) + ' قدیمی</span></div>' +
+          '<div class="sai-muted">کل آزمون‌ها: <b>' + toFa(exam.totalExams) + '</b> • کلید ناقص: <b>' + toFa(exam.incompleteKeyExams) + '</b> • غلط‌های زمان‌بر: <b>' + toFa(exam.aggregate.slowWrong.length) + '</b> • صحیح‌های زمان‌بر: <b>' + toFa(exam.aggregate.slowCorrect.length) + '</b></div>' +
+          (exam.limitations.length ? '<div class="sai-banner">' + exam.limitations.map(function (l) { return '<div>• ' + escapeHtml(l) + '</div>'; }).join('') + '</div>' : '') +
+        '</div>'
+      : '';
+
+    var revItems = rev && rev.recommendations && rev.recommendations.length
+      ? rev.recommendations.slice(0, 6).map(function (r) {
+          return '<div style="padding:7px 0;border-bottom:1px solid var(--border-soft)">' +
+            '<b style="font-size:12.5px">' + escapeHtml(r.title) + '</b>' +
+            '<div class="sai-muted">' + escapeHtml(r.reason) + '</div>' +
+          '</div>';
+        }).join('')
+      : '<div class="sai-muted">در حال حاضر مورد مروری سررسیدشده‌ای وجود ندارد.</div>';
+
+    var revCard =
+      '<div class="sai-card">' +
+        '<div class="sai-between"><b>🧠 پیشنهادهای هوشمند مرور</b><span class="sai-badge">جدا از ساخت خودکار تسک</span></div>' +
+        revItems +
+        (rev && rev.algorithmNote ? '<div class="sai-muted">' + escapeHtml(rev.algorithmNote) + '</div>' : '') +
+      '</div>';
+
+    var batchesHtml = (st.planBatches || []).slice(0, 5).map(function (b) {
+      var stLabel = b.status === 'proposed' ? 'در انتظار تأیید' : b.status === 'applied' ? 'اعمال‌شده' : b.status === 'undone' ? 'بازگردانی‌شده' : 'ردشده';
+      var isEditing = st.editingBatchId === b.id;
+      var tasksHtml = (isEditing ? (st.editingBatchTasks || []) : (b.proposedTasks || [])).map(function (t, idx) {
+        if (isEditing) {
+          return '<div class="sai-grid-2" style="padding:6px 0;border-bottom:1px solid var(--border-soft)">' +
+            '<input class="sai-input" data-sai-edit-idx="' + idx + '" data-sai-edit-field="title" value="' + escapeHtml(t.title || '') + '" />' +
+            '<div class="sai-row">' +
+              '<input class="sai-input" style="flex:1" dir="ltr" data-sai-edit-idx="' + idx + '" data-sai-edit-field="from" value="' + escapeHtml(t.from || '') + '" />' +
+              '<input class="sai-input" style="flex:1" dir="ltr" data-sai-edit-idx="' + idx + '" data-sai-edit-field="to" value="' + escapeHtml(t.to || '') + '" />' +
+            '</div>' +
+          '</div>';
+        }
+        return '<div style="padding:5px 0;border-bottom:1px solid var(--border-soft);font-size:12px">' +
+          '<b>' + escapeHtml(t.title) + '</b> — <span dir="ltr">' + escapeHtml(t.date + ' ' + t.from + '–' + t.to) + '</span>' +
+          (t.desc ? '<div class="sai-muted">' + escapeHtml(t.desc) + '</div>' : '') +
+        '</div>';
+      }).join('');
+
+      var actBtns = '';
+      if (b.status === 'proposed' && !isEditing) {
+        actBtns =
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-batch-add" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_apply_batch_btn">افزودن به برنامه</button>' +
+          '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="apply-batch-replace" data-sai-id="' + escapeHtml(b.id) + '">جایگزینی این روزها</button>' +
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="edit-batch" data-sai-id="' + escapeHtml(b.id) + '">ویرایش</button>' +
+          '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="reject-batch" data-sai-id="' + escapeHtml(b.id) + '">رد</button>';
+      } else if (isEditing) {
+        actBtns =
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="save-edit-batch" data-sai-id="' + escapeHtml(b.id) + '">ذخیره ویرایش</button>' +
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="cancel-edit-batch">انصراف</button>';
+      } else if (b.status === 'applied') {
+        actBtns = '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="undo-batch" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_undo_batch_btn">بازگردانی (Undo)</button>';
+      }
+
+      return '<div class="sai-card">' +
+        '<div class="sai-between"><b>' + escapeHtml(b.title || 'برنامه پیشنهادی') + '</b><span class="sai-badge">' + escapeHtml(stLabel) + '</span></div>' +
+        tasksHtml +
+        '<div class="sai-row">' + actBtns + '</div>' +
+      '</div>';
+    }).join('');
+
+    return (
+      '<div class="sai-scroll-pane">' +
+        (st.planStatusMsg ? '<div class="sai-banner ' + (st.planStatusMsg.tone || '') + '">' + escapeHtml(st.planStatusMsg.text) + '</div>' : '') +
+        '<div class="sai-row">' +
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="refresh-intel" data-testid="sai_refresh_intel_btn">بروزرسانی تحلیل</button>' +
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="generate-plan-preview" data-testid="sai_generate_plan_btn">ساخت پیش‌نمایش برنامه هوشمند</button>' +
+        '</div>' +
+        studyCard +
+        examCard +
+        revCard +
+        (batchesHtml ? '<div><b style="font-size:13px">پیش‌نمایش و تاریخچه برنامه‌های پیشنهادی</b></div>' + batchesHtml : '') +
+      '</div>'
+    );
+  }
+
   function renderHtml() {
     ensureStylesInjected();
     if (!controller) return '<div class="sai-shell"><div class="sai-banner bad">ماژول هوش مصنوعی بارگذاری نشد.</div></div>';
     var st = controller.state;
-    var body = st.subView === 'providers'
-      ? renderProvidersView(st)
-      : st.subView === 'memory'
-        ? renderMemoryView(st)
-        : renderChatView(st);
+    var body = st.subView === 'insights'
+      ? renderInsightsView(st)
+      : st.subView === 'providers'
+        ? renderProvidersView(st)
+        : st.subView === 'memory'
+          ? renderMemoryView(st)
+          : renderChatView(st);
 
     return (
       '<div id="saiRoot" class="sai-shell" data-testid="sai_root">' +
@@ -2193,6 +2510,7 @@
           '<div class="sai-topbar-left">' +
             '<div class="sai-seg" role="tablist" aria-label="بخش‌های دستیار">' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'chat' ? 'active' : '') + '" data-sai-action="nav-chat" data-testid="sai_tab_chat" role="tab">گفتگو</button>' +
+              '<button type="button" class="sai-seg-btn ' + (st.subView === 'insights' ? 'active' : '') + '" data-sai-action="nav-insights" data-testid="sai_tab_insights" role="tab">تحلیل</button>' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'providers' ? 'active' : '') + '" data-sai-action="nav-providers" data-testid="sai_tab_providers" role="tab">سرویس‌ها</button>' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'memory' ? 'active' : '') + '" data-sai-action="nav-memory" data-testid="sai_tab_memory" role="tab">حافظه</button>' +
             '</div>' +
@@ -2301,8 +2619,43 @@
           if (global.APP && typeof global.APP.openMore === 'function') global.APP.openMore('hub');
           break;
         case 'nav-chat': controller.setSubView('chat'); break;
+        case 'nav-insights': controller.setSubView('insights'); break;
         case 'nav-providers': controller.setSubView('providers'); break;
         case 'nav-memory': controller.setSubView('memory'); break;
+        case 'refresh-intel': controller.refreshIntelligence(); break;
+        case 'generate-plan-preview': controller.generateStudyPlanPreview(); break;
+        case 'edit-batch': controller.startEditBatch(id); break;
+        case 'cancel-edit-batch': controller.cancelEditBatch(); break;
+        case 'save-edit-batch':
+          var edited = JSON.parse(JSON.stringify(controller.state.editingBatchTasks || []));
+          var rootEl = document.getElementById('saiRoot');
+          if (rootEl) {
+            var inputs = rootEl.querySelectorAll('[data-sai-edit-idx]');
+            for (var ei = 0; ei < inputs.length; ei++) {
+              var inp = inputs[ei];
+              var eIdx = Number(inp.getAttribute('data-sai-edit-idx'));
+              var eField = inp.getAttribute('data-sai-edit-field');
+              if (edited[eIdx] && eField) edited[eIdx][eField] = inp.value;
+            }
+          }
+          controller.saveEditedBatch(id, edited);
+          break;
+        case 'reject-batch': controller.rejectPlanBatch(id); break;
+        case 'apply-batch-add':
+          showConfirm('افزودن برنامه پیشنهادی', 'آیا این جلسه‌ها به برنامه هفتگی فعلی اضافه شوند؟ برنامه قبلی شما حفظ می‌شود.', function () {
+            controller.applyPlanBatch(id, { userApproved: true, replaceExisting: false });
+          }, 'افزودن', false);
+          break;
+        case 'apply-batch-replace':
+          showConfirm('جایگزینی برنامه روزهای انتخاب‌شده', 'تسک‌های موجود در همان روزها موقتاً جایگزین می‌شوند و امکان بازگردانی (Undo) وجود دارد. ادامه می‌دهی؟', function () {
+            controller.applyPlanBatch(id, { userApproved: true, replaceExisting: true });
+          }, 'جایگزینی با تأیید', true);
+          break;
+        case 'undo-batch':
+          showConfirm('بازگردانی برنامه', 'تغییرات اعمال‌شده این بسته برنامه بازگردانی شوند؟', function () {
+            controller.undoPlanBatch(id, true);
+          }, 'بازگردانی', true);
+          break;
         case 'open-history': controller.setHistoryDrawerOpen(true); break;
         case 'close-history': controller.setHistoryDrawerOpen(false); break;
         case 'new-conv': controller.createConversation(); break;
@@ -2458,6 +2811,8 @@
       controller = createAiUiController({
         aiCore: global.SMART_AI || null,
         providers: global.SMART_AI_PROVIDERS || null,
+        intelligence: global.SMART_AI_INTELLIGENCE || null,
+        getIntelligenceInput: hostDeps.getIntelligenceInput || null,
         onChange: paintInPlace,
         onStreamDelta: function (fullText) { updateStreamingBubbleInPlace(fullText); },
         onToast: function (msg, type) {

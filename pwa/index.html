@@ -2312,6 +2312,7 @@ html, body { overflow-x: clip; }
   <script src="account_sync.js"></script>
   <script src="smart_ai_core.js"></script>
   <script src="smart_ai_providers.js"></script>
+  <script src="smart_ai_intelligence.js"></script>
   <script src="smart_ai_ui.js"></script>
   <script>
 
@@ -13623,6 +13624,96 @@ setTimeout(() => {
           try { DB.tasks = JSON.parse(prevTasksSnap); } catch(e) {}
           return { ok: false };
         }
+      },
+      replaceTasksForDates: (targetDates, validatedTasks) => {
+        if (!Array.isArray(targetDates) || !targetDates.length || !Array.isArray(validatedTasks) || !validatedTasks.length) {
+          return { ok: false, appliedTaskIds: [], previousSnapshot: [] };
+        }
+        const dateSet = new Set(targetDates.map(String));
+        const prevTasksSnap = JSON.stringify(DB.tasks || []);
+        const replaced = [];
+        const appliedTaskIds = [];
+        const now = Date.now();
+        try {
+          const ts = Date.now();
+          DB.tasks = (DB.tasks || []).filter(t => {
+            if (t && dateSet.has(String(t.date))) {
+              replaced.push(JSON.parse(JSON.stringify(t)));
+              if (typeof recordTaskDeletion === 'function') recordTaskDeletion(t.id, ts);
+              return false;
+            }
+            return true;
+          });
+          validatedTasks.forEach(t => {
+            const id = uniqueEntityId();
+            DB.tasks.push({
+              id,
+              kind: 'day',
+              date: t.date,
+              title: t.title,
+              desc: t.desc || '',
+              catId: Number(t.catId || 0),
+              actType: t.actType || 'study',
+              mode: t.mode || 'time',
+              from: t.from || '15:00',
+              to: t.to || '16:00',
+              testCount: Number(t.testCount || 0),
+              repeatWeekly: !!t.repeatWeekly,
+              done: false,
+              doneDay: null,
+              spent: 0,
+              srcId: null,
+              createdAt: now,
+              updatedAt: now
+            });
+            appliedTaskIds.push(id);
+          });
+          if (!saveDB()) {
+            DB.tasks = JSON.parse(prevTasksSnap);
+            return { ok: false, appliedTaskIds: [], previousSnapshot: [] };
+          }
+          flushDB();
+          NB.syncWidget();
+          renderAll(true);
+          COMMUNITY.scheduleAutoSync();
+          return { ok: true, appliedTaskIds, previousSnapshot: replaced };
+        } catch (err) {
+          try { DB.tasks = JSON.parse(prevTasksSnap); } catch(e) {}
+          return { ok: false, appliedTaskIds: [], previousSnapshot: [] };
+        }
+      },
+      restoreTasksSnapshot: (snapshotTasks, addedTaskIds) => {
+        if (!Array.isArray(snapshotTasks)) return { ok: false };
+        const idSet = new Set((Array.isArray(addedTaskIds) ? addedTaskIds : []).map(String));
+        const prevTasksSnap = JSON.stringify(DB.tasks || []);
+        try {
+          const ts = Date.now();
+          DB.tasks = (DB.tasks || []).filter(t => {
+            if (t && idSet.has(String(t.id))) {
+              if (typeof recordTaskDeletion === 'function') recordTaskDeletion(t.id, ts);
+              return false;
+            }
+            return true;
+          });
+          const existingIds = new Set(DB.tasks.map(t => t && String(t.id)));
+          snapshotTasks.forEach(t => {
+            if (t && !existingIds.has(String(t.id))) {
+              DB.tasks.push(JSON.parse(JSON.stringify(t)));
+            }
+          });
+          if (!saveDB()) {
+            DB.tasks = JSON.parse(prevTasksSnap);
+            return { ok: false };
+          }
+          flushDB();
+          NB.syncWidget();
+          renderAll(true);
+          COMMUNITY.scheduleAutoSync();
+          return { ok: true };
+        } catch (err) {
+          try { DB.tasks = JSON.parse(prevTasksSnap); } catch(e) {}
+          return { ok: false };
+        }
       }
     });
   }
@@ -13631,7 +13722,71 @@ setTimeout(() => {
       toast,
       confirmBox,
       esc,
-      fa
+      fa,
+      getIntelligenceInput: () => {
+        const today = dateKey();
+        const cats = Array.isArray(DB.categories) ? DB.categories.map(c => ({ id: Number(c.id), name: String(c.name || c.n || '') })) : [];
+        const events = allStudyEvents().map(ev => ({ d: ev.d, sec: Math.max(0, Math.round(Number(ev.sec) || 0)), catId: Number(ev.catId || 0), hour: ev.hour }));
+        const tasks = getStatVisibleTasks(DB.tasks || []).map(t => ({
+          id: t.id,
+          date: t.date || '',
+          from: t.from || '',
+          to: t.to || '',
+          title: t.title || '',
+          catId: Number(t.catId || 0),
+          actType: t.actType || 'study',
+          mode: t.mode || 'time',
+          done: !!t.done,
+          spent: Number(t.spent || 0),
+          excludeFromStudyTime: !!t.excludeFromStudyTime
+        }));
+        const exams = (Array.isArray(DB.exams) ? DB.exams : []).map(e => ({
+          id: e.id,
+          title: e.title || '',
+          catId: Number(e.catId || 0),
+          ts: e.ts || 0,
+          count: e.count || 0,
+          correct: e.correct || 0,
+          wrong: e.wrong || 0,
+          blank: e.blank || 0,
+          deleted: e.deleted || 0,
+          missingKey: e.missingKey || 0,
+          incompleteKey: !!e.incompleteKey,
+          percent: e.incompleteKey ? null : e.percent,
+          elapsedSec: e.elapsedSec || 0,
+          avgQSec: e.avgQSec || 0
+        }));
+        const dueHardQuestions = getDueHardQuestions().slice(0, 20).map(item => ({
+          examId: item.exam ? item.exam.id : '',
+          examTitle: item.exam ? (item.exam.title || '') : '',
+          catId: item.exam ? Number(item.exam.catId || 0) : 0,
+          q: item.h ? (item.h.q || 0) : 0,
+          displayNum: item.h ? (item.h.displayNum || item.h.q || 0) : 0,
+          level: item.h ? (item.h.level || 'hard') : 'hard'
+        }));
+        const dueFlashcards = getDueFlashcards().slice(0, 50).map(c => ({
+          id: c.id,
+          catId: Number(c.catId || 0)
+        }));
+        const upcomingExams = (DB.settings && DB.settings.examDate && /^\d{4}-\d{2}-\d{2}$/.test(DB.settings.examDate))
+          ? [{ catId: 0, title: DB.settings.examGoalName || 'آزمون هدف', date: DB.settings.examDate }]
+          : [];
+        return {
+          today,
+          weekDays: weekDays(0),
+          totalSec: Math.max(0, Math.round(netTotalStudySec() || 0)),
+          streakDays: Math.max(0, Math.round(calcStreak() || 0)),
+          dailyGoalHours: Number((DB.settings && DB.settings.dailyGoalHours) || 0),
+          isPrivate: !!(DB.profile && DB.profile.isPrivate),
+          categories: cats,
+          events,
+          tasks,
+          exams,
+          dueHardQuestions,
+          dueFlashcards,
+          upcomingExams
+        };
+      }
     });
   }
 }, 450);

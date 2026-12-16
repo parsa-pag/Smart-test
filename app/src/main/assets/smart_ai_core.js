@@ -1397,30 +1397,83 @@
         var catIds = (hooks && typeof hooks.readCategoryIds === 'function') ? hooks.readCategoryIds() : null;
         return planManager.proposeBatch(batchInput, catIds);
       },
-      async applyApprovedPlanBatch(batchId, userApproved) {
-        if (userApproved !== true) return { ok: false, code: 'USER_CONFIRMATION_REQUIRED' };
+      async editProposedPlanBatch(batchId, updatedTasks) {
         var hooks = getHostHooks();
-        if (!hooks || typeof hooks.applyTasks !== 'function') return { ok: false, code: 'HOST_WRITE_UNAVAILABLE' };
+        var catIds = (hooks && typeof hooks.readCategoryIds === 'function') ? hooks.readCategoryIds() : null;
         var listRes = await planManager.listBatches(200);
         var batch = (listRes.batches || []).find(function (b) { return b.id === batchId; });
         if (!batch) return { ok: false, code: 'NOT_FOUND' };
         if (batch.status !== 'proposed') return { ok: false, code: 'INVALID_BATCH_STATE' };
-        var res = await hooks.applyTasks(batch.proposedTasks);
+        var check = planManager.validateTasks(updatedTasks, catIds);
+        if (!check.ok) return { ok: false, code: check.code, errors: check.errors };
+        return await planManager.proposeBatch({
+          id: batch.id,
+          conversationId: batch.conversationId,
+          title: batch.title,
+          proposedTasks: check.tasks
+        }, catIds);
+      },
+      async rejectPlanBatch(batchId) {
+        var listRes = await planManager.listBatches(200);
+        var batch = (listRes.batches || []).find(function (b) { return b.id === batchId; });
+        if (!batch) return { ok: false, code: 'NOT_FOUND' };
+        if (batch.status !== 'proposed') return { ok: false, code: 'INVALID_BATCH_STATE' };
+        return await planManager.markRejected(batchId);
+      },
+      async applyApprovedPlanBatch(batchId, userApproved, opts) {
+        if (userApproved !== true) return { ok: false, code: 'USER_CONFIRMATION_REQUIRED' };
+        var hooks = getHostHooks();
+        var listRes = await planManager.listBatches(200);
+        var batch = (listRes.batches || []).find(function (b) { return b.id === batchId; });
+        if (!batch) return { ok: false, code: 'NOT_FOUND' };
+        if (batch.status !== 'proposed') return { ok: false, code: 'INVALID_BATCH_STATE' };
+        var replaceExisting = Boolean(opts && opts.replaceExisting === true);
+        var res;
+        if (replaceExisting) {
+          if (!hooks || typeof hooks.replaceTasksForDates !== 'function') {
+            return { ok: false, code: 'HOST_REPLACE_UNAVAILABLE' };
+          }
+          var targetDates = Array.from(new Set((batch.proposedTasks || []).map(function (t) { return t.date; }).filter(Boolean)));
+          res = await hooks.replaceTasksForDates(targetDates, batch.proposedTasks);
+        } else {
+          if (!hooks || typeof hooks.applyTasks !== 'function') return { ok: false, code: 'HOST_WRITE_UNAVAILABLE' };
+          res = await hooks.applyTasks(batch.proposedTasks);
+        }
         if (!res || !res.ok) return { ok: false, code: 'APPLY_FAILED' };
         await planManager.markApplied(batchId, res.appliedTaskIds || [], res.previousSnapshot || []);
-        return { ok: true, batchId: batchId, appliedTaskIds: res.appliedTaskIds || [] };
+        return {
+          ok: true,
+          batchId: batchId,
+          mode: replaceExisting ? 'replace' : 'add',
+          appliedTaskIds: res.appliedTaskIds || [],
+          replacedCount: Array.isArray(res.previousSnapshot) ? res.previousSnapshot.length : 0
+        };
       },
       async undoPlanBatch(batchId, userApproved) {
         if (userApproved !== true) return { ok: false, code: 'USER_CONFIRMATION_REQUIRED' };
         var hooks = getHostHooks();
-        if (!hooks || typeof hooks.removeTasksByIds !== 'function') return { ok: false, code: 'HOST_UNDO_UNAVAILABLE' };
+        if (!hooks) return { ok: false, code: 'HOST_UNDO_UNAVAILABLE' };
         var listRes = await planManager.listBatches(200);
         var batch = (listRes.batches || []).find(function (b) { return b.id === batchId; });
-        if (!batch || batch.status !== 'applied') return { ok: false, code: 'INVALID_BATCH_STATE' };
-        var res = await hooks.removeTasksByIds(batch.appliedTaskIds || []);
+        if (!batch) return { ok: false, code: 'NOT_FOUND' };
+        if (batch.status !== 'applied') return { ok: false, code: 'INVALID_BATCH_STATE' };
+        var hadSnapshot = Array.isArray(batch.previousTasksSnapshot) && batch.previousTasksSnapshot.length > 0;
+        var res;
+        if (hadSnapshot && typeof hooks.restoreTasksSnapshot === 'function') {
+          res = await hooks.restoreTasksSnapshot(batch.previousTasksSnapshot, batch.appliedTaskIds || []);
+        } else if (typeof hooks.removeTasksByIds === 'function') {
+          res = await hooks.removeTasksByIds(batch.appliedTaskIds || []);
+        } else {
+          return { ok: false, code: 'HOST_UNDO_UNAVAILABLE' };
+        }
         if (!res || !res.ok) return { ok: false, code: 'UNDO_FAILED' };
         await planManager.markUndone(batchId);
-        return { ok: true, batchId: batchId, undoneCount: (batch.appliedTaskIds || []).length };
+        return {
+          ok: true,
+          batchId: batchId,
+          undoneCount: (batch.appliedTaskIds || []).length,
+          restoredCount: hadSnapshot ? batch.previousTasksSnapshot.length : 0
+        };
       }
     };
   }
