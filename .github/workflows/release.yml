@@ -178,12 +178,16 @@ jobs:
             python3 - <<'PY'
           from pathlib import Path
           html_path = next(Path("release-artifacts").glob("PAG-Smart-Sheet-*.html"))
+          account_sync = Path("app/src/main/assets/account_sync.js").read_text(encoding="utf-8")
           assistant = Path("app/src/main/assets/assistant.js").read_text(encoding="utf-8")
           html = html_path.read_text(encoding="utf-8")
-          marker = '<script src="assistant.js"></script>'
-          if marker not in html:
-              raise SystemExit("assistant.js script marker missing from standalone HTML")
-          html_path.write_text(html.replace(marker, '<script>\n' + assistant + '\n</script>'), encoding="utf-8")
+          account_marker = '<script src="account_sync.js"></script>'
+          assistant_marker = '<script src="assistant.js"></script>'
+          if account_marker not in html or assistant_marker not in html:
+              raise SystemExit("Required JavaScript asset marker missing from standalone HTML")
+          html = html.replace(account_marker, '<script>\n' + account_sync + '\n</script>')
+          html = html.replace(assistant_marker, '<script>\n' + assistant + '\n</script>')
+          html_path.write_text(html, encoding="utf-8")
           PY
           fi
           ls -lh release-artifacts/
