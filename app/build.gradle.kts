@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application")
+    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.secrets)
 }
 
@@ -102,9 +103,29 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+}
+
+kotlin {
+    // Only the production assistant Kotlin source is compiled. Older Compose experiments
+    // under com/example are retained in the repository but are not part of this app.
+    sourceSets {
+        getByName("main").kotlin {
+            setSrcDirs(listOf("src/main/java/com/smarttestsheet/app"))
+            exclude("com/example/**")
+        }
+        getByName("test").kotlin { setSrcDirs(emptyList<String>()) }
+        getByName("androidTest").kotlin { setSrcDirs(emptyList<String>()) }
+    }
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.0")
+    implementation(libs.kotlinx.coroutines.android)
+
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.core)

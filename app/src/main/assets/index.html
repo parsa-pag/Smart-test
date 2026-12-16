@@ -2193,7 +2193,7 @@ html, body { overflow-x: clip; }
 }
 
   </style>
-</head>
+<style id="studious-module-style">#studiousModuleOverlay{position:fixed;inset:0;z-index:10000;background:var(--bg,#fff);display:none;flex-direction:column;padding-top:env(safe-area-inset-top)}#studiousModuleOverlay.open{display:flex}#studiousModuleOverlay .studious-module-bar{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:6px 14px;border-bottom:1px solid var(--border-soft,#ddd);background:var(--surface,#fff)}#studiousModuleOverlay iframe{display:block;width:100%;height:calc(100% - 52px);border:0;background:#f1f5fa}</style></head>
 <body class="theme-midnight">
   <div class="bg-pattern-layer"></div>
   <div class="orb orb-1"></div>
@@ -4803,7 +4803,7 @@ function makeDefaultDB() {
       users: []
     },
     ui: { collapsed: {} },
-    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {}, noteDeletions: {}, cardDeletions: {}, taskDeletions: {}, taskSeriesStops: {} }
+    meta: { rvDone: 0, fcDone: 0, drafts: {}, completedFocusSessions: {}, sessionDeletions: {}, noteDeletions: {}, cardDeletions: {}, taskDeletions: {}, taskSeriesStops: {}, assistantThreads: [], assistantActiveThreadId: '' }
   };
 }
 
@@ -9407,6 +9407,7 @@ function renderUserDetailView(userId) {
 
 /* ==================== TAB 6: MORE (بیشتر + زیرصفحه‌ها) ==================== */
 function renderMoreTab() {
+  if (UI.moreSub === 'assistant' && window.PAG_ASSISTANT_FEATURE) return window.PAG_ASSISTANT_FEATURE.render();
   if (UI.moreSub === 'account' && window.ACCOUNT_SYNC) return window.ACCOUNT_SYNC.renderAccountView(subHeader, esc, fa);
   if (UI.moreSub === 'admin' && window.ACCOUNT_SYNC) return window.ACCOUNT_SYNC.renderAdminView(subHeader, esc, fa);
   if (UI.moreSub === 'cats') return renderCategoriesView();
@@ -9425,6 +9426,12 @@ function renderMoreTab() {
   const isAdmin = window.ACCOUNT_SYNC && window.ACCOUNT_SYNC.isPrimaryAdmin && window.ACCOUNT_SYNC.isPrimaryAdmin();
   return `
     <b style="display:block;font-size:16px;margin-bottom:12px">امکانات و مدیریت برنامه</b>
+    <button class="menu-tile" data-testid="more_studious_tile" onclick="APP.openStudious()"><div class="menu-ic">📚</div><div style="flex:1"><b>Studious — بانک سؤال و آزمون‌ساز پیشرفته</b><div class="xs muted">دسته‌بندی درختی، جزوه‌ها، آزمون‌ساز، تمرین، مرور و کلاس درس</div></div><span class="muted">‹</span></button>
+    <button class="menu-tile" data-testid="more_assistant_tile" onclick="APP.openMore('assistant')">
+      <div class="menu-ic">✦</div>
+      <div style="flex:1"><b>دستیار هوشمند و برنامه‌ریز هفتگی</b><div class="xs muted">گفت‌وگو، ساخت برنامه هفتگی و مدل هوش مصنوعی دانلودی اختیاری</div></div>
+      <span class="muted">‹</span>
+    </button>
     <button class="menu-tile" data-testid="more_account_tile" onclick="APP.openMore('account')">
       <div class="menu-ic">☁️</div>
       <div style="flex:1"><b>حساب کاربری ابری و همگام‌سازی E2EE</b><div class="xs muted">${acc ? `وارد شده با ${esc(acc.username)} • همگام‌سازی رمزنگاری‌شده بین اندروید و آیفون` : 'ورود / ساخت حساب برای پشتیبان‌گیری و همگام‌سازی امن بین دستگاه‌ها'}</div></div>
@@ -13402,8 +13409,23 @@ if (!AB && 'serviceWorker' in navigator && (location.protocol === 'https:' || lo
   });
 }
 
+window.__PAG_ASSISTANT_CONTEXT = {
+  get DB() { return DB; },
+  get UI() { return UI; },
+  saveDB: saveDB,
+  renderAll: renderAll,
+  toast: toast,
+  esc: esc,
+  fa: fa,
+  weekDays: weekDays,
+  dateKey: dateKey,
+  uniqueEntityId: uniqueEntityId,
+  COMMUNITY: COMMUNITY
+};
+
 })();
 
   </script>
-</body>
+  <script src="assistant.js"></script>
+<script id="studious-module-launcher">(function(){var overlay=null,frame=null,previousFocus=null;function close(){if(!overlay||!overlay.classList.contains('open'))return;overlay.classList.remove('open');if(frame)frame.src='about:blank';document.body.style.overflow='';if(previousFocus&&previousFocus.focus)previousFocus.focus()}function open(){if(!overlay){overlay=document.createElement('section');overlay.id='studiousModuleOverlay';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','ماژول Studious');var bar=document.createElement('div');bar.className='studious-module-bar';var title=document.createElement('b');title.textContent='Studious';var closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.className='btn btn-xs btn-soft';closeBtn.textContent='بستن ×';closeBtn.addEventListener('click',close);bar.append(title,closeBtn);frame=document.createElement('iframe');frame.title='Studious — بانک سؤال و آزمون‌ساز';frame.loading='eager';frame.referrerPolicy='no-referrer';overlay.append(bar,frame);document.body.appendChild(overlay);overlay.addEventListener('keydown',function(e){if(e.key==='Escape'){e.preventDefault();close()}})}previousFocus=document.activeElement;frame.src='./studious/index.html';overlay.classList.add('open');document.body.style.overflow='hidden';overlay.querySelector('button').focus()}window.addEventListener('message',function(e){if(e.origin===location.origin&&e.data&&e.data.type==='PAG_STUDIOUS_CLOSE')close()});if(window.APP)window.APP.openStudious=open;else window.addEventListener('load',function(){if(window.APP)window.APP.openStudious=open})})();</script></body>
 </html>
