@@ -110,9 +110,9 @@ kotlin {
     // Only the production assistant Kotlin source is compiled. Older Compose experiments
     // under com/example are retained in the repository but are not part of this app.
     sourceSets {
-        getByName("main").kotlin.setSrcDirs(listOf("src/main/java/com/smarttestsheet/app"))
-        getByName("test").kotlin.setSrcDirs(emptyList<String>())
-        getByName("androidTest").kotlin.setSrcDirs(emptyList<String>())
+        getByName("main").kotlin { setSrcDirs(listOf("src/main/java/com/smarttestsheet/app")) }
+        getByName("test").kotlin { setSrcDirs(emptyList<String>()) }
+        getByName("androidTest").kotlin { setSrcDirs(emptyList<String>()) }
     }
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
