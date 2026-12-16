@@ -121,10 +121,7 @@
       }
     } else {
       dayNames.forEach(function (name, i) {
-        var token = name.replace('سه‌شنبه', 'سه\\s*شنبه').replace(/[.*+?^${}()|[\\]\\]/g, '\\      dayNames.forEach(function (name, i) {
-        var variants = [name, name.replace('سه‌شنبه', 'سه شنبه')];
-        if (variants.some(function (v) { return s.indexOf(v) >= 0; })) chosenDays.push(i);
-      });');
+        var token = name === 'سه‌شنبه' ? 'سه\\s*شنبه' : name;
         var re = new RegExp('(^|[^آ-ی])' + token + '($|[^آ-ی])');
         if (re.test(s.replace(/\u200c/g, ''))) chosenDays.push(i);
       });
