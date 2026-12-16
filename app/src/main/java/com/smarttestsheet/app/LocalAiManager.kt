@@ -64,7 +64,7 @@ class LocalAiManager(
     @Volatile private var loadedBackend = "none"
 
     private var engine: Engine? = null
-    private var conversation: Conversation? = null
+    @Volatile private var conversation: Conversation? = null
     private var conversationSeeded = false
 
     fun statusJson(): String {
@@ -97,9 +97,9 @@ class LocalAiManager(
             emit(callbackId, "error", "دانلود مدل دیگری در حال انجام است.")
             return
         }
+        downloading = true
         cancelRequested = false
         executor.execute {
-            downloading = true
             try {
                 if (modelFile.isFile && modelFile.length() == MODEL_BYTES && sha256(modelFile) == MODEL_SHA256) {
                     emit(callbackId, "download_done", "مدل از قبل دانلود و بررسی شده است.")
@@ -150,7 +150,7 @@ class LocalAiManager(
                     if (total != MODEL_BYTES) {
                         throw IllegalStateException("دانلود ناقص است؛ حجم دریافت‌شده با فایل اصلی مطابقت ندارد.")
                     }
-                    val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+                    val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                     if (!actualHash.equals(MODEL_SHA256, ignoreCase = true)) {
                         throw IllegalStateException("بررسی صحت SHA-256 ناموفق بود. فایل ناقص یا تغییرکرده است.")
                     }
@@ -277,15 +277,16 @@ class LocalAiManager(
         val system = ConversationConfig(systemInstruction = Contents.of(SYSTEM_PROMPT))
 
         fun tryBackend(backend: Backend, label: String): Boolean {
-            val candidate = Engine(
-                EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = backend,
-                    cacheDir = cache.absolutePath
-                )
-            )
+            var candidate: Engine? = null
             var initialized = false
             try {
+                candidate = Engine(
+                    EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend = backend,
+                        cacheDir = cache.absolutePath
+                    )
+                )
                 runBlocking { candidate.initialize() }
                 initialized = true
                 val candidateConversation = candidate.createConversation(system)
@@ -293,16 +294,22 @@ class LocalAiManager(
                 conversation = candidateConversation
                 loadedBackend = label
                 return true
-            } catch (t: Throwable) {
+            } catch (_: Exception) {
                 if (initialized) {
-                    try { candidate.close() } catch (_: Exception) {}
+                    try { candidate?.close() } catch (_: Exception) {}
+                }
+                return false
+            } catch (_: LinkageError) {
+                if (initialized) {
+                    try { candidate?.close() } catch (_: Exception) {}
                 }
                 return false
             }
         }
 
         // Try GPU acceleration first, then always retain a CPU fallback.
-        if (!tryBackend(Backend.GPU(), "GPU") && !tryBackend(Backend.CPU(), "CPU")) {
+        val gpuReady = try { tryBackend(Backend.GPU(), "GPU") } catch (_: LinkageError) { false }
+        if (!gpuReady && !tryBackend(Backend.CPU(), "CPU")) {
             throw IllegalStateException("مدل روی این دستگاه بارگذاری نشد. ممکن است سخت‌افزار یا حافظه کافی نباشد.")
         }
     }
