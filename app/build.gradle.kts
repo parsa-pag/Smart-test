@@ -21,6 +21,10 @@ android {
         buildConfigField("String", "GITHUB_USERS_DIR", "\"community_users\"")
     }
 
+    sourceSets {
+        getByName("main").java.exclude("com/example/**")
+    }
+
     buildFeatures {
         buildConfig = true
     }

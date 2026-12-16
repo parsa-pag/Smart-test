@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/studious-integration
+      - feature/studious-integration-v2
   pull_request:
     branches:
       - main
