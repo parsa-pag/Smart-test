@@ -22,7 +22,9 @@ android {
     }
 
     sourceSets {
-        getByName("main").java.exclude("com/example/**")
+        // Only the production WebView host package is part of this app.
+        // Legacy Compose prototypes under com/example are intentionally not compiled.
+        getByName("main").java.setSrcDirs(listOf("src/main/java/com/smarttestsheet/app"))
     }
 
     buildFeatures {
