@@ -104,16 +104,16 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // These legacy Compose experiments are intentionally not part of the production app.
-    // Keep them in the repository without compiling them into the WebView-based application.
-    sourceSets {
-        getByName("main") { kotlin.exclude("com/example/**") }
-        getByName("test") { java.exclude("com/example/**") }
-        getByName("androidTest") { java.exclude("com/example/**") }
-    }
 }
 
 kotlin {
+    // Only the production assistant Kotlin source is compiled. Older Compose experiments
+    // under com/example are retained in the repository but are not part of this app.
+    sourceSets {
+        getByName("main").kotlin.setSrcDirs(listOf("src/main/java/com/smarttestsheet/app"))
+        getByName("test").kotlin.setSrcDirs(emptyList<String>())
+        getByName("androidTest").kotlin.setSrcDirs(emptyList<String>())
+    }
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
