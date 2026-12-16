@@ -10,6 +10,7 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -66,6 +67,12 @@ class LocalAiManager(
     private var engine: Engine? = null
     @Volatile private var conversation: Conversation? = null
     private var conversationSeeded = false
+
+    private fun conversationConfig() = ConversationConfig(
+        systemInstruction = Contents.of(SYSTEM_PROMPT),
+        thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+        maxOutputToken = 512
+    )
 
     fun statusJson(): String {
         val supported64 = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
@@ -231,9 +238,7 @@ class LocalAiManager(
             conversationSeeded = false
             if (engine != null) {
                 try {
-                    conversation = engine?.createConversation(
-                        ConversationConfig(systemInstruction = Contents.of(SYSTEM_PROMPT))
-                    )
+                    conversation = engine?.createConversation(conversationConfig())
                 } catch (_: Exception) {
                     conversation = null
                 }
@@ -274,7 +279,7 @@ class LocalAiManager(
             throw IllegalStateException("حافظه آزاد دستگاه کم است. برنامه‌های غیرضروری را ببند و دوباره امتحان کن.")
         }
         val cache = File(appContext.cacheDir, "pag-litert-cache").apply { mkdirs() }
-        val system = ConversationConfig(systemInstruction = Contents.of(SYSTEM_PROMPT))
+        val system = conversationConfig()
 
         fun tryBackend(backend: Backend, label: String): Boolean {
             var candidate: Engine? = null
