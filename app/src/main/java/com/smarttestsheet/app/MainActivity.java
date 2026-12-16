@@ -998,6 +998,10 @@ public class MainActivity extends Activity {
         if (db != null) {
             db.flush();
         }
+        if (aiManager != null) {
+            aiManager.close();
+            aiManager = null;
+        }
         if (web != null) {
             try {
                 web.stopLoading();
@@ -1342,15 +1346,6 @@ public class MainActivity extends Activity {
         } else {
             super.onActivityResult(req, res, data);
         }
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (aiManager != null) {
-            aiManager.close();
-            aiManager = null;
-        }
-        super.onDestroy();
     }
 
     @Override
