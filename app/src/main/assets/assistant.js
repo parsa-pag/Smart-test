@@ -110,24 +110,29 @@
     var hours = hoursMatch ? Number(hoursMatch[1]) : Number((d && d.settings && d.settings.dailyGoalHours) || 4);
     if (!Number.isFinite(hours) || hours <= 0 || hours > 8) hours = 4;
     var chosenDays = [];
-    var range = /(شنبه|یکشنبه|دوشنبه|سه.?شنبه|چهارشنبه|پنجشنبه|جمعه)\s*تا\s*(شنبه|یکشنبه|دوشنبه|سه.?شنبه|چهارشنبه|پنجشنبه|جمعه)/.exec(s);
+    var range = /(?:^|[^آ-ی])(شنبه|یکشنبه|دوشنبه|سه.?شنبه|چهارشنبه|پنجشنبه|جمعه)\s*تا\s*(شنبه|یکشنبه|دوشنبه|سه.?شنبه|چهارشنبه|پنجشنبه|جمعه)(?:$|[^آ-ی])/.exec(s);
     if (range) {
-      var a = dayNames.findIndex(function (x) { return x.replace(/\s/g, '') === range[1].replace(/\s/g, ''); });
-      var b = dayNames.findIndex(function (x) { return x.replace(/\s/g, '') === range[2].replace(/\s/g, ''); });
+      var canon = function (x) { return String(x).replace(/[\s\u200c]/g, ''); };
+      var a = dayNames.findIndex(function (x) { return canon(x) === canon(range[1]); });
+      var b = dayNames.findIndex(function (x) { return canon(x) === canon(range[2]); });
       if (a >= 0 && b >= 0) {
         var i = a;
         while (true) { chosenDays.push(i); if (i === b) break; i = (i + 1) % 7; if (chosenDays.length > 7) break; }
       }
     } else {
       dayNames.forEach(function (name, i) {
+        var token = name.replace('سه‌شنبه', 'سه\\s*شنبه').replace(/[.*+?^${}()|[\\]\\]/g, '\\      dayNames.forEach(function (name, i) {
         var variants = [name, name.replace('سه‌شنبه', 'سه شنبه')];
         if (variants.some(function (v) { return s.indexOf(v) >= 0; })) chosenDays.push(i);
+      });');
+        var re = new RegExp('(^|[^آ-ی])' + token + '($|[^آ-ی])');
+        if (re.test(s.replace(/\u200c/g, ''))) chosenDays.push(i);
       });
     }
     if (!chosenDays.length) chosenDays = [0, 1, 2, 3, 4, 5, 6];
 
     var subjects = [];
-    var subjectMatch = /(?:درس(?:ها)?|مباحث)\s*[:：]\s*([^؛\n]+)/.exec(text);
+    var subjectMatch = /(?:درس(?:‌?ها)?|مباحث)\s*[:：]\s*([^؛\n]+)/.exec(text);
     if (subjectMatch) subjects = subjectMatch[1].split(/[،,؛]/).map(function (x) { return x.trim(); }).filter(Boolean);
     if (!subjects.length && d && Array.isArray(d.categories)) {
       subjects = d.categories.map(function (x) { return x && x.name; }).filter(Boolean);
@@ -182,7 +187,7 @@
 
   function baseReply(text) {
     var s = String(text || '').trim().toLowerCase();
-    if (/^(سلام|درود|hi|hello|hey)\b?/.test(s)) return 'سلام! من دستیار PAG Smart Sheet هستم. می‌تونم در گفت‌وگو، استفاده از برنامه و برنامه‌ریزی هفتگی کمکت کنم.';
+    if (/^(سلام|درود|hi|hello|hey)(?:\s|$)/.test(s)) return 'سلام! من دستیار PAG Smart Sheet هستم. می‌تونم در گفت‌وگو، استفاده از برنامه و برنامه‌ریزی هفتگی کمکت کنم.';
     if (/(ممنون|مرسی|تشکر|دمت گرم)/.test(s)) return 'خواهش می‌کنم! هر زمان خواستی می‌تونیم برنامه‌ات رو مرتب‌تر کنیم.';
     if (/(چه کار|چیکار|قابلیت|کمک می.?کنی)/.test(s)) return 'در حالت پایه می‌تونم درخواست‌های ساده رو مدیریت کنم و برنامه هفتگی پیشنهادی بسازم. برای گفت‌وگوی آزادتر، می‌تونی مدل محلی اختیاری رو دانلود کنی.';
     if (/(سوال|حل کن|جواب تست|مسئله|معادله)/.test(s)) return 'تمرکز من حل سؤال‌های درسی نیست؛ برای گفت‌وگو و مدیریت برنامه مطالعه طراحی شدم. می‌تونم زمان‌بندی مطالعه‌ات رو تنظیم کنم.';
@@ -280,7 +285,7 @@
       html += '<div class="assistant-welcome"><div class="assistant-avatar">✦</div><b>سلام! من دستیار Smart Test هستم.</b><p>می‌تونم درباره برنامه‌ریزی و امکانات برنامه باهات گفت‌وگو کنم. برای شروع، از دکمه برنامه‌ریزی هفتگی استفاده کن.</p><button class="btn btn-sm btn-soft" onclick="APP.assistantQuick(\'برای هفته آینده برام برنامه‌ریزی کن\')">برنامه‌ریزی هفتگی</button></div>';
     } else {
       thread.messages.forEach(function (m) {
-        html += '<div class="assistant-message ' + (m.role === 'user' ? 'user' : 'bot') + '"><div class="assistant-bubble">' + esc(m.content || (m.pending ? 'در حال آماده‌سازی پاسخ...' : '')) + (m.pending ? '<span class="assistant-typing">در حال نوشتن…</span>' : '') + '</div></div>';
+        html += '<div class="assistant-message ' + (m.role === 'user' ? 'user' : 'bot') + '"><div class="assistant-bubble" data-assistant-message="' + esc(m.id) + '">' + esc(m.content || (m.pending ? 'در حال آماده‌سازی پاسخ...' : '')) + (m.pending ? '<span class="assistant-typing">در حال نوشتن…</span>' : '') + '</div></div>';
       });
     }
     html += '</div>' + renderPlanPreview();
@@ -311,6 +316,14 @@
     try { data = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {}); } catch (e) { data = {}; }
     var entry = callbacks[id];
     if (!entry) return;
+    if (entry.kind === 'delete') {
+      if (data.event === 'model_deleted' || data.event === 'error') {
+        delete callbacks[id];
+        toast(data.message || (data.event === 'model_deleted' ? 'مدل حذف شد.' : 'حذف مدل ناموفق بود.'), data.event === 'error' ? 'err' : 'ok');
+        render(true);
+      }
+      return;
+    }
     if (entry.kind === 'download') {
       if (data.event === 'download_progress') {
         var total = Number(data.totalBytes || MODEL_BYTES);
