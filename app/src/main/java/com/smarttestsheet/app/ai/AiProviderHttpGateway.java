@@ -6,13 +6,19 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
@@ -22,20 +28,33 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
 /**
  * Trusted native HTTPS request gateway for Smart AI Assistant on Android.
  *
  * Security boundaries:
  *  - Reads API keys strictly from SecureAiKeyStore.readApiKeyForNativeOnly() inside Java.
  *  - Never exposes raw API keys or Authorization headers to WebView, JS callbacks, or logs.
- *  - Enforces HTTPS, blocks private/loopback hosts (including DNS resolution), disables redirects.
- *  - Supports cancellation, connect/read timeouts, bounded payloads, and SSE streaming events.
+ *  - Enforces HTTPS, blocks private/loopback/multicast hosts, disables redirects.
+ *  - Pins DNS resolution directly to the TLS socket connection (no TOCTOU rebinding gap)
+ *    while preserving TLS SNI and strict hostname verification.
+ *  - Runs DNS resolution off the WebView bridge thread.
+ *  - Enforces raw UTF-8 byte limits on both streaming and non-streaming responses.
+ *  - Redacts secrets on SSE streaming chunks without truncating valid long JSON/Persian deltas.
  */
 public final class AiProviderHttpGateway {
     private static final int DEFAULT_TIMEOUT_MS = 30_000;
     private static final int MIN_TIMEOUT_MS = 3_000;
     private static final int MAX_TIMEOUT_MS = 120_000;
     private static final int MAX_BODY_CHARS = 512_000;
+    private static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final Set<String> ALLOWED_EXTRA_HEADERS = Set.of(
             "http-referer",
@@ -51,6 +70,166 @@ public final class AiProviderHttpGateway {
 
     public interface Transport {
         Response execute(Request request, AtomicBoolean cancelled, EventEmitter streamEmitter) throws Exception;
+    }
+
+    static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException(String message) {
+            super(message);
+        }
+    }
+
+    static final class BlockedHostException extends IOException {
+        BlockedHostException(String message) {
+            super(message);
+        }
+    }
+
+    static final class CountingInputStream extends FilterInputStream {
+        private final int maxBytes;
+        private int totalBytes = 0;
+
+        CountingInputStream(InputStream in, int maxBytes) {
+            super(in);
+            this.maxBytes = maxBytes;
+        }
+
+        private void account(int count) throws IOException {
+            if (count <= 0) return;
+            totalBytes += count;
+            if (totalBytes > maxBytes) {
+                throw new ResponseTooLargeException("Response exceeded byte size limit");
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b != -1) account(1);
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) account(n);
+            return n;
+        }
+    }
+
+    /**
+     * SSLSocketFactory that resolves DNS exactly once, rejects any private/loopback/restricted
+     * address, connects directly to the validated IP, preserves TLS SNI for the original hostname,
+     * and enforces certificate hostname verification against the original hostname.
+     */
+    static final class PinnedDnsSslSocketFactory extends SSLSocketFactory {
+        private final SSLSocketFactory delegate;
+        private final String expectedHost;
+        private final int connectTimeoutMs;
+        private final AiProviderSecurity.DnsResolver dnsResolver;
+        private final HostnameVerifier hostnameVerifier;
+
+        PinnedDnsSslSocketFactory(
+                SSLSocketFactory delegate,
+                String expectedHost,
+                int connectTimeoutMs,
+                AiProviderSecurity.DnsResolver dnsResolver,
+                HostnameVerifier hostnameVerifier
+        ) {
+            this.delegate = delegate != null ? delegate : (SSLSocketFactory) SSLSocketFactory.getDefault();
+            this.expectedHost = AiProviderSecurity.normalizeHost(expectedHost);
+            this.connectTimeoutMs = connectTimeoutMs;
+            this.dnsResolver = dnsResolver;
+            this.hostnameVerifier = hostnameVerifier != null
+                    ? hostnameVerifier
+                    : HttpsURLConnection.getDefaultHostnameVerifier();
+        }
+
+        private InetAddress resolveSafe(String host) throws IOException {
+            try {
+                return AiProviderSecurity.resolveAndVerifyPublicAddress(host, dnsResolver);
+            } catch (SecurityException se) {
+                throw new BlockedHostException("Endpoint resolves to a private or restricted IP address");
+            } catch (IOException ioe) {
+                throw ioe;
+            } catch (Exception e) {
+                throw new IOException("Unable to resolve provider host", e);
+            }
+        }
+
+        private SSLSocket wrapAndVerify(Socket rawSocket, String host, int port, boolean autoClose) throws IOException {
+            String targetHost = (host != null && !host.isEmpty()) ? AiProviderSecurity.normalizeHost(host) : expectedHost;
+            SSLSocket ssl = (SSLSocket) delegate.createSocket(rawSocket, targetHost, port, autoClose);
+            // Preserve TLS SNI for domain names (skip numeric IP literals)
+            if (!targetHost.isEmpty() && !targetHost.contains(":") && !targetHost.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                try {
+                    SSLParameters params = ssl.getSSLParameters();
+                    params.setServerNames(Collections.singletonList(new SNIHostName(targetHost)));
+                    params.setEndpointIdentificationAlgorithm("HTTPS");
+                    ssl.setSSLParameters(params);
+                } catch (Exception ignored) {
+                    // Fallback verification immediately below still enforces hostname matching
+                }
+            }
+            ssl.startHandshake();
+            if (!hostnameVerifier.verify(targetHost, ssl.getSession())) {
+                try { ssl.close(); } catch (Exception ignored) {}
+                throw new SSLPeerUnverifiedException("Hostname verification failed for " + targetHost);
+            }
+            return ssl;
+        }
+
+        @Override
+        public String[] getDefaultCipherSuites() {
+            return delegate.getDefaultCipherSuites();
+        }
+
+        @Override
+        public String[] getSupportedCipherSuites() {
+            return delegate.getSupportedCipherSuites();
+        }
+
+        @Override
+        public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+            return wrapAndVerify(s, host, port, autoClose);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            InetAddress safeIp = resolveSafe(host);
+            Socket raw = new Socket();
+            raw.connect(new InetSocketAddress(safeIp, port), connectTimeoutMs);
+            return wrapAndVerify(raw, host, port, true);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+            InetAddress safeIp = resolveSafe(host);
+            Socket raw = new Socket();
+            raw.bind(new InetSocketAddress(localHost, localPort));
+            raw.connect(new InetSocketAddress(safeIp, port), connectTimeoutMs);
+            return wrapAndVerify(raw, host, port, true);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress address, int port) throws IOException {
+            if (AiProviderSecurity.isBlockedAddress(address)) {
+                throw new BlockedHostException("Endpoint resolves to a private or restricted IP address");
+            }
+            Socket raw = new Socket();
+            raw.connect(new InetSocketAddress(address, port), connectTimeoutMs);
+            return wrapAndVerify(raw, expectedHost, port, true);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+            if (AiProviderSecurity.isBlockedAddress(address)) {
+                throw new BlockedHostException("Endpoint resolves to a private or restricted IP address");
+            }
+            Socket raw = new Socket();
+            raw.bind(new InetSocketAddress(localAddress, localPort));
+            raw.connect(new InetSocketAddress(address, port), connectTimeoutMs);
+            return wrapAndVerify(raw, expectedHost, port, true);
+        }
     }
 
     public static final class Request {
@@ -106,6 +285,8 @@ public final class AiProviderHttpGateway {
     private final Context appContext;
     private final String keyPrefsName;
     private final boolean resolveDns;
+    private final AiProviderSecurity.DnsResolver dnsResolver;
+    private final boolean isDefaultTransport;
     private final Transport transport;
     private final ExecutorService executor;
     private final ConcurrentHashMap<String, ActiveRequest> activeRequests = new ConcurrentHashMap<>();
@@ -116,13 +297,26 @@ public final class AiProviderHttpGateway {
     }
 
     public AiProviderHttpGateway(Context context) {
-        this(context, SecureAiKeyStore.DEFAULT_PREFS_NAME, true, null, Executors.newCachedThreadPool());
+        this(context, SecureAiKeyStore.DEFAULT_PREFS_NAME, true, InetAddress::getAllByName, null, Executors.newCachedThreadPool());
     }
 
     AiProviderHttpGateway(Context context, String keyPrefsName, boolean resolveDns, Transport customTransport, ExecutorService executor) {
+        this(context, keyPrefsName, resolveDns, InetAddress::getAllByName, customTransport, executor);
+    }
+
+    AiProviderHttpGateway(
+            Context context,
+            String keyPrefsName,
+            boolean resolveDns,
+            AiProviderSecurity.DnsResolver dnsResolver,
+            Transport customTransport,
+            ExecutorService executor
+    ) {
         this.appContext = context.getApplicationContext();
         this.keyPrefsName = keyPrefsName;
         this.resolveDns = resolveDns;
+        this.dnsResolver = dnsResolver != null ? dnsResolver : InetAddress::getAllByName;
+        this.isDefaultTransport = (customTransport == null);
         this.transport = customTransport != null ? customTransport : this::executeHttpUrlConnection;
         this.executor = executor;
     }
@@ -143,6 +337,10 @@ public final class AiProviderHttpGateway {
         ar.cancelled.set(true);
         closeQuietly(ar.connection);
         return true;
+    }
+
+    int activeRequestCount() {
+        return activeRequests.size();
     }
 
     public String startRequest(String requestId, String specJson, EventEmitter emitter) {
@@ -172,12 +370,14 @@ public final class AiProviderHttpGateway {
         boolean stream = spec.optBoolean("stream", false);
         int timeoutMs = clampTimeout(spec.optInt("timeoutMs", DEFAULT_TIMEOUT_MS));
         String bodyJson = spec.optString("bodyJson", "");
-        if (bodyJson.length() > MAX_BODY_CHARS) {
+        if (bodyJson.length() > MAX_BODY_CHARS || bodyJson.getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES) {
             return errJson(requestId, "INVALID_REQUEST", "Request payload exceeds limit", 0, "");
         }
         boolean requireAuth = spec.optBoolean("requireAuth", true);
 
-        AiProviderSecurity.UrlCheckResult urlCheck = AiProviderSecurity.validateEndpointUrl(baseUrl, path, resolveDns);
+        // Synchronous syntax & literal host validation only; DNS runs asynchronously inside executor
+        // so WebView bridge threads never block on slow/unreachable DNS lookups.
+        AiProviderSecurity.UrlCheckResult urlCheck = AiProviderSecurity.validateEndpointUrl(baseUrl, path, false);
         if (!urlCheck.ok) {
             return errJson(requestId, urlCheck.code, urlCheck.message, 0, "");
         }
@@ -222,14 +422,25 @@ public final class AiProviderHttpGateway {
         );
 
         final String secretForRedaction = rawKey;
+        final String targetHost = urlCheck.host;
         executor.execute(() -> {
             try {
                 if (active.cancelled.get()) {
                     emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
                     return;
                 }
+                // For custom test transports, perform DNS check here on the worker thread.
+                // For production HttpURLConnection, PinnedDnsSslSocketFactory resolves & validates
+                // DNS strictly once directly inside socket connect().
+                if (resolveDns && !isDefaultTransport) {
+                    AiProviderSecurity.resolveAndVerifyPublicAddress(targetHost, dnsResolver);
+                }
+                if (active.cancelled.get()) {
+                    emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
+                    return;
+                }
                 Response resp = transport.execute(req, active.cancelled, eventJson -> {
-                    String safeEvent = AiProviderSecurity.redactSecrets(eventJson, secretForRedaction);
+                    String safeEvent = AiProviderSecurity.redactSecretsUnlimited(eventJson, secretForRedaction);
                     emitter.emit(safeEvent);
                 });
                 if (active.cancelled.get()) {
@@ -237,18 +448,23 @@ public final class AiProviderHttpGateway {
                     return;
                 }
                 String safeBody = resp.streamed ? "" : resp.body;
+                boolean ok = resp.status >= 200 && resp.status < 300;
                 JSONObject done = new JSONObject()
                         .put("type", "done")
                         .put("requestId", requestId)
-                        .put("ok", resp.status >= 200 && resp.status < 300)
+                        .put("ok", ok)
                         .put("status", resp.status)
                         .put("contentType", resp.contentType)
                         .put("retryAfter", resp.retryAfter)
                         .put("streamed", resp.streamed)
-                        .put("body", resp.status >= 200 && resp.status < 300
+                        .put("body", ok
                                 ? safeBody
                                 : AiProviderSecurity.redactSecrets(safeBody, secretForRedaction));
                 emitDone(emitter, done.toString());
+            } catch (BlockedHostException | SecurityException se) {
+                emitDone(emitter, errJson(requestId, "PRIVATE_HOST_BLOCKED", "Endpoint resolves to a private or restricted IP address", 0, ""));
+            } catch (ResponseTooLargeException rtle) {
+                emitDone(emitter, errJson(requestId, "MALFORMED_RESPONSE", "Response exceeded size limit", 0, ""));
             } catch (SocketTimeoutException te) {
                 emitDone(emitter, errJson(requestId, "TIMEOUT", "Request timed out", 0, ""));
             } catch (Exception e) {
@@ -278,10 +494,21 @@ public final class AiProviderHttpGateway {
             active.connection = conn;
         }
         try {
+            int connectTimeout = Math.min(req.timeoutMs, 15_000);
+            if (resolveDns && conn instanceof HttpsURLConnection) {
+                HttpsURLConnection httpsConn = (HttpsURLConnection) conn;
+                httpsConn.setSSLSocketFactory(new PinnedDnsSslSocketFactory(
+                        httpsConn.getSSLSocketFactory(),
+                        targetUrl.getHost(),
+                        connectTimeout,
+                        dnsResolver,
+                        HttpsURLConnection.getDefaultHostnameVerifier()
+                ));
+            }
             // Never automatically follow redirects with Authorization headers
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(req.method);
-            conn.setConnectTimeout(Math.min(req.timeoutMs, 15_000));
+            conn.setConnectTimeout(connectTimeout);
             conn.setReadTimeout(req.timeoutMs);
             conn.setUseCaches(false);
             conn.setRequestProperty("Accept", req.stream ? "text/event-stream, application/json" : "application/json");
@@ -320,15 +547,11 @@ public final class AiProviderHttpGateway {
                     && contentType.toLowerCase(Locale.ROOT).contains("text/event-stream");
 
             if (isSse) {
-                int totalChars = 0;
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                try (CountingInputStream counted = new CountingInputStream(stream, MAX_RESPONSE_BYTES);
+                     BufferedReader reader = new BufferedReader(new InputStreamReader(counted, StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
                         if (cancelled.get()) break;
-                        totalChars += line.length();
-                        if (totalChars > MAX_RESPONSE_BYTES) {
-                            throw new IllegalStateException("Stream response exceeded size limit");
-                        }
                         String trimmed = line.trim();
                         if (trimmed.isEmpty() || trimmed.startsWith(":")) continue;
                         if (trimmed.startsWith("data:")) {
@@ -362,7 +585,7 @@ public final class AiProviderHttpGateway {
                 if (cancelled.get()) break;
                 total += n;
                 if (total > maxBytes) {
-                    throw new IllegalStateException("Response exceeded size limit");
+                    throw new ResponseTooLargeException("Response exceeded size limit");
                 }
                 bos.write(buf, 0, n);
             }

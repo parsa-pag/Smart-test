@@ -27,7 +27,10 @@
   var DEFAULT_MAX_RETRIES = 2;
   var MAX_ALLOWED_RETRIES = 3;
   var MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
+  var MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
   var PWA_VOLATILE_KEY_NOTICE = 'کلید API در نسخه وب/PWA فقط در حافظه موقت جلسه نگهداری می‌شود و با تازه‌سازی یا بستن صفحه پاک خواهد شد.';
+  var PWA_CORS_NOTICE = 'در نسخه وب/PWA به دلیل محدودیت CORS مرورگر، برخی ارائه‌دهندگان (مثل OpenAI، Groq، Together و DeepSeek) ممکن است درخواست مستقیم را مسدود کنند؛ برای اتصال پایدار در مرورگر از Android/Desktop یا یک درگاه HTTPS مورد اعتماد خودتان استفاده کنید.';
+  var PWA_PROXY_DISCLOSURE_NOTICE = 'در نسخه وب/PWA هنگام استفاده از نشانی سفارشی یا Proxy، تمام پیام‌ها و کلید API جلسه به سرور HTTPS انتخاب‌شده توسط شما ارسال می‌شوند و آن سرور می‌تواند محتوای درخواست را مشاهده کند. پیش از ادامه باید این مورد را صراحتاً تأیید کنید.';
 
   var PROVIDER_PRESETS = Object.freeze({
     openai: Object.freeze({
@@ -38,6 +41,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: true,
+      corsSupport: 'proxy_recommended',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
@@ -50,6 +54,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: true,
+      corsSupport: 'direct_often_supported',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: { 'X-Title': 'PAG Smart Sheet' }
@@ -62,6 +67,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: true,
+      corsSupport: 'proxy_recommended',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
@@ -74,6 +80,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: false,
+      corsSupport: 'proxy_recommended',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
@@ -86,6 +93,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: true,
+      corsSupport: 'proxy_recommended',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
@@ -98,6 +106,7 @@
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: false,
+      corsSupport: 'depends_on_server',
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
@@ -128,19 +137,47 @@
     return prefix + '_' + Date.now().toString(36) + '_' + rnd;
   }
 
-  function redactText(text, rawKey) {
+  function redactTextUnlimited(text, rawKey) {
     var out = String(text == null ? '' : text);
     if (rawKey && rawKey.length >= 4) {
       out = out.split(rawKey).join('[REDACTED]');
     }
     out = out.replace(SECRET_REDACT_RE, '[REDACTED]');
+    return out;
+  }
+
+  function redactText(text, rawKey) {
+    var out = redactTextUnlimited(text, rawKey);
     return out.length > 500 ? out.slice(0, 500) : out;
+  }
+
+  function utf8ByteLength(text) {
+    var str = String(text == null ? '' : text);
+    if (typeof TextEncoder === 'function') {
+      try { return new TextEncoder().encode(str).byteLength; } catch (e) {}
+    }
+    return str.length;
   }
 
   function maskKeyHint(rawKey) {
     var k = String(rawKey || '').trim();
     if (k.length < 12) return '••••';
     return '••••' + k.slice(-4);
+  }
+
+  function isBlockedIpv4Host(host) {
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+    var parts = host.split('.').map(Number);
+    if (parts.some(function (n) { return !Number.isInteger(n) || n < 0 || n > 255; })) return true;
+    var a = parts[0];
+    var b = parts[1];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
   }
 
   function validateHttpsEndpoint(rawBaseUrl) {
@@ -163,8 +200,10 @@
     if (u.search || u.hash) {
       return { ok: false, code: 'INVALID_ENDPOINT', error: 'Base URL must not contain query parameters or fragments' };
     }
-    var host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    var host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
     if (!host) return { ok: false, code: 'INVALID_ENDPOINT', error: 'Endpoint host is missing' };
+    var isMappedV6 = /^::ffff:/i.test(host);
+    var mappedV4 = isMappedV6 ? host.slice(7) : '';
     if (
       host === 'localhost' ||
       host === '0.0.0.0' ||
@@ -174,21 +213,20 @@
       host.endsWith('.localhost') ||
       host.endsWith('.local') ||
       host.endsWith('.internal') ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      isBlockedIpv4Host(host) ||
+      (isMappedV6 && (!/^\d{1,3}(\.\d{1,3}){3}$/.test(mappedV4) || isBlockedIpv4Host(mappedV4))) ||
       /^fe80:/i.test(host) ||
       /^fc/i.test(host) ||
-      /^fd/i.test(host)
+      /^fd/i.test(host) ||
+      /^ff/i.test(host)
     ) {
       return { ok: false, code: 'PRIVATE_HOST_BLOCKED', error: 'Local, loopback, or private network endpoints are blocked' };
     }
+    var portPart = (!u.port || u.port === '443') ? '' : (':' + u.port);
+    var hostFormatted = host.indexOf(':') !== -1 ? ('[' + host + ']') : host;
     return {
       ok: true,
-      normalized: u.origin + u.pathname.replace(/\/+$/, ''),
+      normalized: 'https://' + hostFormatted + portPart + u.pathname.replace(/\/+$/, ''),
       host: host
     };
   }
@@ -744,31 +782,41 @@
             var decoder = new TextDecoder('utf-8');
             var buf = '';
             var totalLen = 0;
-            while (true) {
-              var part = await reader.read();
-              if (part.done) break;
-              if (part.value) {
-                totalLen += part.value.byteLength || part.value.length || 0;
-                if (totalLen > MAX_RESPONSE_CHARS) throw new Error('RESPONSE_TOO_LARGE');
-                buf += decoder.decode(part.value, { stream: true });
-                var lines = buf.split(/\r?\n/);
-                buf = lines.pop() || '';
-                for (var i = 0; i < lines.length; i++) {
-                  var line = lines[i].trim();
-                  if (!line || line.startsWith(':') || !line.startsWith('data:')) continue;
-                  onStreamData(redactText(line.slice(5).trim(), rawKey));
+            try {
+              while (true) {
+                var part = await reader.read();
+                if (part.done) break;
+                if (part.value) {
+                  totalLen += part.value.byteLength || part.value.length || 0;
+                  if (totalLen > MAX_RESPONSE_BYTES) {
+                    var sizeErr = new Error('RESPONSE_TOO_LARGE');
+                    sizeErr.code = 'RESPONSE_TOO_LARGE';
+                    throw sizeErr;
+                  }
+                  buf += decoder.decode(part.value, { stream: true });
+                  var lines = buf.split(/\r?\n/);
+                  buf = lines.pop() || '';
+                  for (var i = 0; i < lines.length; i++) {
+                    var line = lines[i].trim();
+                    if (!line || line.startsWith(':') || !line.startsWith('data:')) continue;
+                    onStreamData(redactTextUnlimited(line.slice(5).trim(), rawKey));
+                  }
                 }
               }
-            }
-            var tail = (buf + decoder.decode()).trim();
-            if (tail && tail.startsWith('data:')) {
-              onStreamData(redactText(tail.slice(5).trim(), rawKey));
+              var tail = (buf + decoder.decode()).trim();
+              if (tail && tail.startsWith('data:')) {
+                onStreamData(redactTextUnlimited(tail.slice(5).trim(), rawKey));
+              }
+            } finally {
+              if (typeof reader.cancel === 'function') {
+                try { await reader.cancel(); } catch (cancelErr) {}
+              }
             }
             return { ok: true, status: status, contentType: contentType, retryAfter: retryAfter, streamed: true, body: '' };
           }
 
           var bodyText = resp && typeof resp.text === 'function' ? await resp.text() : '';
-          if (bodyText.length > MAX_RESPONSE_CHARS) {
+          if (utf8ByteLength(bodyText) > MAX_RESPONSE_BYTES || bodyText.length > MAX_RESPONSE_CHARS) {
             return { ok: false, status: status, code: 'MALFORMED_RESPONSE', error: 'Response exceeded size limit', streamed: false, body: '' };
           }
           var ok = status >= 200 && status < 300;
@@ -781,6 +829,9 @@
             body: ok ? bodyText : redactText(bodyText, rawKey)
           };
         } catch (err) {
+          if (err && (err.code === 'RESPONSE_TOO_LARGE' || err.message === 'RESPONSE_TOO_LARGE')) {
+            return { ok: false, status: 0, code: 'MALFORMED_RESPONSE', error: 'Response exceeded size limit', streamed: false, body: '' };
+          }
           if (timedOut) {
             return { ok: false, status: 0, code: 'TIMEOUT', error: 'Request timed out', streamed: false, body: '' };
           }
@@ -803,6 +854,63 @@
       if (!fn) return false;
       fn();
       return true;
+    }
+
+    function cancelAllRequests() {
+      var count = 0;
+      activeRequests.forEach(function (fn) {
+        count++;
+        try { fn(); } catch (e) {}
+      });
+      activeRequests.clear();
+      return count;
+    }
+
+    function getActiveRequestCount() {
+      return activeRequests.size;
+    }
+
+    function isPwaDirectBrowserMode() {
+      return !aiCore.platform.hasAndroidBridge() && !aiCore.platform.hasDesktopBridge();
+    }
+
+    function getPlatformTransportInfo(providerId) {
+      var isAndroid = aiCore.platform.hasAndroidBridge();
+      var isDesktop = aiCore.platform.hasDesktopBridge();
+      var pid = cleanStr(providerId || '', 32).toLowerCase();
+      var preset = PROVIDER_PRESETS[pid] || PROVIDER_PRESETS.custom;
+      if (isAndroid) {
+        return {
+          platform: 'android',
+          transportMode: 'native_https_pinned',
+          keyStorage: 'android_keystore_aes256_gcm',
+          corsStatus: 'not_applicable',
+          corsNote: '',
+          requiresProxyDisclosure: false,
+          pwaKeyNotice: ''
+        };
+      }
+      if (isDesktop) {
+        return {
+          platform: 'desktop',
+          transportMode: 'electron_main_https_pinned',
+          keyStorage: 'electron_safe_storage_os',
+          corsStatus: 'not_applicable',
+          corsNote: '',
+          requiresProxyDisclosure: false,
+          pwaKeyNotice: ''
+        };
+      }
+      return {
+        platform: 'pwa',
+        transportMode: 'browser_fetch_cors',
+        keyStorage: 'session_memory_only',
+        corsStatus: preset.corsSupport || 'unknown',
+        corsNote: PWA_CORS_NOTICE,
+        requiresProxyDisclosure: pid === 'custom',
+        proxyDisclosureNotice: PWA_PROXY_DISCLOSURE_NOTICE,
+        pwaKeyNotice: PWA_VOLATILE_KEY_NOTICE
+      };
     }
 
     /* -------- CONFIGURATION MANAGEMENT (PERSISTED WITHOUT SECRETS) -------- */
@@ -846,6 +954,8 @@
         supportsStreaming: rawCfg.supportsStreaming !== undefined ? Boolean(rawCfg.supportsStreaming) : preset.supportsStreaming,
         supportsModelDiscovery: rawCfg.supportsModelDiscovery !== undefined ? Boolean(rawCfg.supportsModelDiscovery) : preset.supportsModelDiscovery,
         supportsJsonMode: rawCfg.supportsJsonMode !== undefined ? Boolean(rawCfg.supportsJsonMode) : preset.supportsJsonMode,
+        corsSupport: preset.corsSupport || 'unknown',
+        proxyDisclosureAccepted: Boolean(rawCfg.proxyDisclosureAccepted),
         extraHeaders: safeHeaders,
         enabled: rawCfg.enabled !== false,
         updatedAt: Date.now()
@@ -991,6 +1101,9 @@
       }
       var urlCheck = validateHttpsEndpoint(cfg.baseUrl);
       if (!urlCheck.ok) return { ok: false, code: urlCheck.code, error: urlCheck.error, retryable: false };
+      if (isPwaDirectBrowserMode() && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
+        return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED', error: PWA_PROXY_DISCLOSURE_NOTICE, retryable: false };
+      }
 
       var inputMessages = Array.isArray(r.messages) ? r.messages : [];
       var finalMessages = [];
@@ -1208,6 +1321,9 @@
       if (!cfg.supportsModelDiscovery) {
         return { ok: false, code: 'UNSUPPORTED_FEATURE', supported: false, models: [], error: 'Provider does not support model discovery' };
       }
+      if (isPwaDirectBrowserMode() && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
+        return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED', supported: false, models: [], error: PWA_PROXY_DISCLOSURE_NOTICE };
+      }
       var rawResp = await executeTransport({
         requestId: makeReqId('mod'),
         providerId: cfg.id,
@@ -1308,13 +1424,17 @@
       },
       sendChatCompletion: sendChatCompletion,
       cancelRequest: cancelRequest,
+      cancelAllRequests: cancelAllRequests,
+      getActiveRequestCount: getActiveRequestCount,
+      getPlatformTransportInfo: getPlatformTransportInfo,
       discoverModels: discoverModels,
       testConnection: testConnection,
       validateHttpsEndpoint: validateHttpsEndpoint,
       validateJsonSchema: validateJsonSchema,
       parseUntrustedAssistantOutput: parseUntrustedAssistantOutput,
       classifyHttpError: classifyHttpError,
-      redactText: redactText
+      redactText: redactText,
+      redactTextUnlimited: redactTextUnlimited
     };
   }
 
@@ -1331,13 +1451,16 @@
     PROVIDER_ENGINE: defaultEngine,
     PROVIDER_PRESETS: PROVIDER_PRESETS,
     PWA_VOLATILE_KEY_NOTICE: PWA_VOLATILE_KEY_NOTICE,
+    PWA_CORS_NOTICE: PWA_CORS_NOTICE,
+    PWA_PROXY_DISCLOSURE_NOTICE: PWA_PROXY_DISCLOSURE_NOTICE,
     createProviderEngine: createProviderEngine,
     validateHttpsEndpoint: validateHttpsEndpoint,
     validateJsonSchema: validateJsonSchema,
     parseUntrustedAssistantOutput: parseUntrustedAssistantOutput,
     classifyHttpError: classifyHttpError,
     parseSseDelta: parseSseDelta,
-    redactText: redactText
+    redactText: redactText,
+    redactTextUnlimited: redactTextUnlimited
   };
 
   global.SMART_AI_PROVIDERS = defaultEngine;

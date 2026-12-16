@@ -131,7 +131,7 @@ test('All 6 providers send unified chat requests with auth isolation and redacte
 
   for (const [id, baseUrl] of endpoints) {
     const key = `sk-${id}-mocked-9876543210-ABCD`;
-    assert.equal((await engine.configs.save({ id, preset: id, baseUrl, model: 'test-model' })).ok, true);
+    assert.equal((await engine.configs.save({ id, preset: id, baseUrl, model: 'test-model', proxyDisclosureAccepted: id === 'custom' })).ok, true);
     const keyRes = await engine.keys.set(id, key);
     assert.equal(keyRes.ok, true);
     assert.equal(keyRes.securityLevel, 'session_memory_only');
@@ -392,7 +392,7 @@ test('Model discovery and connection test behave accurately per provider capabil
   assert.equal(testRes.modelCount, 2);
 
   // Provider without discovery falls back to chat ping
-  await engine.configs.save({ id: 'custom', preset: 'custom', baseUrl: 'https://nodisc.example/v1', model: 'model-x', supportsModelDiscovery: false });
+  await engine.configs.save({ id: 'custom', preset: 'custom', baseUrl: 'https://nodisc.example/v1', model: 'model-x', supportsModelDiscovery: false, proxyDisclosureAccepted: true });
   await engine.keys.set('custom', 'sk-nodisc-test-99998888');
   const nodisc = await engine.discoverModels('custom');
   assert.equal(nodisc.supported, false);
@@ -440,4 +440,106 @@ test('Android and Desktop bridge routing never sends raw API keys to JS', async 
   const provIdx = html.indexOf('<script src="smart_ai_providers.js"></script>');
   const mainIdx = html.indexOf('<script>\n\n(function(){');
   assert.ok(coreIdx > 0 && provIdx > coreIdx && provIdx < mainIdx);
+});
+
+test('Phase 2.5: trailing-dot/multicast/IPv4-mapped hosts blocked and PWA CORS/proxy disclosure enforced', async () => {
+  const { engine } = makeTestEnv(async () => makeJsonResponse({ choices: [{ message: { content: 'ok' } }] }));
+
+  assert.equal(engine.validateHttpsEndpoint('https://localhost./v1').code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(engine.validateHttpsEndpoint('https://metadata.google.internal./v1').code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(engine.validateHttpsEndpoint('https://224.0.0.1/v1').code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(engine.validateHttpsEndpoint('https://[::ffff:127.0.0.1]/v1').code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(engine.validateHttpsEndpoint('https://[::ffff:7f00:1]/v1').code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(engine.validateHttpsEndpoint('https://[ff02::1]/v1').code, 'PRIVATE_HOST_BLOCKED');
+
+  // Honest CORS metadata per preset
+  assert.equal(engine.getPlatformTransportInfo('openrouter').corsStatus, 'direct_often_supported');
+  assert.equal(engine.getPlatformTransportInfo('openai').corsStatus, 'proxy_recommended');
+  assert.equal(engine.getPlatformTransportInfo('groq').corsStatus, 'proxy_recommended');
+  assert.equal(engine.getPlatformTransportInfo('together').corsStatus, 'proxy_recommended');
+  assert.equal(engine.getPlatformTransportInfo('deepseek').corsStatus, 'proxy_recommended');
+  assert.equal(engine.getPlatformTransportInfo('custom').requiresProxyDisclosure, true);
+
+  // Unacknowledged custom proxy endpoint is blocked on PWA direct-browser mode
+  await engine.configs.save({ id: 'custom', preset: 'custom', baseUrl: 'https://proxy.example.org/v1', model: 'm1' });
+  await engine.keys.set('custom', 'sk-proxy-test-99998888');
+  const blocked = await engine.sendChatCompletion({ providerId: 'custom', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'PROXY_DISCLOSURE_REQUIRED');
+
+  // Once explicitly acknowledged, request proceeds
+  await engine.configs.save({ id: 'custom', preset: 'custom', baseUrl: 'https://proxy.example.org/v1', model: 'm1', proxyDisclosureAccepted: true });
+  const allowed = await engine.sendChatCompletion({ providerId: 'custom', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(allowed.ok, true);
+});
+
+test('Phase 2.5: long Persian SSE chunk stays untruncated, split UTF-8 decodes cleanly, and oversize cancels reader', async () => {
+  const rawKey = 'sk-utf8-stream-999988887777-KEY';
+  const longPersian = 'روش مطالعه فعال زیست‌شناسی '.repeat(50);
+  const sseText = `data: {"model":"m-u","choices":[{"delta":{"content":"${longPersian} ${rawKey}"}}]}\n\ndata: [DONE]\n\n`;
+  const bytes = new TextEncoder().encode(sseText);
+  // Split right in the middle of the first Persian 2-byte UTF-8 character
+  const wordStart = sseText.indexOf('روش');
+  const prefixLen = new TextEncoder().encode(sseText.slice(0, wordStart)).byteLength + 1;
+
+  const { engine } = makeTestEnv(async () => ({
+    status: 200,
+    headers: new Headers({ 'content-type': 'text/event-stream; charset=utf-8' }),
+    body: new ReadableStream({
+      start(c) {
+        c.enqueue(bytes.subarray(0, prefixLen));
+        c.enqueue(bytes.subarray(prefixLen));
+        c.close();
+      }
+    }),
+    text: async () => ''
+  }));
+  await engine.configs.save({ id: 'openrouter', preset: 'openrouter', model: 'm-u' });
+  await engine.keys.set('openrouter', rawKey);
+
+  const deltas = [];
+  const res = await engine.sendChatCompletion({
+    providerId: 'openrouter',
+    messages: [{ role: 'user', content: 'hi' }],
+    stream: true,
+    onDelta: d => deltas.push(d)
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.streamed, true);
+  assert.ok(res.assistantText.length > 1000, 'Long Persian SSE chunk must not be truncated');
+  assert.equal(res.assistantText.includes('\uFFFD'), false, 'Multi-byte UTF-8 split must not produce replacement chars');
+  assert.equal(res.assistantText.includes('روش مطالعه فعال زیست‌شناسی'), true);
+  assert.equal(res.assistantText.includes(rawKey), false);
+  assert.equal(res.assistantText.includes('[REDACTED]'), true);
+  assert.equal(engine.getActiveRequestCount(), 0);
+
+  // Oversize stream cancels reader and returns MALFORMED_RESPONSE
+  let cancelled = false;
+  const big = new Uint8Array(2 * 1024 * 1024 + 32);
+  const { engine: bigEngine } = makeTestEnv(async () => ({
+    status: 200,
+    headers: new Headers({ 'content-type': 'text/event-stream' }),
+    body: {
+      getReader() {
+        let sent = false;
+        return {
+          read: async () => sent ? { done: true, value: undefined } : (sent = true, { done: false, value: big }),
+          cancel: async () => { cancelled = true; }
+        };
+      }
+    },
+    text: async () => ''
+  }));
+  await bigEngine.configs.save({ id: 'openrouter', preset: 'openrouter', model: 'm-u' });
+  await bigEngine.keys.set('openrouter', 'sk-big-test-99998888');
+  const bRes = await bigEngine.sendChatCompletion({
+    providerId: 'openrouter',
+    messages: [{ role: 'user', content: 'hi' }],
+    stream: true,
+    onDelta: () => {}
+  });
+  assert.equal(bRes.ok, false);
+  assert.equal(bRes.code, 'MALFORMED_RESPONSE');
+  assert.equal(cancelled, true);
+  assert.equal(bigEngine.getActiveRequestCount(), 0);
 });

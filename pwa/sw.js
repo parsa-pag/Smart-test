@@ -33,11 +33,12 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(req.url);
 
-  // Never intercept or cache live API / Worker / GitHub calls
+  // Never intercept or cache live API / Worker / GitHub / authenticated proxy calls
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/v1/') ||
-    url.pathname === '/health'
+    url.pathname === '/health' ||
+    req.headers.has('authorization')
   ) {
     return;
   }

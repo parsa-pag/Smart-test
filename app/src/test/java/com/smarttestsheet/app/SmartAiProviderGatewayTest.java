@@ -276,4 +276,139 @@ public class SmartAiProviderGatewayTest {
         assertTrue("Expected aiHttpRequest on AndroidBridge", hasHttpReq);
         assertTrue("Expected aiHttpCancel on AndroidBridge", hasHttpCancel);
     }
+
+    @Test
+    public void endpointSecurity_blocksTrailingDotsMulticastAndMappedIpv6Literals() throws Exception {
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://localhost./v1", "/models", false).code);
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://metadata.google.internal./v1", "", false).code);
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://224.0.0.1/v1", "/models", false).code);
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://[::ffff:127.0.0.1]/v1", "/models", false).code);
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://[::ffff:7f00:1]/v1", "/models", false).code);
+        assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateEndpointUrl("https://[ff02::1]/v1", "/models", false).code);
+        assertTrue(AiProviderSecurity.isBlockedAddress(InetAddress.getByName("224.0.0.1")));
+        assertTrue(AiProviderSecurity.isBlockedAddress(InetAddress.getByName("::ffff:100.64.0.1")));
+
+        // Pinned DNS verifier rejects mixed public + private answer (DNS rebinding protection)
+        boolean blocked = false;
+        try {
+            AiProviderSecurity.resolveAndVerifyPublicAddress("rebind.example.com", host -> new InetAddress[]{
+                    InetAddress.getByName("8.8.8.8"),
+                    InetAddress.getByName("127.0.0.1")
+            });
+        } catch (SecurityException expected) {
+            blocked = true;
+        }
+        assertTrue("Mixed DNS answer containing loopback must be rejected", blocked);
+
+        InetAddress safe = AiProviderSecurity.resolveAndVerifyPublicAddress("public.example.com", host -> new InetAddress[]{
+                InetAddress.getByName("93.184.216.34")
+        });
+        assertEquals("93.184.216.34", safe.getHostAddress());
+    }
+
+    @Test
+    public void gateway_preservesLongPersianSseChunkWithoutTruncationAndRedactsSecret() throws Exception {
+        String rawKey = "sk-long-sse-secret-1234567890-ABCD";
+        SecureAiKeyStore.storeApiKey(context, keyPrefsName, "openrouter", rawKey);
+
+        StringBuilder longPersian = new StringBuilder();
+        for (int i = 0; i < 60; i++) {
+            longPersian.append("برنامه مطالعاتی زیست‌شناسی و شیمی ");
+        }
+        String chunkJson = new JSONObject()
+                .put("type", "chunk")
+                .put("requestId", "req_long_sse")
+                .put("data", "{\"choices\":[{\"delta\":{\"content\":\"" + longPersian + " " + rawKey + "\"}}]}")
+                .toString();
+        assertTrue("Test chunk must exceed legacy 600-char limit", chunkJson.length() > 1200);
+
+        AiProviderHttpGateway gw = new AiProviderHttpGateway(
+                context,
+                keyPrefsName,
+                false,
+                (req, cancelled, streamEmitter) -> {
+                    streamEmitter.emit(chunkJson);
+                    return new AiProviderHttpGateway.Response(200, "text/event-stream", "", "", true);
+                },
+                Executors.newSingleThreadExecutor()
+        );
+        try {
+            CountDownLatch latch = new CountDownLatch(2);
+            List<String> events = Collections.synchronizedList(new ArrayList<>());
+            String spec = new JSONObject()
+                    .put("providerId", "openrouter")
+                    .put("baseUrl", "https://openrouter.ai/api/v1")
+                    .put("path", "/chat/completions")
+                    .put("method", "POST")
+                    .put("stream", true)
+                    .put("bodyJson", "{\"stream\":true}")
+                    .toString();
+
+            assertTrue(new JSONObject(gw.startRequest("req_long_sse", spec, evt -> {
+                events.add(evt);
+                latch.countDown();
+            })).getBoolean("ok"));
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+
+            String receivedChunk = events.get(0);
+            assertTrue("Long SSE chunk must NOT be truncated at 600 chars", receivedChunk.length() > 1200);
+            assertFalse("Secret must be redacted from long SSE chunk", receivedChunk.contains(rawKey));
+            assertTrue("Redaction marker expected", receivedChunk.contains("[REDACTED]"));
+            JSONObject parsedChunk = new JSONObject(receivedChunk);
+            assertEquals("chunk", parsedChunk.getString("type"));
+            assertEquals(0, gw.activeRequestCount());
+        } finally {
+            gw.shutdown();
+        }
+    }
+
+    @Test
+    public void gateway_classifiesOversizeResponseAsMalformedAndCountsUtf8Bytes() throws Exception {
+        String rawKey = "sk-oversize-secret-1234567890-WXYZ";
+        SecureAiKeyStore.storeApiKey(context, keyPrefsName, "openai", rawKey);
+
+        // CountingInputStream must count raw UTF-8 bytes (2 bytes per Persian char), not char count
+        byte[] persianBytes = "سلام".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(8, persianBytes.length);
+        boolean threwOnBytes = false;
+        try (AiProviderHttpGateway.CountingInputStream cis =
+                     new AiProviderHttpGateway.CountingInputStream(new java.io.ByteArrayInputStream(persianBytes), 6)) {
+            byte[] buf = new byte[16];
+            cis.read(buf);
+        } catch (AiProviderHttpGateway.ResponseTooLargeException expected) {
+            threwOnBytes = true;
+        }
+        assertTrue("CountingInputStream must enforce UTF-8 byte cap", threwOnBytes);
+
+        AiProviderHttpGateway gw = new AiProviderHttpGateway(
+                context,
+                keyPrefsName,
+                false,
+                (req, cancelled, streamEmitter) -> {
+                    throw new AiProviderHttpGateway.ResponseTooLargeException("too big");
+                },
+                Executors.newSingleThreadExecutor()
+        );
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<JSONObject> done = new AtomicReference<>();
+            String spec = new JSONObject()
+                    .put("providerId", "openai")
+                    .put("baseUrl", "https://api.openai.com/v1")
+                    .put("path", "/chat/completions")
+                    .put("method", "POST")
+                    .put("bodyJson", "{}")
+                    .toString();
+            gw.startRequest("req_big_1", spec, evt -> {
+                try { done.set(new JSONObject(evt)); } catch (Exception ignored) {}
+                latch.countDown();
+            });
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+            assertFalse(done.get().getBoolean("ok"));
+            assertEquals("MALFORMED_RESPONSE", done.get().getString("code"));
+            assertEquals(0, gw.activeRequestCount());
+        } finally {
+            gw.shutdown();
+        }
+    }
 }

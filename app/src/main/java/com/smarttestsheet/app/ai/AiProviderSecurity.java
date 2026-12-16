@@ -23,6 +23,10 @@ public final class AiProviderSecurity {
 
     private AiProviderSecurity() {}
 
+    public interface DnsResolver {
+        InetAddress[] resolve(String host) throws Exception;
+    }
+
     public static final class UrlCheckResult {
         public final boolean ok;
         public final String code;
@@ -53,6 +57,37 @@ public final class AiProviderSecurity {
 
     public static boolean isValidRequestId(String requestId) {
         return requestId != null && SAFE_REQUEST_ID.matcher(requestId).matches();
+    }
+
+    static String normalizeHost(String rawHost) {
+        if (rawHost == null) return "";
+        String cleanHost = rawHost.trim().toLowerCase(Locale.ROOT);
+        if (cleanHost.startsWith("[") && cleanHost.endsWith("]")) {
+            cleanHost = cleanHost.substring(1, cleanHost.length() - 1);
+        }
+        // Strip trailing DNS root dots (e.g. "localhost." or "metadata.google.internal.")
+        while (cleanHost.endsWith(".")) {
+            cleanHost = cleanHost.substring(0, cleanHost.length() - 1);
+        }
+        return cleanHost;
+    }
+
+    static InetAddress resolveAndVerifyPublicAddress(String host, DnsResolver resolver) throws Exception {
+        String cleanHost = normalizeHost(host);
+        if (isBlockedHostLiteral(cleanHost)) {
+            throw new SecurityException("PRIVATE_HOST_BLOCKED");
+        }
+        DnsResolver activeResolver = resolver != null ? resolver : InetAddress::getAllByName;
+        InetAddress[] addrs = activeResolver.resolve(cleanHost);
+        if (addrs == null || addrs.length == 0) {
+            throw new java.net.UnknownHostException("Endpoint host could not be resolved");
+        }
+        for (InetAddress addr : addrs) {
+            if (isBlockedAddress(addr)) {
+                throw new SecurityException("PRIVATE_HOST_BLOCKED");
+            }
+        }
+        return addrs[0];
     }
 
     public static UrlCheckResult validateEndpointUrl(String rawBaseUrl, String rawPath, boolean resolveDns) {
@@ -87,9 +122,9 @@ public final class AiProviderSecurity {
         if (host == null || host.trim().isEmpty()) {
             return UrlCheckResult.fail("INVALID_ENDPOINT", "Endpoint host is missing");
         }
-        String cleanHost = host.trim().toLowerCase(Locale.ROOT);
-        if (cleanHost.startsWith("[") && cleanHost.endsWith("]")) {
-            cleanHost = cleanHost.substring(1, cleanHost.length() - 1);
+        String cleanHost = normalizeHost(host);
+        if (cleanHost.isEmpty()) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "Endpoint host is missing");
         }
 
         int port = baseUri.getPort();
@@ -103,15 +138,9 @@ public final class AiProviderSecurity {
 
         if (resolveDns) {
             try {
-                InetAddress[] addrs = InetAddress.getAllByName(cleanHost);
-                if (addrs == null || addrs.length == 0) {
-                    return UrlCheckResult.fail("INVALID_ENDPOINT", "Endpoint host could not be resolved");
-                }
-                for (InetAddress addr : addrs) {
-                    if (isBlockedAddress(addr)) {
-                        return UrlCheckResult.fail("PRIVATE_HOST_BLOCKED", "Endpoint resolves to a private or restricted IP address");
-                    }
-                }
+                resolveAndVerifyPublicAddress(cleanHost, InetAddress::getAllByName);
+            } catch (SecurityException se) {
+                return UrlCheckResult.fail("PRIVATE_HOST_BLOCKED", "Endpoint resolves to a private or restricted IP address");
             } catch (Exception e) {
                 return UrlCheckResult.fail("NETWORK_UNAVAILABLE", "Unable to resolve provider host");
             }
@@ -125,8 +154,19 @@ public final class AiProviderSecurity {
         return UrlCheckResult.ok(normalized, cleanHost);
     }
 
-    static boolean isBlockedHostLiteral(String hostLower) {
-        if (hostLower == null || hostLower.isEmpty()) return true;
+    private static boolean isBlockedIpv4Octets(int o0, int o1) {
+        if (o0 == 0 || o0 == 10 || o0 == 127) return true;
+        if (o0 == 169 && o1 == 254) return true;
+        if (o0 == 172 && o1 >= 16 && o1 <= 31) return true;
+        if (o0 == 192 && o1 == 168) return true;
+        if (o0 == 100 && o1 >= 64 && o1 <= 127) return true; // CGNAT
+        if (o0 >= 224) return true; // multicast / reserved
+        return false;
+    }
+
+    static boolean isBlockedHostLiteral(String hostRaw) {
+        String hostLower = normalizeHost(hostRaw);
+        if (hostLower.isEmpty()) return true;
         if ("localhost".equals(hostLower)
                 || "0.0.0.0".equals(hostLower)
                 || "::".equals(hostLower)
@@ -149,13 +189,22 @@ public final class AiProviderSecurity {
                 }
                 if (o[i] < 0 || o[i] > 255) return true;
             }
-            if (o[0] == 0 || o[0] == 10 || o[0] == 127) return true;
-            if (o[0] == 169 && o[1] == 254) return true;
-            if (o[0] == 172 && o[1] >= 16 && o[1] <= 31) return true;
-            if (o[0] == 192 && o[1] == 168) return true;
-            if (o[0] == 100 && o[1] >= 64 && o[1] <= 127) return true; // CGNAT
+            if (isBlockedIpv4Octets(o[0], o[1])) return true;
         }
-        if (hostLower.startsWith("fe80:") || hostLower.startsWith("fc") || hostLower.startsWith("fd")) {
+        if (hostLower.startsWith("::ffff:")) {
+            String mapped = hostLower.substring(7);
+            if (mapped.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                return isBlockedHostLiteral(mapped);
+            }
+            // Reject non-dotted mapped hex literals that could hide private IPv4 targets
+            if (mapped.contains(":") || mapped.matches("^[0-9a-f]{1,4}$")) {
+                return true;
+            }
+        }
+        if (hostLower.startsWith("fe80:")
+                || hostLower.startsWith("fc")
+                || hostLower.startsWith("fd")
+                || hostLower.startsWith("ff")) {
             return true;
         }
         return false;
@@ -174,17 +223,14 @@ public final class AiProviderSecurity {
         if (addr instanceof Inet4Address && raw.length == 4) {
             int b0 = raw[0] & 0xFF;
             int b1 = raw[1] & 0xFF;
-            if (b0 == 0 || b0 == 10 || b0 == 127) return true;
-            if (b0 == 169 && b1 == 254) return true;
-            if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;
-            if (b0 == 192 && b1 == 168) return true;
-            if (b0 == 100 && b1 >= 64 && b1 <= 127) return true;
+            if (isBlockedIpv4Octets(b0, b1)) return true;
         } else if (addr instanceof Inet6Address && raw.length == 16) {
             int b0 = raw[0] & 0xFF;
             int b1 = raw[1] & 0xFF;
-            // Unique local fc00::/7 or link-local fe80::/10
+            // Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8
             if ((b0 & 0xFE) == 0xFC) return true;
             if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return true;
+            if (b0 == 0xFF) return true;
             // IPv4-mapped IPv6 ::ffff:a.b.c.d
             boolean isMapped = true;
             for (int i = 0; i < 10; i++) {
@@ -196,16 +242,17 @@ public final class AiProviderSecurity {
             if (isMapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
                 int v0 = raw[12] & 0xFF;
                 int v1 = raw[13] & 0xFF;
-                if (v0 == 0 || v0 == 10 || v0 == 127) return true;
-                if (v0 == 169 && v1 == 254) return true;
-                if (v0 == 172 && v1 >= 16 && v1 <= 31) return true;
-                if (v0 == 192 && v1 == 168) return true;
+                if (isBlockedIpv4Octets(v0, v1)) return true;
             }
         }
         return false;
     }
 
-    public static String redactSecrets(String text, String rawApiKey) {
+    /**
+     * Redacts API keys and bearer tokens WITHOUT truncating length.
+     * Use strictly for SSE streaming chunks so long valid JSON/Persian deltas stay intact.
+     */
+    public static String redactSecretsUnlimited(String text, String rawApiKey) {
         if (text == null || text.isEmpty()) return "";
         String out = text;
         if (rawApiKey != null && rawApiKey.length() >= 4) {
@@ -213,6 +260,14 @@ public final class AiProviderSecurity {
         }
         out = BEARER_REDACT.matcher(out).replaceAll("$1[REDACTED]");
         out = KEY_REDACT.matcher(out).replaceAll("[REDACTED]");
+        return out;
+    }
+
+    /**
+     * Redacts secrets AND truncates to 600 chars for error messages/diagnostic bodies.
+     */
+    public static String redactSecrets(String text, String rawApiKey) {
+        String out = redactSecretsUnlimited(text, rawApiKey);
         if (out.length() > 600) {
             out = out.substring(0, 600);
         }

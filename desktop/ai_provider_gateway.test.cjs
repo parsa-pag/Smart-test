@@ -169,4 +169,154 @@ test('Desktop preload and main.cjs allowlist HTTP IPC with sender origin validat
   assert.match(preload, /ai:http:event/);
   assert.match(main, /ipcMain\.handle\('ai:http:request'/);
   assert.match(main, /isTrustedAppSender\(event\)/);
+  assert.match(main, /event\.senderFrame !== event\.sender\.mainFrame/);
+  assert.match(main, /isTrustedWebContents\(event\.sender\)/);
+});
+
+test('Desktop gateway blocks trailing-dot/multicast hosts and pins DNS inside lookup', async () => {
+  const { createPinnedLookup } = require('./ai_provider_gateway.cjs');
+  assert.equal((await validateEndpointUrl('https://localhost./v1', '/models', false)).code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal((await validateEndpointUrl('https://local.internal./v1', '/models', false)).code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal((await validateEndpointUrl('https://224.0.0.1/v1', '/models', false)).code, 'PRIVATE_HOST_BLOCKED');
+  assert.equal(isBlockedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIp('::ffff:7f00:1'), true);
+  assert.equal(isBlockedIp('ff02::1'), true);
+
+  // Pinned lookup blocks mixed DNS response containing private IP
+  const badLookup = createPinnedLookup(async () => [
+    { address: '93.184.216.34', family: 4 },
+    { address: '127.0.0.1', family: 4 }
+  ]);
+  const badErr = await new Promise(resolve => {
+    badLookup('rebind.example.com', {}, err => resolve(err));
+  });
+  assert.ok(badErr && badErr.code === 'PRIVATE_HOST_BLOCKED');
+
+  // Pinned lookup returns validated public IP directly (single-address & all:true)
+  const goodLookup = createPinnedLookup(async () => [{ address: '93.184.216.34', family: 4 }]);
+  const singleRes = await new Promise((resolve, reject) => {
+    goodLookup('public.example.com', {}, (err, addr, fam) => err ? reject(err) : resolve({ addr, fam }));
+  });
+  assert.deepEqual(singleRes, { addr: '93.184.216.34', fam: 4 });
+  const allRes = await new Promise((resolve, reject) => {
+    goodLookup('public.example.com', { all: true }, (err, list) => err ? reject(err) : resolve(list));
+  });
+  assert.deepEqual(allRes, [{ address: '93.184.216.34', family: 4 }]);
+});
+
+test('Desktop gateway preserves long Persian SSE chunks and reassembles split UTF-8 bytes cleanly', async () => {
+  const { EventEmitter } = require('node:events');
+  const dir = makeTempDir();
+  try {
+    const aiStore = createDesktopAiStore({ userDataDir: dir, safeStorage: makeFakeSafeStorage() });
+    const rawKey = 'sk-desk-long-utf8-1234567890-TEST';
+    aiStore.handle('ai:key:set', { providerId: 'openai', rawKey });
+
+    const longPersian = 'آزمون زیست‌شناسی و ریاضی '.repeat(60);
+    const ssePayload = `data: {"choices":[{"delta":{"content":"${longPersian}${rawKey}"}}]}\n\ndata: [DONE]\n\n`;
+    const fullBuf = Buffer.from(ssePayload, 'utf8');
+    // Split right inside a 2-byte Persian UTF-8 character
+    const splitIdx = fullBuf.indexOf(Buffer.from('آزمون', 'utf8')) + 1;
+
+    let seenOpts = null;
+    const gw = createDesktopAiHttpGateway({
+      aiStore,
+      resolveDns: true,
+      lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+      httpsRequestFn: (opts, cb) => {
+        seenOpts = opts;
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.destroy = () => {};
+        req.end = () => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = { 'content-type': 'text/event-stream; charset=utf-8' };
+          res.destroy = () => {};
+          cb(res);
+          queueMicrotask(() => {
+            res.emit('data', fullBuf.subarray(0, splitIdx));
+            res.emit('data', fullBuf.subarray(splitIdx));
+            res.emit('end');
+          });
+        };
+        return req;
+      }
+    });
+
+    const events = [];
+    const res = await gw.executeRequest({
+      requestId: 'dgw_pinned_utf8',
+      providerId: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      path: '/chat/completions',
+      method: 'POST',
+      stream: true,
+      bodyJson: '{"stream":true}'
+    }, evt => events.push(evt));
+
+    assert.equal(res.ok, true);
+    assert.equal(res.streamed, true);
+    assert.equal(typeof seenOpts.lookup, 'function');
+    assert.equal(seenOpts.servername, 'api.openai.com');
+    assert.equal(seenOpts.rejectUnauthorized, true);
+    assert.equal(gw.activeRequestCount(), 0);
+    assert.equal(events.length, 2);
+    assert.ok(events[0].data.length > 1000, 'Long SSE chunk must not be truncated');
+    assert.equal(events[0].data.includes('\uFFFD'), false, 'Split Persian UTF-8 must decode cleanly');
+    assert.equal(events[0].data.includes(rawKey), false);
+    assert.equal(events[0].data.includes('[REDACTED]'), true);
+    assert.equal(events[0].data.includes('آزمون'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Desktop gateway cancels SSE reader and returns MALFORMED_RESPONSE on oversize stream', async () => {
+  const dir = makeTempDir();
+  try {
+    const aiStore = createDesktopAiStore({ userDataDir: dir, safeStorage: makeFakeSafeStorage() });
+    aiStore.handle('ai:key:set', { providerId: 'openai', rawKey: 'sk-desk-big-1234567890-TEST' });
+
+    let readerCancelled = false;
+    const bigChunk = new Uint8Array(2 * 1024 * 1024 + 64);
+    const gw = createDesktopAiHttpGateway({
+      aiStore,
+      resolveDns: false,
+      fetchFn: async () => ({
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/event-stream' }),
+        body: {
+          getReader() {
+            let sent = false;
+            return {
+              read: async () => {
+                if (sent) return { done: true, value: undefined };
+                sent = true;
+                return { done: false, value: bigChunk };
+              },
+              cancel: async () => { readerCancelled = true; }
+            };
+          }
+        }
+      })
+    });
+
+    const res = await gw.executeRequest({
+      requestId: 'dgw_oversize',
+      providerId: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      path: '/chat/completions',
+      method: 'POST',
+      stream: true,
+      bodyJson: '{}'
+    }, () => {});
+
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'MALFORMED_RESPONSE');
+    assert.equal(readerCancelled, true);
+    assert.equal(gw.activeRequestCount(), 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

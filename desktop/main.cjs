@@ -109,9 +109,21 @@ app.whenReady().then(() => {
   });
   aiHttpGateway = createDesktopAiHttpGateway({ aiStore });
 
+  function isTrustedWebContents(webContents) {
+    try {
+      if (!webContents || webContents.isDestroyed()) return false;
+      const parsed = new URL(webContents.getURL());
+      return parsed.origin === APP_ORIGIN && parsed.pathname.startsWith(APP_PATH_PREFIX);
+    } catch {
+      return false;
+    }
+  }
+
   function isTrustedAppSender(event) {
     try {
-      const frameUrl = event && event.senderFrame ? event.senderFrame.url : '';
+      if (!event || !event.senderFrame || !event.sender) return false;
+      if (event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame) return false;
+      const frameUrl = event.senderFrame.url || '';
       const parsed = new URL(frameUrl);
       return parsed.origin === APP_ORIGIN && parsed.pathname.startsWith(APP_PATH_PREFIX);
     } catch {
@@ -138,7 +150,7 @@ app.whenReady().then(() => {
     }
     return aiHttpGateway.executeRequest(payload, evt => {
       try {
-        if (event && event.sender && !event.sender.isDestroyed()) {
+        if (event && event.sender && isTrustedWebContents(event.sender)) {
           event.sender.send('ai:http:event', evt);
         }
       } catch { /* renderer closed */ }

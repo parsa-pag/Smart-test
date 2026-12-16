@@ -12,6 +12,7 @@
  */
 
 const dns = require('node:dns').promises;
+const https = require('node:https');
 const net = require('node:net');
 
 const SAFE_PROVIDER_RE = /^[a-z0-9_-]{2,32}$/;
@@ -31,7 +32,16 @@ const DEFAULT_TIMEOUT_MS = 30000;
 const MIN_TIMEOUT_MS = 3000;
 const MAX_TIMEOUT_MS = 120000;
 const MAX_BODY_CHARS = 512000;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+function normalizeHost(rawHost) {
+  return String(rawHost || '')
+    .toLowerCase()
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+}
 
 function isBlockedIpv4(ip) {
   const parts = ip.split('.').map(Number);
@@ -48,7 +58,7 @@ function isBlockedIpv4(ip) {
 
 function isBlockedIp(addr) {
   if (!addr || typeof addr !== 'string') return true;
-  const clean = addr.toLowerCase().trim().replace(/^\[|\]$/g, '');
+  const clean = normalizeHost(addr);
   const fam = net.isIP(clean);
   if (fam === 4) return isBlockedIpv4(clean);
   if (fam === 6) {
@@ -56,12 +66,14 @@ function isBlockedIp(addr) {
     if (clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('ff')) return true;
     const mappedMatch = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
     if (mappedMatch) return isBlockedIpv4(mappedMatch[1]);
+    if (clean.startsWith('::ffff:')) return true;
     return false;
   }
   return false;
 }
 
-function isBlockedHostname(hostLower) {
+function isBlockedHostname(rawHost) {
+  const hostLower = normalizeHost(rawHost);
   if (!hostLower) return true;
   if (
     hostLower === 'localhost' ||
@@ -79,6 +91,48 @@ function isBlockedHostname(hostLower) {
     return isBlockedIp(hostLower);
   }
   return false;
+}
+
+function createPinnedLookup(lookupFn) {
+  const resolver = typeof lookupFn === 'function' ? lookupFn : dns.lookup;
+  return function pinnedLookup(hostname, options, callback) {
+    const cb = typeof options === 'function' ? options : callback;
+    const wantsAll = Boolean(options && typeof options === 'object' && options.all);
+    const cleanHost = normalizeHost(hostname);
+    if (isBlockedHostname(cleanHost)) {
+      const blockedErr = new Error('PRIVATE_HOST_BLOCKED');
+      blockedErr.code = 'PRIVATE_HOST_BLOCKED';
+      cb(blockedErr);
+      return;
+    }
+    Promise.resolve()
+      .then(() => resolver(cleanHost, { all: true }))
+      .then(results => {
+        if (!Array.isArray(results) || results.length === 0) {
+          const emptyErr = new Error('Endpoint host could not be resolved');
+          emptyErr.code = 'ENOTFOUND';
+          cb(emptyErr);
+          return;
+        }
+        const safe = [];
+        for (const entry of results) {
+          if (!entry || !entry.address || isBlockedIp(entry.address)) {
+            const blockedErr = new Error('PRIVATE_HOST_BLOCKED');
+            blockedErr.code = 'PRIVATE_HOST_BLOCKED';
+            cb(blockedErr);
+            return;
+          }
+          const fam = entry.family || net.isIP(entry.address) || 4;
+          safe.push({ address: entry.address, family: fam });
+        }
+        if (wantsAll) {
+          cb(null, safe);
+        } else {
+          cb(null, safe[0].address, safe[0].family);
+        }
+      })
+      .catch(err => cb(err));
+  };
 }
 
 async function validateEndpointUrl(rawBaseUrl, rawPath, resolveDns = true, lookupFn = dns.lookup) {
@@ -107,7 +161,7 @@ async function validateEndpointUrl(rawBaseUrl, rawPath, resolveDns = true, looku
     return { ok: false, code: 'INVALID_ENDPOINT', error: 'Base URL must not contain query parameters or fragments' };
   }
 
-  const hostLower = String(parsed.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const hostLower = normalizeHost(parsed.hostname);
   if (!hostLower || isBlockedHostname(hostLower)) {
     return { ok: false, code: 'PRIVATE_HOST_BLOCKED', error: 'Local, loopback, or private network endpoints are blocked' };
   }
@@ -129,18 +183,32 @@ async function validateEndpointUrl(rawBaseUrl, rawPath, resolveDns = true, looku
   }
 
   const basePath = parsed.pathname.replace(/\/+$/, '');
-  const normalizedUrl = parsed.origin + basePath + pathStr;
+  const portPart = (!parsed.port || parsed.port === '443') ? '' : `:${parsed.port}`;
+  const hostFormatted = hostLower.includes(':') ? `[${hostLower}]` : hostLower;
+  const normalizedUrl = `https://${hostFormatted}${portPart}${basePath}${pathStr}`;
   return { ok: true, normalizedUrl, host: hostLower };
 }
 
-function redactSecrets(text, rawKey) {
+/**
+ * Redacts secrets WITHOUT truncating length.
+ * Used for SSE streaming chunks so long valid JSON/Persian deltas stay intact.
+ */
+function redactSecretsUnlimited(text, rawKey) {
   let out = String(text == null ? '' : text);
   if (rawKey && rawKey.length >= 4) {
     out = out.split(rawKey).join('[REDACTED]');
   }
   out = out.replace(BEARER_REDACT_RE, '$1[REDACTED]');
   out = out.replace(KEY_REDACT_RE, '[REDACTED]');
-  if (out.length > 600) out = out.slice(0, 600);
+  return out;
+}
+
+/**
+ * Redacts secrets AND truncates to 600 chars for error messages/diagnostic bodies.
+ */
+function redactSecrets(text, rawKey) {
+  const out = redactSecretsUnlimited(text, rawKey);
+  if (out.length > 600) return out.slice(0, 600);
   return out;
 }
 
@@ -150,10 +218,185 @@ function clampTimeout(ms) {
   return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.round(n)));
 }
 
+function executePinnedHttpsRequest({
+  url,
+  method,
+  headers,
+  bodyJson,
+  stream,
+  rawKey,
+  requestId,
+  timeoutMs,
+  signal,
+  resolveDns,
+  lookupFn,
+  httpsRequestFn,
+  emitEvent
+}) {
+  const reqImpl = httpsRequestFn || https.request;
+  const parsed = new URL(url);
+  const hostClean = normalizeHost(parsed.hostname);
+  const reqHeaders = Object.assign({}, headers);
+  const bodyBuf = (method === 'POST' && bodyJson) ? Buffer.from(bodyJson, 'utf8') : null;
+  if (bodyBuf) {
+    reqHeaders['Content-Length'] = String(bodyBuf.length);
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let activeRes = null;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+      }
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const reqOpts = {
+      protocol: 'https:',
+      hostname: hostClean,
+      port: parsed.port ? Number(parsed.port) : 443,
+      path: parsed.pathname + parsed.search,
+      method,
+      headers: reqHeaders,
+      timeout: timeoutMs,
+      rejectUnauthorized: true,
+      servername: net.isIP(hostClean) ? undefined : hostClean
+    };
+    if (resolveDns && !net.isIP(hostClean)) {
+      reqOpts.lookup = createPinnedLookup(lookupFn);
+    }
+
+    const req = reqImpl(reqOpts, res => {
+      activeRes = res;
+      const status = Number(res && res.statusCode) || 0;
+      const resHeaders = (res && res.headers) || {};
+      const contentType = String(resHeaders['content-type'] || '');
+      const retryAfter = String(resHeaders['retry-after'] || '');
+
+      if (status >= 300 && status < 400) {
+        try { res.destroy(); } catch { /* ignore */ }
+        finish(null, {
+          ok: false,
+          requestId,
+          status,
+          code: 'INVALID_ENDPOINT',
+          retryAfter,
+          contentType,
+          streamed: false,
+          body: '{"error":{"message":"Redirects are blocked for authenticated AI requests"}}'
+        });
+        return;
+      }
+
+      const isSse = stream && status >= 200 && status < 300 &&
+        contentType.toLowerCase().includes('text/event-stream') &&
+        typeof emitEvent === 'function';
+
+      let totalBytes = 0;
+      if (isSse) {
+        const decoder = new TextDecoder('utf-8');
+        let lineBuf = '';
+        res.on('data', chunk => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            try { res.destroy(); } catch { /* ignore */ }
+            const err = new Error('RESPONSE_TOO_LARGE');
+            err.code = 'RESPONSE_TOO_LARGE';
+            finish(err);
+            return;
+          }
+          lineBuf += decoder.decode(buf, { stream: true });
+          const lines = lineBuf.split(/\r?\n/);
+          lineBuf = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue;
+            const data = redactSecretsUnlimited(trimmed.slice(5).trim(), rawKey);
+            emitEvent({ type: 'chunk', requestId, data });
+          }
+        });
+        res.on('end', () => {
+          if (settled) return;
+          const rem = (lineBuf + decoder.decode()).trim();
+          if (rem && rem.startsWith('data:')) {
+            emitEvent({ type: 'chunk', requestId, data: redactSecretsUnlimited(rem.slice(5).trim(), rawKey) });
+          }
+          finish(null, { ok: true, requestId, status, contentType, retryAfter, streamed: true, body: '' });
+        });
+        res.on('error', err => finish(err));
+        return;
+      }
+
+      const chunks = [];
+      res.on('data', chunk => {
+        if (settled) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > MAX_RESPONSE_BYTES) {
+          try { res.destroy(); } catch { /* ignore */ }
+          const err = new Error('RESPONSE_TOO_LARGE');
+          err.code = 'RESPONSE_TOO_LARGE';
+          finish(err);
+          return;
+        }
+        chunks.push(buf);
+      });
+      res.on('end', () => {
+        if (settled) return;
+        const rawText = Buffer.concat(chunks).toString('utf8');
+        const ok = status >= 200 && status < 300;
+        finish(null, {
+          ok,
+          requestId,
+          status,
+          contentType,
+          retryAfter,
+          streamed: false,
+          body: ok ? rawText : redactSecrets(rawText, rawKey)
+        });
+      });
+      res.on('error', err => finish(err));
+    });
+
+    const onAbort = () => {
+      try { if (activeRes) activeRes.destroy(); } catch { /* ignore */ }
+      try { req.destroy(); } catch { /* ignore */ }
+      const abortErr = new Error('Request cancelled');
+      abortErr.name = 'AbortError';
+      finish(abortErr);
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('timeout', () => {
+      const timeoutErr = new Error('Request timed out');
+      timeoutErr.code = 'ETIMEDOUT';
+      try { req.destroy(timeoutErr); } catch { /* ignore */ }
+      finish(timeoutErr);
+    });
+    req.on('error', err => finish(err));
+
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+
 function createDesktopAiHttpGateway(options) {
   const opts = options || {};
   const aiStore = opts.aiStore;
-  const fetchFn = opts.fetchFn || globalThis.fetch;
+  const fetchFn = opts.fetchFn || null;
+  const httpsRequestFn = opts.httpsRequestFn || null;
   const resolveDns = opts.resolveDns !== false;
   const lookupFn = opts.lookupFn || dns.lookup;
   const activeControllers = new Map();
@@ -193,11 +436,14 @@ function createDesktopAiHttpGateway(options) {
     const timeoutMs = clampTimeout(p.timeoutMs);
     const requireAuth = p.requireAuth !== false;
     const bodyJson = typeof p.bodyJson === 'string' ? p.bodyJson : '';
-    if (bodyJson.length > MAX_BODY_CHARS) {
+    if (bodyJson.length > MAX_BODY_CHARS || Buffer.byteLength(bodyJson, 'utf8') > MAX_BODY_BYTES) {
       return { ok: false, code: 'INVALID_REQUEST', error: 'Request payload exceeds limit', status: 0 };
     }
 
-    const urlCheck = await validateEndpointUrl(p.baseUrl, p.path, resolveDns, lookupFn);
+    // In production (pinned node:https path), skip separate pre-check DNS lookup so DNS is
+    // resolved & validated exactly once inside createPinnedLookup right at socket connect().
+    const precheckDns = Boolean(fetchFn) && resolveDns;
+    const urlCheck = await validateEndpointUrl(p.baseUrl, p.path, precheckDns, lookupFn);
     if (!urlCheck.ok) {
       return { ok: false, code: urlCheck.code, error: urlCheck.error, status: 0 };
     }
@@ -236,6 +482,26 @@ function createDesktopAiHttpGateway(options) {
     }, timeoutMs);
 
     try {
+      // Production default: pinned node:https transport eliminates DNS rebinding TOCTOU.
+      if (!fetchFn) {
+        return await executePinnedHttpsRequest({
+          url: urlCheck.normalizedUrl,
+          method,
+          headers,
+          bodyJson,
+          stream,
+          rawKey,
+          requestId,
+          timeoutMs,
+          signal: controller.signal,
+          resolveDns,
+          lookupFn,
+          httpsRequestFn,
+          emitEvent
+        });
+      }
+
+      // Injectable fetchFn path (strictly for unit tests mocking Fetch Response objects)
       const fetchOpts = {
         method,
         headers,
@@ -274,28 +540,34 @@ function createDesktopAiHttpGateway(options) {
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
         let totalBytes = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            totalBytes += value.byteLength || value.length || 0;
-            if (totalBytes > MAX_RESPONSE_BYTES) {
-              throw new Error('RESPONSE_TOO_LARGE');
-            }
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split(/\r?\n/);
-            buffer = lines.pop() || '';
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue;
-              const data = redactSecrets(trimmed.slice(5).trim(), rawKey);
-              emitEvent({ type: 'chunk', requestId, data });
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              totalBytes += value.byteLength || value.length || 0;
+              if (totalBytes > MAX_RESPONSE_BYTES) {
+                const sizeErr = new Error('RESPONSE_TOO_LARGE');
+                sizeErr.code = 'RESPONSE_TOO_LARGE';
+                throw sizeErr;
+              }
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue;
+                const data = redactSecretsUnlimited(trimmed.slice(5).trim(), rawKey);
+                emitEvent({ type: 'chunk', requestId, data });
+              }
             }
           }
-        }
-        const rem = (buffer + decoder.decode()).trim();
-        if (rem && rem.startsWith('data:')) {
-          emitEvent({ type: 'chunk', requestId, data: redactSecrets(rem.slice(5).trim(), rawKey) });
+          const rem = (buffer + decoder.decode()).trim();
+          if (rem && rem.startsWith('data:')) {
+            emitEvent({ type: 'chunk', requestId, data: redactSecretsUnlimited(rem.slice(5).trim(), rawKey) });
+          }
+        } finally {
+          try { await reader.cancel(); } catch { /* stream already closed */ }
         }
         return {
           ok: true,
@@ -330,7 +602,13 @@ function createDesktopAiHttpGateway(options) {
         body: ok ? rawText : redactSecrets(rawText, rawKey)
       };
     } catch (err) {
-      if (timedOut) {
+      if (err && (err.code === 'PRIVATE_HOST_BLOCKED' || err.message === 'PRIVATE_HOST_BLOCKED')) {
+        return { ok: false, requestId, code: 'PRIVATE_HOST_BLOCKED', error: 'Endpoint resolves to a private or restricted IP address', status: 0 };
+      }
+      if (err && (err.code === 'RESPONSE_TOO_LARGE' || err.message === 'RESPONSE_TOO_LARGE')) {
+        return { ok: false, requestId, code: 'MALFORMED_RESPONSE', error: 'Response exceeded size limit', status: 0 };
+      }
+      if (timedOut || (err && err.code === 'ETIMEDOUT')) {
         return { ok: false, requestId, code: 'TIMEOUT', error: 'Request timed out', status: 0 };
       }
       if (controller.signal.aborted || (err && err.name === 'AbortError')) {
@@ -346,6 +624,9 @@ function createDesktopAiHttpGateway(options) {
   return {
     executeRequest,
     cancel,
+    activeRequestCount() {
+      return activeControllers.size;
+    },
     shutdown() {
       for (const ctrl of activeControllers.values()) {
         try { ctrl.abort(); } catch { /* ignore */ }
@@ -362,8 +643,10 @@ const HTTP_IPC_CHANNELS = Object.freeze([
 
 module.exports = {
   createDesktopAiHttpGateway,
+  createPinnedLookup,
   validateEndpointUrl,
   redactSecrets,
+  redactSecretsUnlimited,
   isBlockedIp,
   isBlockedHostname,
   HTTP_IPC_CHANNELS
