@@ -115,6 +115,9 @@
     out = out.replace(/\u0000IC(\d+)\u0000/g, function (_, i) {
       return codeTokens[Number(i)] || '';
     });
+    if (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.applyMathToEscapedText === 'function') {
+      out = global.SMART_AI_LEARNING.applyMathToEscapedText(out);
+    }
     return out;
   }
 
@@ -687,7 +690,7 @@
     }
 
     function setSubView(view) {
-      if (view !== 'chat' && view !== 'insights' && view !== 'providers' && view !== 'memory') return;
+      if (view !== 'chat' && view !== 'learning' && view !== 'insights' && view !== 'providers' && view !== 'memory') return;
       state.subView = view;
       state.historyDrawerOpen = false;
       state.providerStatusMsg = null;
@@ -696,6 +699,9 @@
       if (view === 'providers') refreshProviders().then(emit);
       if (view === 'memory') refreshMemories().then(emit);
       if (view === 'insights') refreshIntelligence().then(emit);
+      if (view === 'learning' && global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.onEnter === 'function') {
+        global.SMART_AI_LEARNING.onEnter();
+      }
       emit();
     }
 
@@ -1111,12 +1117,18 @@
       if (state.streaming) {
         state.streamHiddenAt = nowFn();
       }
+      if (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.onAppHidden === 'function') {
+        global.SMART_AI_LEARNING.onAppHidden();
+      }
     }
 
     function onAppResume() {
       if (state.streaming && state.streamHiddenAt > 0) {
         state.streamInterruptedNotice = 'برنامه در پس‌زمینه بود؛ در حال بررسی ادامه پاسخ…';
         emit();
+      }
+      if (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.onAppResume === 'function') {
+        global.SMART_AI_LEARNING.onAppResume();
       }
       refreshProviders().then(emit);
     }
@@ -1794,6 +1806,11 @@
     '.sai-msg.failed .sai-bubble,.sai-msg.interrupted .sai-bubble{border-color:var(--warn);background:var(--warn-soft);color:var(--text);}',
     '.sai-msg-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-3);padding:0 4px;flex-wrap:wrap;}',
     '.sai-msg-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}',
+    '.sai-teacher-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 4px 0;}',
+    '.sai-teacher-chip{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:border-color .15s,background .15s;}',
+    '.sai-teacher-chip:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--text);}',
+    '.sai-math{display:inline-block;padding:1px 6px;margin:0 2px;border-radius:6px;background:var(--surface);border:1px solid var(--border-soft);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.94em;direction:ltr;unicode-bidi:isolate;}',
+    '.sai-math-block{display:block;margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.65;overflow-x:auto;direction:ltr;unicode-bidi:isolate;text-align:left;}',
     '.sai-md-p{margin:0 0 8px;}',
     '.sai-md-p:last-child{margin-bottom:0;}',
     '.sai-md-h{margin:10px 0 6px;font-weight:900;line-height:1.45;}',
@@ -1995,6 +2012,21 @@
       ? ' • <span dir="ltr">' + escapeHtml(meta.model || msg.modelId) + '</span>'
       : '';
 
+    var teacherChipsHtml = '';
+    if (!isUser && status !== 'failed' && msg.content) {
+      var mid = escapeHtml(msg.id);
+      teacherChipsHtml =
+        '<div class="sai-teacher-chips" aria-label="اقدامات سریع معلم هوشمند">' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="explain_concept" data-sai-id="' + mid + '">توضیح مفهوم</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="why_wrong" data-sai-id="' + mid + '">چرا جوابم اشتباه بود؟</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="another_example" data-sai-id="' + mid + '">مثال دیگر</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="similar_question" data-sai-id="' + mid + '">سوال مشابه</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="step_by_step" data-sai-id="' + mid + '">تدریس گام‌به‌گام</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="short_quiz" data-sai-id="' + mid + '">کوییز کوتاه</button>' +
+          '<button type="button" class="sai-teacher-chip" data-sai-action="teacher-chip" data-sai-teacher="to_flashcards" data-sai-id="' + mid + '">تبدیل به فلش‌کارت</button>' +
+        '</div>';
+    }
+
     return (
       '<article class="sai-msg ' + (isUser ? 'user' : 'assistant') + ' ' + statusCls + '" data-msg-id="' + escapeHtml(msg.id) + '">' +
         '<div class="sai-bubble">' + bodyHtml + '</div>' +
@@ -2002,6 +2034,7 @@
           '<span>' + (isUser ? 'شما' : 'دستیار') + (timeLabel ? ' • ' + timeLabel : '') + modelLabel + '</span>' +
           '<div class="sai-msg-actions">' + actionsHtml + '</div>' +
         '</div>' +
+        teacherChipsHtml +
       '</article>'
     );
   }
@@ -2492,13 +2525,17 @@
     ensureStylesInjected();
     if (!controller) return '<div class="sai-shell"><div class="sai-banner bad">ماژول هوش مصنوعی بارگذاری نشد.</div></div>';
     var st = controller.state;
-    var body = st.subView === 'insights'
-      ? renderInsightsView(st)
-      : st.subView === 'providers'
-        ? renderProvidersView(st)
-        : st.subView === 'memory'
-          ? renderMemoryView(st)
-          : renderChatView(st);
+    var body = st.subView === 'learning'
+      ? (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.render === 'function'
+          ? '<div class="sai-scroll-pane">' + global.SMART_AI_LEARNING.render() + '</div>'
+          : '<div class="sai-banner warn">ماژول تمرین هوشمند بارگذاری نشد.</div>')
+      : st.subView === 'insights'
+        ? renderInsightsView(st)
+        : st.subView === 'providers'
+          ? renderProvidersView(st)
+          : st.subView === 'memory'
+            ? renderMemoryView(st)
+            : renderChatView(st);
 
     return (
       '<div id="saiRoot" class="sai-shell" data-testid="sai_root">' +
@@ -2510,6 +2547,7 @@
           '<div class="sai-topbar-left">' +
             '<div class="sai-seg" role="tablist" aria-label="بخش‌های دستیار">' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'chat' ? 'active' : '') + '" data-sai-action="nav-chat" data-testid="sai_tab_chat" role="tab">گفتگو</button>' +
+              '<button type="button" class="sai-seg-btn ' + (st.subView === 'learning' ? 'active' : '') + '" data-sai-action="nav-learning" data-testid="sai_tab_learning" role="tab">تمرین</button>' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'insights' ? 'active' : '') + '" data-sai-action="nav-insights" data-testid="sai_tab_insights" role="tab">تحلیل</button>' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'providers' ? 'active' : '') + '" data-sai-action="nav-providers" data-testid="sai_tab_providers" role="tab">سرویس‌ها</button>' +
               '<button type="button" class="sai-seg-btn ' + (st.subView === 'memory' ? 'active' : '') + '" data-sai-action="nav-memory" data-testid="sai_tab_memory" role="tab">حافظه</button>' +
@@ -2619,9 +2657,34 @@
           if (global.APP && typeof global.APP.openMore === 'function') global.APP.openMore('hub');
           break;
         case 'nav-chat': controller.setSubView('chat'); break;
+        case 'nav-learning': controller.setSubView('learning'); break;
         case 'nav-insights': controller.setSubView('insights'); break;
         case 'nav-providers': controller.setSubView('providers'); break;
         case 'nav-memory': controller.setSubView('memory'); break;
+        case 'teacher-chip': {
+          var tKind = target.getAttribute('data-sai-teacher') || '';
+          var tMsg = controller.state.messages.find(function (m) { return m.id === id; });
+          var snippet = tMsg && tMsg.content ? String(tMsg.content).slice(0, 700) : '';
+          if (tKind === 'short_quiz' || tKind === 'to_flashcards') {
+            if (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.onTeacherAction === 'function') {
+              global.SMART_AI_LEARNING.onTeacherAction(tKind, snippet);
+              controller.setSubView('learning');
+            }
+          } else {
+            var promptsMap = {
+              explain_concept: 'لطفاً مفهوم اصلی این بخش را ساده‌تر و شفاف‌تر توضیح بده:\n\n' + snippet,
+              why_wrong: 'لطفاً توضیح بده اشتباهات رایج در این موضوع چه هستند و چرا ممکن است پاسخ من اشتباه باشد:\n\n' + snippet,
+              another_example: 'لطفاً یک مثال متفاوت و کاربردی برای این مفهوم بزن:\n\n' + snippet,
+              similar_question: 'لطفاً یک سوال مشابه برای تمرین من طرح کن (پاسخ را تا نخواسته‌ام نگو):\n\n' + snippet,
+              step_by_step: 'لطفاً این موضوع را گام‌به‌گام و شماره‌گذاری‌شده تدریس کن:\n\n' + snippet
+            };
+            var promptText = promptsMap[tKind];
+            if (promptText && !controller.state.streaming) {
+              controller.sendMessage(promptText);
+            }
+          }
+          break;
+        }
         case 'refresh-intel': controller.refreshIntelligence(); break;
         case 'generate-plan-preview': controller.generateStudyPlanPreview(); break;
         case 'edit-batch': controller.startEditBatch(id); break;
@@ -2821,6 +2884,22 @@
       });
     }
     bindGlobalListeners();
+    if (global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.init === 'function') {
+      global.SMART_AI_LEARNING.init({
+        toast: hostDeps.toast,
+        confirmBox: hostDeps.confirmBox,
+        readCategories: hostDeps.readCategories,
+        readExistingCardFronts: hostDeps.readExistingCardFronts,
+        readCards: hostDeps.readCards,
+        readExams: hostDeps.readExams,
+        readRecentMistakes: hostDeps.readRecentMistakes,
+        saveApprovedFlashcards: hostDeps.saveApprovedFlashcards,
+        updateHostCardStatus: hostDeps.updateHostCardStatus,
+        saveCompletedQuizToExamHistory: hostDeps.saveCompletedQuizToExamHistory,
+        getStudySummarySnippet: hostDeps.getStudySummarySnippet,
+        onChange: paintInPlace
+      });
+    }
     controller.init();
     return controller;
   }
@@ -2845,6 +2924,9 @@
     }
     if (controller.state.memoryForm) {
       controller.closeMemoryForm();
+      return true;
+    }
+    if (controller.state.subView === 'learning' && global.SMART_AI_LEARNING && typeof global.SMART_AI_LEARNING.handleBack === 'function' && global.SMART_AI_LEARNING.handleBack()) {
       return true;
     }
     if (controller.state.subView !== 'chat') {

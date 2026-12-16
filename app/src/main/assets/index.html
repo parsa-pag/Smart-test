@@ -2318,6 +2318,7 @@ html, body { overflow-x: clip; }
   <script src="smart_ai_core.js"></script>
   <script src="smart_ai_providers.js"></script>
   <script src="smart_ai_intelligence.js"></script>
+  <script src="smart_ai_learning.js"></script>
   <script src="smart_ai_ui.js"></script>
   <script>
 
@@ -3307,7 +3308,7 @@ function isValidDateKeyStr(str) {
   return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
 }
 function isExamRecordScored(ex) {
-  return Boolean(ex && typeof ex === 'object' && !ex.incompleteKey && ex.percent !== null && ex.percent !== undefined && Number.isFinite(Number(ex.percent)));
+  return Boolean(ex && typeof ex === 'object' && !ex.excludeFromOfficialStats && ex.sourceType !== 'ai_practice' && !ex.incompleteKey && ex.percent !== null && ex.percent !== undefined && Number.isFinite(Number(ex.percent)));
 }
 function parseBulkAnswerKey(rawInput, examCount, startNum = 1) {
   const maxQ = Number(examCount);
@@ -13791,6 +13792,143 @@ setTimeout(() => {
           dueFlashcards,
           upcomingExams
         };
+      },
+      readCategories: () => Array.isArray(DB.categories) ? DB.categories.map(c => ({ id: Number(c.id), name: String(c.name || c.n || '') })) : [],
+      readExistingCardFronts: () => (Array.isArray(DB.cards) ? DB.cards : []).map(c => String((c && c.front) || '')).filter(Boolean),
+      readCards: () => (Array.isArray(DB.cards) ? DB.cards : []).map(c => ({
+        id: c.id,
+        catId: Number(c.catId || 0),
+        front: String(c.front || ''),
+        back: String(c.back || ''),
+        box: Number(c.box || 0),
+        source: c.source || 'user',
+        reviewStatus: c.reviewStatus || 'new',
+        verified: Boolean(c.verified)
+      })),
+      readExams: () => (Array.isArray(DB.exams) ? DB.exams : []).map(e => ({
+        id: e.id,
+        title: String(e.title || ''),
+        catId: Number(e.catId || 0),
+        count: Number(e.count || 0),
+        wrong: Number(e.wrong || 0),
+        blank: Number(e.blank || 0),
+        sourceType: e.sourceType || 'official_exam'
+      })),
+      readRecentMistakes: (catId) => {
+        const cid = Number(catId || 0);
+        return getDueHardQuestions()
+          .filter(item => !cid || (item.exam && Number(item.exam.catId || 0) === cid))
+          .slice(0, 8)
+          .map(item => {
+            const title = item.exam ? String(item.exam.title || 'آزمون') : 'آزمون';
+            const qNum = item.h ? (item.h.displayNum || item.h.q || '') : '';
+            return { title: `${title} - سوال ${qNum}`, topic: '' };
+          });
+      },
+      getStudySummarySnippet: () => {
+        const wHrs = Math.round(((sumSecForDays(weekDays(0)) || 0) / 3600) * 10) / 10;
+        const streak = Math.max(0, Math.round(calcStreak() || 0));
+        return `مطالعه ۷ روز اخیر: ${wHrs} ساعت، استریک: ${streak} روز.`;
+      },
+      saveApprovedFlashcards: (items) => {
+        if (!Array.isArray(items) || !items.length) return { ok: false, error: 'کارتی برای ذخیره ارسال نشد.' };
+        const prevSnap = JSON.stringify(DB.cards || []);
+        const savedIds = [];
+        try {
+          if (!Array.isArray(DB.cards)) DB.cards = [];
+          const nowTs = Date.now();
+          items.forEach(item => {
+            const id = uid();
+            const card = normalizeCard({
+              id,
+              catId: Number(item.catId || 0),
+              front: String(item.front || '').trim(),
+              back: String(item.back || '').trim(),
+              box: 0,
+              nextTs: nowTs,
+              createdTs: nowTs,
+              updatedAt: nowTs,
+              source: 'ai_generated',
+              verified: item.verified === true,
+              reviewStatus: 'new'
+            });
+            if (card && card.front && card.back) {
+              DB.cards.unshift(card);
+              savedIds.push(card.id);
+            }
+          });
+          if (!savedIds.length) return { ok: false, error: 'هیچ کارت معتبری وجود نداشت.' };
+          saveDB();
+          renderAll(true);
+          COMMUNITY.scheduleAutoSync();
+          return { ok: true, ids: savedIds };
+        } catch (err) {
+          try { DB.cards = JSON.parse(prevSnap); } catch (e) {}
+          return { ok: false, error: 'خطا در ذخیره فلش‌کارت‌ها.' };
+        }
+      },
+      updateHostCardStatus: (cardId, status) => {
+        if (!Array.isArray(DB.cards)) return { ok: false };
+        const card = DB.cards.find(c => String(c.id) === String(cardId));
+        if (!card) return { ok: false };
+        const prevBox = card.box;
+        const prevStatus = card.reviewStatus;
+        const prevUpdated = card.updatedAt;
+        try {
+          card.reviewStatus = status;
+          if (status === 'known') card.box = Math.min(4, Number(card.box || 0) + 1);
+          else if (status === 'difficult') card.box = 0;
+          card.updatedAt = Date.now();
+          saveDB();
+          return { ok: true };
+        } catch (err) {
+          card.box = prevBox;
+          card.reviewStatus = prevStatus;
+          card.updatedAt = prevUpdated;
+          return { ok: false };
+        }
+      },
+      saveCompletedQuizToExamHistory: (payload) => {
+        if (!payload || typeof payload !== 'object') return { ok: false, error: 'داده نامعتبر است.' };
+        const prevSnap = JSON.stringify(DB.exams || []);
+        try {
+          if (!Array.isArray(DB.exams)) DB.exams = [];
+          const rec = {
+            id: String(payload.id || ('ai_prac_' + uid())),
+            ts: Number(payload.ts || Date.now()),
+            catId: Number(payload.catId || 0),
+            title: String(payload.title || '[تمرین AI]'),
+            count: Math.max(0, Math.round(Number(payload.count) || 0)),
+            startNum: 1,
+            correct: Math.max(0, Math.round(Number(payload.correct) || 0)),
+            wrong: Math.max(0, Math.round(Number(payload.wrong) || 0)),
+            blank: Math.max(0, Math.round(Number(payload.blank) || 0)),
+            deleted: 0,
+            missingKey: Math.max(0, Math.round(Number(payload.missingKey) || 0)),
+            incompleteKey: payload.incompleteKey !== false,
+            percent: payload.excludeFromOfficialStats || payload.incompleteKey ? null : payload.percent,
+            rawPercent: payload.excludeFromOfficialStats || payload.incompleteKey ? null : payload.rawPercent,
+            negPercent: null,
+            negMarking: false,
+            elapsedSec: Math.max(0, Math.round(Number(payload.elapsedSec) || 0)),
+            avgQSec: Math.max(0, Math.round(Number(payload.avgQSec) || 0)),
+            reasons: [],
+            rmHard: [],
+            hardMarks: [],
+            sourceType: 'ai_practice',
+            aiGenerated: true,
+            verified: payload.verified === true,
+            excludeFromOfficialStats: true
+          };
+          DB.exams.unshift(rec);
+          saveDB();
+          renderAll(true);
+          COMMUNITY.scheduleAutoSync();
+          return { ok: true, examId: rec.id };
+        } catch (err) {
+          try { DB.exams = JSON.parse(prevSnap); } catch (e) {}
+          return { ok: false, error: 'خطا در ثبت تمرین در تاریخچه.' };
+        }
       }
     });
   }

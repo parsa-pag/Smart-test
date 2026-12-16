@@ -6,6 +6,7 @@ const APP_SHELL = [
   './smart_ai_core.js',
   './smart_ai_providers.js',
   './smart_ai_intelligence.js',
+  './smart_ai_learning.js',
   './smart_ai_ui.js',
   './logo.png',
   './manifest.webmanifest',

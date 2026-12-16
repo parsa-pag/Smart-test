@@ -1040,47 +1040,204 @@
     };
   }
 
-  /* ==================== 5. QUIZ & FLASHCARD GENERATION VALIDATOR ==================== */
+  /* ==================== 5. QUIZ & FLASHCARD GENERATION VALIDATOR & SCORING ==================== */
+  function normalizeMatchText(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u200C\u200B\uFEFF]/g, '')
+      .replace(/ي/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .toLowerCase()
+      .replace(/[.,،؛:;!?؟"'«»()\[\]{}\-–—_\/\\]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function normalizeQuestionType(rawType) {
+    var t = String(rawType || 'multiple_choice').toLowerCase().trim().replace(/[\s\-]+/g, '_');
+    if (t === 'multiple_choice' || t === 'mcq' || t === 'single_choice' || t === 'choice' || t === 'تستی' || t === 'چهارگزینه_ای' || t === 'چهارگزینه‌ای') {
+      return 'multiple_choice';
+    }
+    if (t === 'true_false' || t === 'tf' || t === 'boolean' || t === 'صحیح_غلط' || t === 'درست_نادرست') {
+      return 'true_false';
+    }
+    if (t === 'short_answer' || t === 'short' || t === 'کوتاه_پاسخ' || t === 'تشریحی_کوتاه') {
+      return 'short_answer';
+    }
+    if (t === 'conceptual' || t === 'concept' || t === 'essay' || t === 'open' || t === 'مفهومی' || t === 'تشریحی') {
+      return 'conceptual';
+    }
+    return '';
+  }
+
+  function parseTrueFalseIndex(rawVal) {
+    if (rawVal === true || rawVal === 0 || rawVal === '0') return 0;
+    if (rawVal === false || rawVal === 1 || rawVal === '1') return 1;
+    var s = normalizeMatchText(rawVal);
+    if (s === 'true' || s === 't' || s === 'صحیح' || s === 'درست' || s === 'بله') return 0;
+    if (s === 'false' || s === 'f' || s === 'غلط' || s === 'نادرست' || s === 'خیر') return 1;
+    return -1;
+  }
+
   function validateGeneratedQuiz(rawOutput, opts) {
     var o = opts || {};
     var parsed = typeof rawOutput === 'string' ? extractJsonBlockSafe(rawOutput) : rawOutput;
     var items = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.questions) ? parsed.questions : null);
     if (!items) {
-      return { ok: false, code: 'MALFORMED_RESPONSE', questions: [], errors: ['پاسخ مدل ساختار آرایه سوال نداشت'] };
+      return {
+        ok: false,
+        partial: false,
+        code: 'MALFORMED_RESPONSE',
+        questions: [],
+        errors: ['پاسخ مدل ساختار آرایه سوال نداشت'],
+        duplicatesRemoved: 0
+      };
     }
     var verifiedSource = o.independentKeyVerified === true;
+    var allowMissingKey = o.allowMissingKey === true;
     var maxQ = Math.max(1, Math.min(30, Number(o.maxQuestions) || 20));
+    var seenStems = new Set();
+    if (Array.isArray(o.existingStems)) {
+      for (var sIdx = 0; sIdx < o.existingStems.length; sIdx++) {
+        var ns = normalizeMatchText(o.existingStems[sIdx]);
+        if (ns) seenStems.add(ns);
+      }
+    }
     var valid = [];
     var errors = [];
+    var duplicatesRemoved = 0;
 
     for (var i = 0; i < Math.min(items.length, maxQ); i++) {
       var q = items[i];
       if (!q || typeof q !== 'object') { errors.push('q[' + i + '] invalid object'); continue; }
-      var stem = cleanStr(q.question || q.stem || '', 500);
+      var qType = normalizeQuestionType(q.type || q.questionType || o.defaultType || 'multiple_choice');
+      if (!qType) { errors.push('q[' + i + '] unsupported type'); continue; }
+
+      var stem = cleanStr(q.question || q.stem || '', 700);
       if (!stem || hasSecretLike(stem)) { errors.push('q[' + i + '] missing/rejected stem'); continue; }
-      if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 6) {
-        errors.push('q[' + i + '] invalid options');
+
+      var normStem = normalizeMatchText(stem);
+      if (!normStem || seenStems.has(normStem)) {
+        duplicatesRemoved++;
+        errors.push('q[' + i + '] duplicate stem');
         continue;
       }
-      var cleanOpts = q.options.map(function (opt) { return cleanStr(opt, 200); }).filter(Boolean);
-      if (cleanOpts.length < 2) { errors.push('q[' + i + '] empty options'); continue; }
-      var ansIdx = Number(q.correctIndex);
-      if (!Number.isInteger(ansIdx) || ansIdx < 0 || ansIdx >= cleanOpts.length) {
-        errors.push('q[' + i + '] invalid correctIndex');
+
+      var explanation = cleanStr(q.explanation || '', 900);
+      var topic = cleanStr(q.topic || o.topic || '', 100);
+      if (hasSecretLike(explanation) || hasSecretLike(topic)) {
+        errors.push('q[' + i + '] rejected secret-like field');
         continue;
       }
       var diff = (q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard') ? q.difficulty : 'medium';
-      valid.push({
-        question: stem,
-        options: cleanOpts,
-        suggestedCorrectIndex: ansIdx,
-        explanation: cleanStr(q.explanation || '', 600),
-        topic: cleanStr(q.topic || o.topic || '', 80),
-        difficulty: diff,
-        verified: verifiedSource,
-        verificationStatus: verifiedSource ? 'verified_external_key' : 'unverified_ai_generated',
-        addToExamHistory: false
-      });
+      var qId = cleanStr(q.id || ('aiq_' + (i + 1) + '_' + Math.abs(normStem.length * 31 + i * 17)), 60);
+
+      if (qType === 'multiple_choice') {
+        if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 6) {
+          errors.push('q[' + i + '] invalid options');
+          continue;
+        }
+        var cleanOpts = [];
+        var seenOpt = new Set();
+        var optBad = false;
+        for (var oi = 0; oi < q.options.length; oi++) {
+          var optStr = cleanStr(q.options[oi], 240);
+          if (!optStr || hasSecretLike(optStr)) { optBad = true; break; }
+          var optNorm = normalizeMatchText(optStr);
+          if (seenOpt.has(optNorm)) { optBad = true; break; }
+          seenOpt.add(optNorm);
+          cleanOpts.push(optStr);
+        }
+        if (optBad || cleanOpts.length < 2) { errors.push('q[' + i + '] invalid/duplicate options'); continue; }
+
+        var rawIdx = q.correctIndex !== undefined ? q.correctIndex : q.suggestedCorrectIndex;
+        var hasKey = rawIdx !== null && rawIdx !== undefined && rawIdx !== '';
+        var ansIdx = hasKey ? Number(rawIdx) : -1;
+        if (hasKey && (!Number.isInteger(ansIdx) || ansIdx < 0 || ansIdx >= cleanOpts.length)) {
+          errors.push('q[' + i + '] invalid correctIndex');
+          continue;
+        }
+        if (!hasKey && !allowMissingKey) {
+          errors.push('q[' + i + '] missing correctIndex');
+          continue;
+        }
+        seenStems.add(normStem);
+        valid.push({
+          id: qId,
+          type: 'multiple_choice',
+          question: stem,
+          options: cleanOpts,
+          suggestedCorrectIndex: hasKey ? ansIdx : null,
+          suggestedAnswer: hasKey ? cleanOpts[ansIdx] : '',
+          keyMissing: !hasKey,
+          explanation: explanation,
+          topic: topic,
+          difficulty: diff,
+          verified: verifiedSource && hasKey,
+          verificationStatus: !hasKey ? 'missing_key' : (verifiedSource ? 'verified_external_key' : 'unverified_ai_generated'),
+          sourceType: 'ai_practice',
+          addToExamHistory: false
+        });
+      } else if (qType === 'true_false') {
+        var tfOpts = (Array.isArray(q.options) && q.options.length === 2)
+          ? q.options.map(function (opt) { return cleanStr(opt, 60); }).filter(Boolean)
+          : ['صحیح', 'غلط'];
+        if (tfOpts.length !== 2 || hasSecretLike(tfOpts[0]) || hasSecretLike(tfOpts[1])) {
+          tfOpts = ['صحیح', 'غلط'];
+        }
+        var tfRaw = q.correctIndex !== undefined ? q.correctIndex
+          : (q.suggestedCorrectIndex !== undefined ? q.suggestedCorrectIndex : q.answer);
+        var tfIdx = (tfRaw === null || tfRaw === undefined || tfRaw === '') ? -1 : parseTrueFalseIndex(tfRaw);
+        if (tfIdx < 0 && !allowMissingKey) {
+          errors.push('q[' + i + '] invalid true_false answer');
+          continue;
+        }
+        seenStems.add(normStem);
+        valid.push({
+          id: qId,
+          type: 'true_false',
+          question: stem,
+          options: tfOpts,
+          suggestedCorrectIndex: tfIdx >= 0 ? tfIdx : null,
+          suggestedAnswer: tfIdx >= 0 ? tfOpts[tfIdx] : '',
+          keyMissing: tfIdx < 0,
+          explanation: explanation,
+          topic: topic,
+          difficulty: diff,
+          verified: verifiedSource && tfIdx >= 0,
+          verificationStatus: tfIdx < 0 ? 'missing_key' : (verifiedSource ? 'verified_external_key' : 'unverified_ai_generated'),
+          sourceType: 'ai_practice',
+          addToExamHistory: false
+        });
+      } else {
+        // short_answer or conceptual
+        var suggestedAns = cleanStr(q.suggestedAnswer || q.sampleAnswer || q.expectedAnswer || q.answer || '', 900);
+        if (hasSecretLike(suggestedAns)) {
+          errors.push('q[' + i + '] rejected suggestedAnswer');
+          continue;
+        }
+        if (!suggestedAns && !allowMissingKey) {
+          errors.push('q[' + i + '] missing suggestedAnswer');
+          continue;
+        }
+        seenStems.add(normStem);
+        valid.push({
+          id: qId,
+          type: qType,
+          question: stem,
+          options: [],
+          suggestedCorrectIndex: null,
+          suggestedAnswer: suggestedAns,
+          keyMissing: !suggestedAns,
+          explanation: explanation,
+          topic: topic,
+          difficulty: diff,
+          verified: false,
+          verificationStatus: !suggestedAns ? 'missing_key' : 'unverified_ai_generated',
+          sourceType: 'ai_practice',
+          addToExamHistory: false
+        });
+      }
     }
 
     return {
@@ -1088,7 +1245,8 @@
       partial: valid.length > 0 && errors.length > 0,
       code: valid.length ? (errors.length ? 'PARTIAL_VALIDATION' : 'OK') : 'VALIDATION_FAILED',
       questions: valid,
-      errors: errors
+      errors: errors,
+      duplicatesRemoved: duplicatesRemoved
     };
   }
 
@@ -1097,29 +1255,54 @@
     var parsed = typeof rawOutput === 'string' ? extractJsonBlockSafe(rawOutput) : rawOutput;
     var items = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.flashcards || parsed.cards) ? (parsed.flashcards || parsed.cards) : null);
     if (!items) {
-      return { ok: false, code: 'MALFORMED_RESPONSE', cards: [], errors: ['پاسخ مدل ساختار فلش‌کارت نداشت'] };
+      return {
+        ok: false,
+        partial: false,
+        code: 'MALFORMED_RESPONSE',
+        cards: [],
+        errors: ['پاسخ مدل ساختار فلش‌کارت نداشت'],
+        duplicatesRemoved: 0
+      };
     }
     var verifiedSource = o.independentKeyVerified === true;
     var maxC = Math.max(1, Math.min(30, Number(o.maxCards) || 20));
+    var seenFronts = new Set();
+    if (Array.isArray(o.existingFronts)) {
+      for (var eIdx = 0; eIdx < o.existingFronts.length; eIdx++) {
+        var nf = normalizeMatchText(o.existingFronts[eIdx]);
+        if (nf) seenFronts.add(nf);
+      }
+    }
     var valid = [];
     var errors = [];
+    var duplicatesRemoved = 0;
 
     for (var i = 0; i < Math.min(items.length, maxC); i++) {
       var c = items[i];
       if (!c || typeof c !== 'object') { errors.push('card[' + i + '] invalid object'); continue; }
-      var front = cleanStr(c.front || c.question || '', 300);
-      var back = cleanStr(c.back || c.answer || '', 500);
-      if (!front || !back || hasSecretLike(front) || hasSecretLike(back)) {
+      var front = cleanStr(c.front || c.question || '', 360);
+      var back = cleanStr(c.back || c.answer || '', 700);
+      var topic = cleanStr(c.topic || o.topic || '', 100);
+      if (!front || !back || hasSecretLike(front) || hasSecretLike(back) || hasSecretLike(topic)) {
         errors.push('card[' + i + '] invalid/rejected text');
         continue;
       }
+      var normFront = normalizeMatchText(front);
+      if (!normFront || seenFronts.has(normFront)) {
+        duplicatesRemoved++;
+        errors.push('card[' + i + '] duplicate front');
+        continue;
+      }
+      seenFronts.add(normFront);
       valid.push({
+        id: cleanStr(c.id || ('aifc_' + (i + 1) + '_' + Math.abs(normFront.length * 19 + i * 11)), 60),
         front: front,
         back: back,
-        topic: cleanStr(c.topic || o.topic || '', 80),
+        topic: topic,
         difficulty: (c.difficulty === 'easy' || c.difficulty === 'medium' || c.difficulty === 'hard') ? c.difficulty : 'medium',
         verified: verifiedSource,
-        verificationStatus: verifiedSource ? 'verified_external_key' : 'unverified_ai_generated'
+        verificationStatus: verifiedSource ? 'verified_external_key' : 'unverified_ai_generated',
+        sourceType: 'ai_generated'
       });
     }
 
@@ -1128,7 +1311,268 @@
       partial: valid.length > 0 && errors.length > 0,
       code: valid.length ? (errors.length ? 'PARTIAL_VALIDATION' : 'OK') : 'VALIDATION_FAILED',
       cards: valid,
-      errors: errors
+      errors: errors,
+      duplicatesRemoved: duplicatesRemoved
+    };
+  }
+
+  function scoreQuizAttempt(quiz, answers, opts) {
+    var o = opts || {};
+    var questions = (quiz && Array.isArray(quiz.questions)) ? quiz.questions : [];
+    var ansMap = answers && typeof answers === 'object' ? answers : {};
+    var totalQuestions = questions.length;
+    var answeredCount = 0;
+    var unansweredCount = 0;
+    var verifiedCorrectCount = 0;
+    var verifiedIncorrectCount = 0;
+    var unverifiedMatchCount = 0;
+    var unverifiedMismatchCount = 0;
+    var missingKeyCount = 0;
+    var manualReviewCount = 0;
+    var unverifiedCount = 0;
+    var totalTimeSec = 0;
+    var perQuestionTimeSec = {};
+    var topicStats = {};
+    var anyTopicMetadata = false;
+    var questionResults = [];
+    var recommendedReviewQuestions = [];
+
+    for (var i = 0; i < totalQuestions; i++) {
+      var q = questions[i];
+      var qKey = q.id || String(i);
+      var entry = ansMap[qKey] !== undefined ? ansMap[qKey] : ansMap[String(i)];
+      var qTime = Math.max(0, Math.round(Number(entry && entry.timeSec) || 0));
+      var flagged = Boolean(entry && entry.flagged);
+      totalTimeSec += qTime;
+      perQuestionTimeSec[qKey] = qTime;
+
+      var qType = normalizeQuestionType(q.type) || 'multiple_choice';
+      var isVerified = q.verified === true && q.verificationStatus === 'verified_external_key';
+      if (!isVerified) unverifiedCount++;
+
+      var isObjective = (qType === 'multiple_choice' || qType === 'true_false');
+      var hasObjKey = isObjective && Number.isInteger(Number(q.suggestedCorrectIndex)) && Number(q.suggestedCorrectIndex) >= 0 && q.keyMissing !== true && q.suggestedCorrectIndex !== null;
+
+      var userSelectedIdx = null;
+      var userText = '';
+      var isAnswered = false;
+
+      if (entry && typeof entry === 'object') {
+        if (isObjective && Number.isInteger(Number(entry.selectedIndex)) && Number(entry.selectedIndex) >= 0 && entry.selectedIndex !== null && entry.selectedIndex !== '') {
+          userSelectedIdx = Number(entry.selectedIndex);
+          isAnswered = true;
+        } else if (!isObjective && typeof entry.text === 'string' && entry.text.trim().length > 0) {
+          userText = entry.text.trim();
+          isAnswered = true;
+        }
+      }
+
+      if (isAnswered) answeredCount++;
+      else unansweredCount++;
+
+      var status = 'unanswered';
+      if (!isAnswered) {
+        status = isObjective && !hasObjKey ? 'missing_key' : 'unanswered';
+        if (isObjective && !hasObjKey) missingKeyCount++;
+      } else if (!isObjective) {
+        status = 'manual_review';
+        manualReviewCount++;
+      } else if (!hasObjKey) {
+        status = 'missing_key';
+        missingKeyCount++;
+      } else {
+        var matched = (userSelectedIdx === Number(q.suggestedCorrectIndex));
+        if (isVerified) {
+          status = matched ? 'verified_correct' : 'verified_incorrect';
+          if (matched) verifiedCorrectCount++;
+          else verifiedIncorrectCount++;
+        } else {
+          status = matched ? 'unverified_match' : 'unverified_mismatch';
+          if (matched) unverifiedMatchCount++;
+          else unverifiedMismatchCount++;
+        }
+      }
+
+      var topicLabel = cleanStr(q.topic || '', 100);
+      if (topicLabel) {
+        anyTopicMetadata = true;
+        if (!topicStats[topicLabel]) {
+          topicStats[topicLabel] = {
+            topic: topicLabel,
+            total: 0,
+            answered: 0,
+            unanswered: 0,
+            verifiedCorrect: 0,
+            verifiedIncorrect: 0,
+            unverifiedMatch: 0,
+            unverifiedMismatch: 0,
+            manualReview: 0,
+            missingKey: 0
+          };
+        }
+        var ts = topicStats[topicLabel];
+        ts.total++;
+        if (isAnswered) ts.answered++; else ts.unanswered++;
+        if (status === 'verified_correct') ts.verifiedCorrect++;
+        else if (status === 'verified_incorrect') ts.verifiedIncorrect++;
+        else if (status === 'unverified_match') ts.unverifiedMatch++;
+        else if (status === 'unverified_mismatch') ts.unverifiedMismatch++;
+        else if (status === 'manual_review') ts.manualReview++;
+        else if (status === 'missing_key') ts.missingKey++;
+      }
+
+      var resultItem = {
+        index: i,
+        id: qKey,
+        type: qType,
+        question: q.question || '',
+        topic: topicLabel,
+        options: Array.isArray(q.options) ? q.options.slice() : [],
+        userSelectedIndex: userSelectedIdx,
+        userText: userText,
+        suggestedCorrectIndex: hasObjKey ? Number(q.suggestedCorrectIndex) : null,
+        suggestedAnswer: q.suggestedAnswer || '',
+        explanation: q.explanation || '',
+        verified: isVerified,
+        verificationStatus: q.verificationStatus || 'unverified_ai_generated',
+        status: status,
+        flagged: flagged,
+        timeSec: qTime
+      };
+      questionResults.push(resultItem);
+
+      if (
+        status === 'verified_incorrect' ||
+        status === 'unverified_mismatch' ||
+        status === 'unanswered' ||
+        status === 'manual_review' ||
+        flagged
+      ) {
+        recommendedReviewQuestions.push({
+          id: qKey,
+          index: i,
+          question: q.question || '',
+          topic: topicLabel,
+          status: status,
+          flagged: flagged,
+          reason: status === 'verified_incorrect' ? 'پاسخ نادرست (کلید تأییدشده)'
+            : status === 'unverified_mismatch' ? 'عدم تطابق با کلید پیشنهادی AI (تأییدنشده)'
+              : status === 'unanswered' ? 'بی‌پاسخ'
+                : status === 'manual_review' ? 'نیازمند بررسی دستی'
+                  : 'نشانه‌گذاری‌شده برای مرور'
+        });
+      }
+    }
+
+    var elapsedSec = Number.isFinite(Number(o.elapsedSec)) && Number(o.elapsedSec) >= 0
+      ? Math.max(Math.round(Number(o.elapsedSec)), totalTimeSec)
+      : totalTimeSec;
+    var verifiedDenom = verifiedCorrectCount + verifiedIncorrectCount;
+    var unverifiedDenom = unverifiedMatchCount + unverifiedMismatchCount;
+
+    return {
+      totalQuestions: totalQuestions,
+      answeredCount: answeredCount,
+      unansweredCount: unansweredCount,
+      verifiedCorrectCount: verifiedCorrectCount,
+      verifiedIncorrectCount: verifiedIncorrectCount,
+      unverifiedMatchCount: unverifiedMatchCount,
+      unverifiedMismatchCount: unverifiedMismatchCount,
+      manualReviewCount: manualReviewCount,
+      missingKeyCount: missingKeyCount,
+      unverifiedCount: unverifiedCount,
+      verifiedPercent: verifiedDenom > 0 ? Math.round((verifiedCorrectCount / verifiedDenom) * 1000) / 10 : null,
+      unverifiedPracticePercent: unverifiedDenom > 0 ? Math.round((unverifiedMatchCount / unverifiedDenom) * 1000) / 10 : null,
+      elapsedSec: elapsedSec,
+      totalTimeSec: totalTimeSec,
+      perQuestionTimeSec: perQuestionTimeSec,
+      topicBreakdownAvailable: anyTopicMetadata,
+      byTopic: anyTopicMetadata ? Object.values(topicStats) : [],
+      recommendedReviewQuestions: recommendedReviewQuestions,
+      questionResults: questionResults,
+      hasVerifiedOfficialScore: false,
+      disclaimer: unverifiedCount > 0
+        ? 'پاسخ‌های پیشنهادی AI تا تأیید مستقل کاربر یا منبع معتبر، تأییدنشده محسوب می‌شوند و در آمار رسمی آزمون‌ها لحاظ نمی‌شوند.'
+        : 'این کوییز تمرینی است و تنها با تأیید صریح کاربر ذخیره می‌شود.'
+    };
+  }
+
+  function buildQuizGenerationPrompt(params) {
+    var p = params || {};
+    var subject = cleanStr(p.subject || 'عمومی', 80);
+    var topic = cleanStr(p.topic || '', 120);
+    var count = Math.max(1, Math.min(20, Number(p.count) || 5));
+    var difficulty = (p.difficulty === 'easy' || p.difficulty === 'medium' || p.difficulty === 'hard') ? p.difficulty : 'medium';
+    var rawTypes = Array.isArray(p.questionTypes) && p.questionTypes.length ? p.questionTypes : ['multiple_choice'];
+    var types = rawTypes.map(normalizeQuestionType).filter(Boolean);
+    if (!types.length) types = ['multiple_choice'];
+    var includeExplanations = p.includeExplanations !== false;
+    var mistakes = Array.isArray(p.mistakeHints) ? p.mistakeHints.slice(0, 6).map(function (m) { return cleanStr(m, 140); }).filter(Boolean) : [];
+    var studySnippet = cleanStr(p.studySummarySnippet || '', 350);
+
+    var sysLines = [
+      'تو یک طراح سوال آموزشی دقیق هستی و فقط به زبان فارسی روان خروجی JSON معتبر می‌دهی.',
+      'خروجی باید دقیقاً یک آرایه JSON یا شیء {"questions":[...]} باشد؛ هیچ متن خارج از JSON ننویس.',
+      'ساختار هر سوال:',
+      '- type: یکی از ' + types.join(', '),
+      '- question: متن کامل سوال (برای فرمول ریاضی از $...$ یا $$...$$ استفاده کن)',
+      '- options: برای multiple_choice بین ۲ تا ۶ گزینه متمایز؛ برای true_false آرایه ["صحیح","غلط"]؛ برای short_answer و conceptual آرایه خالی []',
+      '- correctIndex: برای multiple_choice و true_false عدد صحیح اندیس گزینه پیشنهادی (۰-محور)؛ برای بقیه null',
+      '- suggestedAnswer: برای short_answer و conceptual پاسخ نمونه دقیق',
+      '- explanation: ' + (includeExplanations ? 'توضیح آموزشی شفاف و مختصر' : 'رشته خالی ""'),
+      '- topic: نام مبحث دقیق (در صورت مشخص بودن)',
+      '- difficulty: یکی از easy | medium | hard',
+      'تمام پاسخ‌ها به‌عنوان پیشنهاد هوش مصنوعی تأییدنشده علامت‌گذاری می‌شوند؛ هیچ آمار یا منبعی جعل نکن.'
+    ];
+
+    var userLines = [
+      'لطفاً دقیقاً ' + count + ' سوال تمرینی طراحی کن.',
+      'درس: ' + subject,
+      topic ? ('مبحث/زیرمبحث: ' + topic) : '',
+      'سطح دشواری: ' + (difficulty === 'easy' ? 'آسان' : difficulty === 'hard' ? 'دشوار' : 'متوسط'),
+      'انواع سوال مجاز: ' + types.join('، ')
+    ];
+    if (mistakes.length) {
+      userLines.push('تمرکز بر خطاهای قبلی مرتبط (حداقل خلاصه): ' + mistakes.join(' | '));
+    }
+    if (studySnippet) {
+      userLines.push('خلاصه مرتبط از وضعیت مطالعه (بدون اطلاعات شخصی): ' + studySnippet);
+    }
+
+    return {
+      systemPrompt: sysLines.join('\n'),
+      userPrompt: userLines.filter(Boolean).join('\n')
+    };
+  }
+
+  function buildFlashcardGenerationPrompt(params) {
+    var p = params || {};
+    var subject = cleanStr(p.subject || 'عمومی', 80);
+    var topic = cleanStr(p.topic || '', 120);
+    var count = Math.max(1, Math.min(20, Number(p.count) || 5));
+    var sourceSnippet = cleanStr(p.sourceSnippet || '', 900);
+    var mistakes = Array.isArray(p.mistakeHints) ? p.mistakeHints.slice(0, 8).map(function (m) { return cleanStr(m, 160); }).filter(Boolean) : [];
+    var existingFronts = Array.isArray(p.existingFronts) ? p.existingFronts.slice(0, 12).map(function (f) { return cleanStr(f, 80); }).filter(Boolean) : [];
+
+    var sysLines = [
+      'تو یک دستیار ساخت فلش‌کارت آموزشی هستی و فقط خروجی JSON معتبر به زبان فارسی می‌دهی.',
+      'خروجی باید دقیقاً آرایه JSON یا {"flashcards":[...]} باشد؛ هیچ متن خارج از JSON ننویس.',
+      'فیلدهای هر کارت: front (پرسش کوتاه و واضح)، back (پاسخ دقیق و آموزشی)، topic، difficulty (easy|medium|hard).',
+      'از ساخت کارت‌های تکراری خودداری کن. برای فرمول‌ها از $...$ یا $$...$$ استفاده کن.'
+    ];
+
+    var userLines = [
+      'لطفاً ' + count + ' فلش‌کارت آموزشی بساز.',
+      'درس: ' + subject,
+      topic ? ('مبحث: ' + topic) : ''
+    ];
+    if (mistakes.length) userLines.push('مبتنی بر اشتباهات / سوالات منتخب: ' + mistakes.join(' | '));
+    if (sourceSnippet) userLines.push('متن مرجع مرتبط:\n' + sourceSnippet);
+    if (existingFronts.length) userLines.push('از تکرار این کارت‌های موجود خودداری کن: ' + existingFronts.join(' | '));
+
+    return {
+      systemPrompt: sysLines.join('\n'),
+      userPrompt: userLines.filter(Boolean).join('\n')
     };
   }
 
@@ -1314,14 +1758,19 @@
   }
 
   var api = {
-    version: '3.1.0-edu-intelligence',
+    version: '3.2.0-edu-learning',
     analyzeStudyPerformance: analyzeStudyPerformance,
     analyzeExams: analyzeExams,
     buildSmartReviewPlan: buildSmartReviewPlan,
     findScheduleConflicts: findScheduleConflicts,
     buildIntelligentStudyPlan: buildIntelligentStudyPlan,
+    normalizeMatchText: normalizeMatchText,
+    normalizeQuestionType: normalizeQuestionType,
     validateGeneratedQuiz: validateGeneratedQuiz,
     validateGeneratedFlashcards: validateGeneratedFlashcards,
+    scoreQuizAttempt: scoreQuizAttempt,
+    buildQuizGenerationPrompt: buildQuizGenerationPrompt,
+    buildFlashcardGenerationPrompt: buildFlashcardGenerationPrompt,
     classifyEducationalIntent: classifyEducationalIntent,
     buildTeacherSystemPrompt: buildTeacherSystemPrompt,
     buildPersonalizedPromptPack: buildPersonalizedPromptPack,
