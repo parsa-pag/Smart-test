@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application")
+    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.secrets)
 }
 
@@ -102,9 +103,20 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // These legacy Compose experiments are intentionally not part of the production app.
+    // Keep them in the repository without compiling them into the WebView-based application.
+    sourceSets {
+        getByName("main") { java.exclude("com/example/**") }
+        getByName("test") { java.exclude("com/example/**") }
+        getByName("androidTest") { java.exclude("com/example/**") }
+    }
 }
 
 dependencies {
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.0")
+    implementation(libs.kotlinx.coroutines.android)
+
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.core)
