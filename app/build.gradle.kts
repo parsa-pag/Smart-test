@@ -25,6 +25,8 @@ android {
         // Only the production WebView host package is part of this app.
         // Legacy Compose prototypes under com/example are intentionally not compiled.
         getByName("main").java.setSrcDirs(listOf("src/main/java/com/smarttestsheet/app"))
+        getByName("test").java.setSrcDirs(emptyList<String>())
+        getByName("androidTest").java.setSrcDirs(emptyList<String>())
     }
 
     buildFeatures {

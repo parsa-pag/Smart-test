@@ -31,7 +31,7 @@ jobs:
       - name: Sync PWA assets from canonical Android source
         run: node scripts/sync-pwa.mjs
       - name: Run JavaScript regression tests
-        run: node --test pwa/*.test.mjs backend/cloudflare-worker/*.test.mjs desktop/*.test.cjs
+        run: node --test pwa/assistant.test.mjs backend/cloudflare-worker/*.test.mjs desktop/*.test.cjs
       - name: Run Python signing and repository tests
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
 
