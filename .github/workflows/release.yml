@@ -89,7 +89,7 @@ jobs:
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
       - name: Prepare secure release sync environment (SYNC_BACKEND_URL only — no PAT in APK)
         id: sync_env
@@ -175,6 +175,20 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/PAG-Smart-Sheet-${TAG}.aab"
           if [ -f app/src/main/assets/index.html ]; then
             cp app/src/main/assets/index.html "release-artifacts/PAG-Smart-Sheet-${TAG}.html"
+            python3 - <<'PY'
+          from pathlib import Path
+          html_path = next(Path("release-artifacts").glob("PAG-Smart-Sheet-*.html"))
+          account_sync = Path("app/src/main/assets/account_sync.js").read_text(encoding="utf-8")
+          assistant = Path("app/src/main/assets/assistant.js").read_text(encoding="utf-8")
+          html = html_path.read_text(encoding="utf-8")
+          account_marker = '<script src="account_sync.js"></script>'
+          assistant_marker = '<script src="assistant.js"></script>'
+          if account_marker not in html or assistant_marker not in html:
+              raise SystemExit("Required JavaScript asset marker missing from standalone HTML")
+          html = html.replace(account_marker, '<script>\n' + account_sync + '\n</script>')
+          html = html.replace(assistant_marker, '<script>\n' + assistant + '\n</script>')
+          html_path.write_text(html, encoding="utf-8")
+          PY
           fi
           ls -lh release-artifacts/
 
