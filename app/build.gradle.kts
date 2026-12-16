@@ -107,7 +107,7 @@ android {
     // These legacy Compose experiments are intentionally not part of the production app.
     // Keep them in the repository without compiling them into the WebView-based application.
     sourceSets {
-        getByName("main") { java.exclude("com/example/**") }
+        getByName("main") { kotlin.exclude("com/example/**") }
         getByName("test") { java.exclude("com/example/**") }
         getByName("androidTest") { java.exclude("com/example/**") }
     }
