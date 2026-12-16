@@ -32,6 +32,8 @@ pwaHtml = pwaHtml.replace(
 fs.writeFileSync(path.join(pwaDir, 'index.html'), pwaHtml, 'utf8');
 fs.writeFileSync(path.join(pwaDir, 'account_sync.js'), srcAccountJs, 'utf8');
 fs.writeFileSync(path.join(pwaDir, 'assistant.js'), srcAssistantJs, 'utf8');
+const srcStudiousLauncher = fs.readFileSync(path.join(assetsDir, 'studious-launcher.js'), 'utf8');
+fs.writeFileSync(path.join(pwaDir, 'studious-launcher.js'), srcStudiousLauncher, 'utf8');
 const studiousPwaDir = path.join(pwaDir, 'studious');
 fs.mkdirSync(studiousPwaDir, { recursive: true });
 fs.copyFileSync(path.join(assetsDir, 'studious', 'index.html'), path.join(studiousPwaDir, 'index.html'));

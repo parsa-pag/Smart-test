@@ -4,6 +4,7 @@ const APP_SHELL = [
   './index.html',
   './account_sync.js',
   './assistant.js',
+  './studious-launcher.js',
   './studious/index.html',
   './logo.png',
   './manifest.webmanifest',
