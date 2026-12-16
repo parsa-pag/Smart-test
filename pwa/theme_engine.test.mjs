@@ -576,7 +576,7 @@ test('SMART_MERGE syncs theme, appearance, deduplicated customThemes, and recent
   );
 });
 
-test('Android HTML and synced PWA assets + Service Worker cache v5.6.0 stay aligned', () => {
+test('Android HTML and synced PWA assets + Service Worker cache v5.7.0 stay aligned', () => {
   const androidHtml = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
   const pwaHtml = fs.readFileSync(path.join(rootDir, 'pwa/index.html'), 'utf8');
   const androidSync = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/account_sync.js'), 'utf8');
