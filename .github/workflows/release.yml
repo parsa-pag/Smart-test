@@ -175,6 +175,16 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/PAG-Smart-Sheet-${TAG}.aab"
           if [ -f app/src/main/assets/index.html ]; then
             cp app/src/main/assets/index.html "release-artifacts/PAG-Smart-Sheet-${TAG}.html"
+            python3 - <<'PY'
+          from pathlib import Path
+          html_path = next(Path("release-artifacts").glob("PAG-Smart-Sheet-*.html"))
+          assistant = Path("app/src/main/assets/assistant.js").read_text(encoding="utf-8")
+          html = html_path.read_text(encoding="utf-8")
+          marker = '<script src="assistant.js"></script>'
+          if marker not in html:
+              raise SystemExit("assistant.js script marker missing from standalone HTML")
+          html_path.write_text(html.replace(marker, '<script>\n' + assistant + '\n</script>'), encoding="utf-8")
+          PY
           fi
           ls -lh release-artifacts/
 
