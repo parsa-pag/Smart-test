@@ -1,0 +1,440 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+const smartAiCoreMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_core.js'));
+const smartAiProvidersMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_providers.js'));
+const smartAiUi = require(path.join(rootDir, 'app/src/main/assets/smart_ai_ui.js'));
+
+function makeTestHarness({ platform = 'pwa', fetchImpl = null, prefillStorage = null } = {}) {
+  const storage = prefillStorage || smartAiCoreMod.createMemoryStorageAdapter();
+  const env = {
+    fetch: fetchImpl || (async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      body: null,
+      text: async () => JSON.stringify({ choices: [{ message: { content: 'پاسخ آزمایشی' }, finish_reason: 'stop' }] })
+    }))
+  };
+  if (platform === 'android') {
+    env.AndroidBridge = {};
+    const secureKeys = new Map();
+    env.AndroidBridge.aiKeySet = (pid, key) => {
+      secureKeys.set(pid, key);
+      return JSON.stringify({ ok: true, providerId: pid, hasKey: true, keyHint: '••••' + key.slice(-4), storageLevel: 'android_keystore' });
+    };
+    env.AndroidBridge.aiKeyStatus = (pid) => {
+      const k = secureKeys.get(pid);
+      return JSON.stringify(k ? { ok: true, providerId: pid, hasKey: true, keyHint: '••••' + k.slice(-4), storageLevel: 'android_keystore' } : { ok: true, providerId: pid, hasKey: false, keyHint: '' });
+    };
+    env.AndroidBridge.aiKeyRemove = (pid) => {
+      secureKeys.delete(pid);
+      return JSON.stringify({ ok: true, providerId: pid, hasKey: false });
+    };
+    env.AndroidBridge.aiKeyClearAll = () => {
+      secureKeys.clear();
+      return JSON.stringify({ ok: true });
+    };
+    env.__testSecureKeys = secureKeys;
+  }
+
+  const aiCore = smartAiCoreMod.createSmartAiCore({
+    storageAdapter: storage,
+    env
+  });
+  // Override platform reporter cleanly for tests without altering production code
+  const origGetPlatform = aiCore.platform.getPlatform;
+  aiCore.platform.getPlatform = () => platform;
+  aiCore.platform.hasAndroidBridge = () => platform === 'android';
+  aiCore.platform.hasDesktopBridge = () => platform === 'desktop';
+  if (platform === 'pwa') {
+    aiCore.platform.getPlatform = origGetPlatform;
+  }
+
+  const providers = smartAiProvidersMod.createProviderEngine({
+    aiCore,
+    env,
+    sleepFn: async () => {}
+  });
+
+  const toasts = [];
+  const streamChunks = [];
+  let changeCount = 0;
+
+  const ctrl = smartAiUi.createAiUiController({
+    aiCore,
+    providers,
+    onChange: () => { changeCount++; },
+    onStreamDelta: (full) => { streamChunks.push(full); },
+    onToast: (msg, type) => { toasts.push({ msg, type }); }
+  });
+
+  return { storage, env, aiCore, providers, ctrl, toasts, streamChunks, getChangeCount: () => changeCount };
+}
+
+test('renderSafeMarkdown formats safe syntax and strictly neutralizes XSS payloads', () => {
+  const md = [
+    '# عنوان اصلی',
+    'این یک متن **پررنگ** و *کج* و ~~خط‌خورده~~ با `inline()` است.',
+    '- مورد اول',
+    '- مورد دوم',
+    '> نقل قول آموزشی',
+    '---',
+    '```js',
+    'const x = "<script>alert(1)</script>";',
+    '```',
+    '[لینک امن](https://example.com/study)',
+    '[لینک خطرناک](javascript:alert(1))',
+    '[داده خطرناک](data:text/html,<script>alert(1)</script>)',
+    '<img src=x onerror="alert(1)">',
+    '<script>window.pwned = true;</script>'
+  ].join('\n');
+
+  const html = smartAiUi.renderSafeMarkdown(md);
+  assert.ok(html.includes('<h3 class="sai-md-h sai-md-h1">عنوان اصلی</h3>'));
+  assert.ok(html.includes('<strong>پررنگ</strong>'));
+  assert.ok(html.includes('<em>کج</em>'));
+  assert.ok(html.includes('<del>خط‌خورده</del>'));
+  assert.ok(html.includes('<code class="sai-inline-code" dir="ltr">inline()</code>'));
+  assert.ok(html.includes('<ul class="sai-md-list">'));
+  assert.ok(html.includes('<blockquote class="sai-md-bq">'));
+  assert.ok(html.includes('<hr class="sai-md-hr">'));
+  assert.ok(html.includes('class="sai-code-block" dir="ltr"'));
+  assert.ok(html.includes('data-sai-action="copy-code"'));
+  assert.ok(html.includes('href="https://example.com/study"'));
+  assert.ok(html.includes('rel="noopener noreferrer"'));
+
+  // XSS strictly blocked/escaped
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<img '));
+  assert.ok(!html.includes('javascript:alert'));
+  assert.ok(!html.includes('data:text/html'));
+  assert.ok(html.includes('&lt;script&gt;window.pwned = true;&lt;/script&gt;'));
+  assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
+});
+
+test('mapErrorPresentation covers all required error codes with actionable Persian messages', () => {
+  const codes = [
+    'NO_PROVIDER', 'INVALID_PROVIDER', 'NO_MODEL', 'UNSUPPORTED_MODEL',
+    'KEY_NOT_CONFIGURED', 'INVALID_API_KEY', 'FORBIDDEN', 'INSUFFICIENT_CREDITS',
+    'RATE_LIMIT', 'PROXY_DISCLOSURE_REQUIRED', 'CORS_BLOCKED', 'NETWORK_UNAVAILABLE',
+    'TIMEOUT', 'SERVER_ERROR', 'CANCELLED', 'UNSUPPORTED_STREAMING',
+    'UNSUPPORTED_FEATURE', 'SECRET_REJECTED', 'CONSENT_REQUIRED', 'HTTPS_REQUIRED',
+    'PRIVATE_HOST_BLOCKED', 'INVALID_ENDPOINT', 'MALFORMED_RESPONSE'
+  ];
+  for (const code of codes) {
+    const info = smartAiUi.mapErrorPresentation(code, 'raw error', { platform: 'pwa' });
+    assert.ok(info.title && info.title.length > 4, `missing title for ${code}`);
+    assert.ok(info.detail && info.detail.length > 8, `missing detail for ${code}`);
+    assert.ok(info.actionLabel && info.actionType, `missing action for ${code}`);
+  }
+  const pwaKey = smartAiUi.mapErrorPresentation('KEY_NOT_CONFIGURED', '', { platform: 'pwa' });
+  assert.ok(pwaKey.detail.includes('حافظه موقت'));
+  const pwaNet = smartAiUi.mapErrorPresentation('NETWORK_UNAVAILABLE', '', { platform: 'pwa' });
+  assert.ok(pwaNet.detail.includes('CORS'));
+});
+
+test('conversation CRUD, search, persistence across restart, and secret rejection', async () => {
+  const sharedStorage = smartAiCoreMod.createMemoryStorageAdapter();
+  const h1 = makeTestHarness({ prefillStorage: sharedStorage });
+  await h1.ctrl.init();
+
+  const c1 = await h1.ctrl.createConversation('تحلیل فیزیک هفته');
+  const c2 = await h1.ctrl.createConversation('برنامه ریاضی');
+  assert.ok(c1 && c2);
+  assert.equal(h1.ctrl.state.conversations.length, 2);
+
+  h1.ctrl.setSearchQuery('فیزیک');
+  assert.equal(h1.ctrl.getFilteredConversations().length, 1);
+  assert.equal(h1.ctrl.getFilteredConversations()[0].id, c1.id);
+  h1.ctrl.setSearchQuery('');
+
+  const renameRes = await h1.ctrl.renameConversation(c1.id, 'جمع‌بندی فیزیک دوازدهم');
+  assert.equal(renameRes.ok, true);
+
+  await h1.ctrl.selectConversation(c1.id);
+  // Secret-like chat message must be rejected before sending
+  const secretRes = await h1.ctrl.sendMessage('my key is sk-proj-1234567890abcdefghijklmnop');
+  assert.equal(secretRes.ok, false);
+  assert.equal(secretRes.code, 'SECRET_REJECTED');
+
+  // Re-create controller on same backing storage to simulate app restart
+  const h2 = makeTestHarness({ prefillStorage: sharedStorage });
+  await h2.ctrl.init();
+  assert.equal(h2.ctrl.state.activeConversationId, c1.id);
+  assert.equal(h2.ctrl.state.conversations.find(c => c.id === c1.id).title, 'جمع‌بندی فیزیک دوازدهم');
+
+  const delRes = await h2.ctrl.deleteConversation(c2.id);
+  assert.equal(delRes.ok, true);
+  assert.equal(h2.ctrl.state.conversations.length, 1);
+});
+
+test('provider settings: all 6 presets, preset switch clears model, no raw key in state, PWA proxy disclosure guard', async () => {
+  const allPresets = ['openai', 'openrouter', 'groq', 'together', 'deepseek', 'custom'];
+  const h = makeTestHarness({ platform: 'pwa' });
+  await h.ctrl.init();
+
+  for (const pk of allPresets) {
+    assert.ok(h.providers.presets[pk], `missing preset ${pk}`);
+  }
+
+  // Switching preset clears model so models are never assumed interchangeable
+  h.ctrl.openProviderForm('openai');
+  h.ctrl.state.providerForm.model = 'custom-openai-model';
+  h.ctrl.changeProviderPreset('groq');
+  assert.equal(h.ctrl.state.providerForm.model, '');
+  assert.equal(h.ctrl.state.providerForm.preset, 'groq');
+
+  // Raw API key is never kept inside config or controller state
+  const secretKey = 'sk-test-secret-key-9876543210abcdef';
+  const saved = await h.ctrl.saveProviderForm({
+    id: 'custom',
+    preset: 'custom',
+    label: 'Custom Proxy',
+    baseUrl: 'https://proxy.example.com/v1',
+    model: 'proxy-model-1',
+    proxyDisclosureAccepted: false
+  }, secretKey);
+  assert.equal(saved.ok, true);
+  assert.equal(JSON.stringify(h.ctrl.state).includes(secretKey), false);
+  const storedCfg = await h.providers.configs.get('custom');
+  assert.equal(JSON.stringify(storedCfg).includes(secretKey), false);
+  assert.ok(h.ctrl.state.keyStatuses.custom.hasKey);
+  assert.ok(h.ctrl.state.keyStatuses.custom.keyHint.includes('cdef'));
+
+  // PWA custom endpoint blocks send until proxyDisclosureAccepted is true
+  const blocked = await h.ctrl.sendMessage('سلام دستیار');
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'PROXY_DISCLOSURE_REQUIRED');
+
+  // Once acknowledged, send proceeds
+  await h.ctrl.saveProviderForm({
+    id: 'custom',
+    preset: 'custom',
+    label: 'Custom Proxy',
+    baseUrl: 'https://proxy.example.com/v1',
+    model: 'proxy-model-1',
+    proxyDisclosureAccepted: true
+  }, '');
+  const okSend = await h.ctrl.sendMessage('سلام دستیار');
+  assert.equal(okSend.ok, true);
+  assert.equal(okSend.text, 'پاسخ آزمایشی');
+  assert.equal(h.ctrl.state.messages.length, 2);
+});
+
+test('model discovery success and error fallback without hardcoded models', async () => {
+  let mode = 'ok';
+  const h = makeTestHarness({
+    platform: 'pwa',
+    fetchImpl: async () => {
+      if (mode === 'ok') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          body: null,
+          text: async () => JSON.stringify({ data: [{ id: 'model-alpha', owned_by: 'test' }, { id: 'model-beta' }] })
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'application/json' },
+        body: null,
+        text: async () => JSON.stringify({ error: { message: 'Models endpoint missing' } })
+      };
+    }
+  });
+  await h.ctrl.init();
+  await h.ctrl.saveProviderForm({
+    id: 'openrouter',
+    preset: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: ''
+  }, 'sk-or-v1-testkey1234567890abcd');
+
+  const discOk = await h.ctrl.discoverModelsFor('openrouter');
+  assert.equal(discOk.ok, true);
+  assert.equal(h.ctrl.state.discoveredModels.length, 2);
+
+  mode = 'fail';
+  const discFail = await h.ctrl.discoverModelsFor('openrouter');
+  assert.equal(discFail.ok, false);
+  assert.ok(h.ctrl.state.discoverError && h.ctrl.state.discoverError.title);
+});
+
+test('streaming progression, stop cancellation saves once, and retry excludes failed stub', async () => {
+  const capturedBodies = [];
+  let shouldFail = true;
+  let resolveSlow = null;
+
+  const h = makeTestHarness({
+    platform: 'pwa',
+    fetchImpl: async (url, init) => {
+      if (init && init.body) capturedBodies.push(JSON.parse(init.body));
+      if (shouldFail === 'stream-abort') {
+        return new Promise((resolve, reject) => {
+          resolveSlow = resolve;
+          if (init && init.signal) {
+            init.signal.addEventListener('abort', () => {
+              const e = new Error('aborted');
+              e.name = 'AbortError';
+              reject(e);
+            });
+          }
+        });
+      }
+      if (shouldFail) {
+        return {
+          ok: false,
+          status: 500,
+          headers: { get: () => 'application/json' },
+          body: null,
+          text: async () => JSON.stringify({ error: { message: 'upstream down' } })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        body: null,
+        text: async () => JSON.stringify({ choices: [{ message: { content: 'پاسخ موفق بعد از تلاش مجدد' }, finish_reason: 'stop' }] })
+      };
+    }
+  });
+  await h.ctrl.init();
+  await h.ctrl.saveProviderForm({
+    id: 'openrouter',
+    preset: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'test-model'
+  }, 'sk-or-v1-testkey1234567890abcd');
+
+  // 1) Failed message is persisted and retryable without duplicating user message
+  const failRes = await h.ctrl.sendMessage('برنامه فردا را بررسی کن');
+  assert.equal(failRes.ok, false);
+  const failedAssistant = h.ctrl.state.messages.find(m => m.role === 'assistant');
+  assert.ok(failedAssistant);
+  assert.equal(failedAssistant.metadata.status, 'failed');
+
+  // 2) Retry succeeds and does NOT duplicate user message or include failed assistant stub in payload
+  shouldFail = false;
+  capturedBodies.length = 0;
+  const retryRes = await h.ctrl.retryMessage(failedAssistant.id);
+  assert.equal(retryRes.ok, true);
+  assert.equal(h.ctrl.state.messages.filter(m => m.role === 'user').length, 1);
+  assert.ok(capturedBodies.length === 1);
+  const sentUserMsgs = capturedBodies[0].messages.filter(m => m.role === 'user');
+  assert.equal(sentUserMsgs.length, 1);
+  assert.equal(capturedBodies[0].messages.filter(m => m.role === 'assistant').length, 0);
+
+  // 3) Cancel mid-flight saves interrupted outcome exactly once
+  shouldFail = 'stream-abort';
+  const inflight = h.ctrl.sendMessage('یک سؤال طولانی');
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(h.ctrl.state.streaming, true);
+  h.ctrl.onAppHidden();
+  h.ctrl.cancelStream('user');
+  const cancelRes = await inflight;
+  assert.equal(cancelRes.ok, false);
+  assert.equal(cancelRes.code, 'CANCELLED');
+  const interrupted = h.ctrl.state.messages.filter(m => m.metadata && m.metadata.status === 'interrupted');
+  assert.equal(interrupted.length, 1);
+  assert.equal(interrupted[0].metadata.backgroundInterrupted, true);
+  if (resolveSlow) resolveSlow({ ok: true, status: 200, text: async () => '{}' });
+});
+
+test('memory management: consent required, secret rejection, global toggle, strict separation from conversations', async () => {
+  const capturedContextCalls = [];
+  const h = makeTestHarness({ platform: 'pwa' });
+  const origBuild = h.aiCore.context.buildContext.bind(h.aiCore.context);
+  h.aiCore.context.buildContext = async (opts) => {
+    capturedContextCalls.push(opts);
+    return origBuild(opts);
+  };
+  await h.ctrl.init();
+  await h.ctrl.saveProviderForm({
+    id: 'openrouter',
+    preset: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'test-model'
+  }, 'sk-or-v1-testkey1234567890abcd');
+
+  const conv = await h.ctrl.createConversation('گفتگوی جدا از حافظه');
+
+  // Consent required
+  h.ctrl.openMemoryForm('');
+  const noConsent = await h.ctrl.saveMemoryForm({ category: 'study_goal', content: 'رتبه برتر', consentGranted: false });
+  assert.equal(noConsent.ok, false);
+  assert.equal(noConsent.code, 'CONSENT_REQUIRED');
+
+  // Secret rejected
+  const badMem = await h.ctrl.saveMemoryForm({ category: 'study_goal', content: 'token: sk-proj-9999999999999999999999', consentGranted: true });
+  assert.equal(badMem.ok, false);
+  assert.equal(badMem.code, 'SECRET_REJECTED');
+
+  // Save valid memory
+  const okMem = await h.ctrl.saveMemoryForm({ category: 'free_hours', memoryKey: 'عصرها', content: 'ساعت ۱۷ تا ۲۰ آزادم', consentGranted: true });
+  assert.equal(okMem.ok, true);
+  assert.equal(h.ctrl.state.memories.length, 1);
+
+  // Conversations are never auto-saved as memory
+  await h.ctrl.sendMessage('سلام');
+  assert.equal(h.ctrl.state.memories.length, 1);
+  assert.equal(capturedContextCalls[0].includeMemories, true);
+
+  // Global disable toggle passes includeMemories: false
+  await h.ctrl.setMemoryEnabled(false);
+  await h.ctrl.sendMessage('دوباره سلام');
+  assert.equal(capturedContextCalls[1].includeMemories, false);
+
+  // Clear all memories keeps conversations untouched
+  const cleared = await h.ctrl.clearAllMemories();
+  assert.equal(cleared.ok, true);
+  assert.equal(h.ctrl.state.memories.length, 0);
+  assert.ok(h.ctrl.state.conversations.some(c => c.id === conv.id));
+});
+
+test('theme-aware CSS, index.html hooks, service worker APP_SHELL, and PWA sync parity', () => {
+  // CSS uses existing theme variables (no hardcoded dark background override)
+  assert.ok(smartAiUi.AI_UI_CSS.includes('var(--surface'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('var(--text'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('var(--accent'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('prefers-reduced-motion'));
+  assert.ok(!smartAiUi.AI_UI_CSS.includes('#0f172a'));
+  assert.ok(!smartAiUi.AI_UI_CSS.includes('#0b1120'));
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<script src="smart_ai_ui.js"></script>'));
+  assert.ok(indexHtml.indexOf('smart_ai_providers.js') < indexHtml.indexOf('smart_ai_ui.js'));
+  assert.ok(indexHtml.includes('data-testid="topbar_ai_btn"'));
+  assert.ok(indexHtml.includes('data-testid="drawer_ai_btn"'));
+  assert.ok(indexHtml.includes('data-testid="more_ai_tile"'));
+  assert.ok(indexHtml.includes("if (UI.moreSub === 'ai' && window.SMART_AI_UI)"));
+  assert.ok(indexHtml.includes('window.SMART_AI_UI.handleBack()'));
+  assert.ok(indexHtml.includes('window.SMART_AI_UI.onAppHidden()'));
+  assert.ok(indexHtml.includes('window.SMART_AI_UI.onAppResume()'));
+  assert.ok(indexHtml.includes('window.SMART_AI_UI.init('));
+
+  const swJs = fs.readFileSync(path.join(rootDir, 'pwa/sw.js'), 'utf8');
+  assert.ok(swJs.includes("const CACHE_NAME = 'pag-smart-sheet-pwa-v5.6.0';"));
+  assert.ok(swJs.includes("'./smart_ai_ui.js'"));
+
+  const androidAsset = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/smart_ai_ui.js'), 'utf8');
+  const pwaAssetPath = path.join(rootDir, 'pwa/smart_ai_ui.js');
+  if (fs.existsSync(pwaAssetPath)) {
+    const pwaAsset = fs.readFileSync(pwaAssetPath, 'utf8');
+    assert.equal(pwaAsset, androidAsset, 'pwa/smart_ai_ui.js must stay synced with Android asset');
+  }
+});

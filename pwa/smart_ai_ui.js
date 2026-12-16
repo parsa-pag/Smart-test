@@ -1,0 +1,2533 @@
+/*!
+ * PAG Smart Sheet — Smart AI Assistant Phase 3A UI & Conversation System
+ * Shared across Android WebView, Electron Desktop, and iPhone/Desktop PWA.
+ *
+ * Security invariants:
+ * - Zero untrusted HTML injection (Markdown escapes HTML before formatting).
+ * - Zero inline event handlers containing user or model data.
+ * - Zero raw API keys retained in state, DOM, conversations, memories, or prefs.
+ * - Strict separation between conversation history and explicit consented memory.
+ * - Reuses existing window.SMART_AI and window.SMART_AI_PROVIDERS engines directly.
+ */
+(function (global) {
+  'use strict';
+
+  var PREF_MEMORY_ENABLED = 'memory_enabled_v1';
+  var PREF_INCLUDE_CONTEXT = 'ai_include_context_v1';
+  var PREF_ACTIVE_CONV_ID = 'ai_active_conv_id_v1';
+  var PREF_INTRO_DISMISSED = 'ai_intro_dismissed_v1';
+
+  var PRESET_ORDER = ['openai', 'openrouter', 'groq', 'together', 'deepseek', 'custom'];
+
+  var MEMORY_CATEGORY_LABELS = {
+    study_goal: 'هدف اصلی مطالعه',
+    free_hours: 'ساعات آزاد',
+    schedule_pref: 'ترجیح زمان‌بندی',
+    favorite_subject: 'درس مورد علاقه',
+    subject_priority: 'اولویت درس‌ها',
+    study_method: 'روش مطالعه',
+    time_constraint: 'محدودیت زمانی',
+    short_term_goal: 'هدف کوتاه‌مدت',
+    long_term_goal: 'هدف بلندمدت'
+  };
+
+  var CORS_STATUS_LABELS = {
+    direct_often_supported: 'در بیشتر مرورگرها اتصال مستقیم پشتیبانی می‌شود',
+    proxy_recommended: 'معمولاً به دلیل CORS مرورگر نیازمند پراکسی HTTPS است',
+    depends_on_server: 'بسته به تنظیمات CORS سرور مقصد متفاوت است',
+    not_applicable: 'اتصال امن سمت سیستم‌عامل (بدون محدودیت CORS)'
+  };
+
+  var STARTER_PROMPTS = [
+    {
+      id: 'analyze_week',
+      title: 'تحلیل مطالعه این هفته',
+      prompt: 'با توجه به آمار مطالعه این هفته من، نقاط قوت و بخش‌هایی که نیاز به تمرکز بیشتر دارند را خلاصه کن.'
+    },
+    {
+      id: 'exam_review',
+      title: 'بررسی روند آزمون‌ها',
+      prompt: 'بر اساس تاریخچه آزمون‌هایم، کدام درس‌ها بیشترین افت یا بیشترین پتانسیل رشد را دارند؟'
+    },
+    {
+      id: 'study_plan',
+      title: 'پیشنهاد برنامه مطالعاتی',
+      prompt: 'یک پیشنهاد برنامه مطالعاتی متعادل برای فردا با تمرکز روی درس‌های اولویت‌دار ارائه بده.'
+    },
+    {
+      id: 'focus_tips',
+      title: 'روش مرور سوال‌های سخت',
+      prompt: 'چطور سوال‌های سخت و غلط‌های پرتکرار را با مرور فاصله‌دار بهتر تثبیت کنم؟'
+    }
+  ];
+
+  var DEFAULT_SYSTEM_PROMPT =
+    'تو دستیار آموزشی هوشمند داخل اپلیکیشن PAG Smart Sheet هستی. ' +
+    'همیشه به زبان فارسی روان، دقیق، محترمانه و ساختاریافته پاسخ بده. ' +
+    'فقط از اطلاعات واقعی ارائه‌شده در STUDENT_CONTEXT_JSON استفاده کن و هیچ نمره، ساعت یا تاریخچه‌ای را حدس نزن یا جعل نکن. ' +
+    'تو دسترسی مستقیم به تغییر دیتابیس برنامه نداری؛ فقط تحلیل و پیشنهاد قابل بررسی ارائه بده.';
+
+  /* ==================== PURE HELPERS ==================== */
+  function escapeHtml(text) {
+    return String(text == null ? '' : text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function sanitizeSafeUrl(rawUrl) {
+    var trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+    try {
+      var parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.href;
+      }
+      return '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function renderInlineMarkdown(escapedLine) {
+    var codeTokens = [];
+    var out = escapedLine.replace(/`([^`\n]+)`/g, function (_, code) {
+      var idx = codeTokens.length;
+      codeTokens.push('<code class="sai-inline-code" dir="ltr">' + code + '</code>');
+      return '\u0000IC' + idx + '\u0000';
+    });
+
+    // Safe links [text](url) — URL is already HTML-escaped so unescape &amp; only for protocol check, then re-escape
+    out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (full, label, hrefEscaped) {
+      var rawHref = hrefEscaped.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+      var safeHref = sanitizeSafeUrl(rawHref);
+      if (!safeHref) return label;
+      return '<a class="sai-link" href="' + escapeHtml(safeHref) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+    });
+
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    out = out.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    out = out.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
+
+    out = out.replace(/\u0000IC(\d+)\u0000/g, function (_, i) {
+      return codeTokens[Number(i)] || '';
+    });
+    return out;
+  }
+
+  /**
+   * Safe Markdown renderer: escapes ALL raw HTML first, then converts an allowlisted
+   * subset of Markdown syntax to safe tags. Never executes scripts or embeds raw HTML.
+   */
+  function renderSafeMarkdown(rawText) {
+    var text = String(rawText == null ? '' : rawText).replace(/\r\n?/g, '\n');
+    if (!text) return '';
+
+    var codeBlocks = [];
+    // Extract fenced code blocks before escaping paragraphs so code stays intact
+    var withPlaceholders = text.replace(/```([a-zA-Z0-9_+-]{0,24})[ \t]*\n?([\s\S]*?)```/g, function (_, lang, code) {
+      var safeLang = String(lang || '').replace(/[^a-zA-Z0-9_+-]/g, '');
+      var idx = codeBlocks.length;
+      var trimmedCode = String(code || '').replace(/\n$/, '');
+      var rawEscaped = escapeHtml(trimmedCode);
+      var langLabel = safeLang ? '<span class="sai-code-lang">' + escapeHtml(safeLang) + '</span>' : '<span class="sai-code-lang">code</span>';
+      codeBlocks.push(
+        '<div class="sai-code-block" dir="ltr">' +
+          '<div class="sai-code-head">' +
+            langLabel +
+            '<button type="button" class="sai-code-copy" data-sai-action="copy-code" data-sai-code-idx="' + idx + '" aria-label="کپی کد">کپی کد</button>' +
+          '</div>' +
+          '<pre><code>' + rawEscaped + '</code></pre>' +
+          '<textarea class="sai-sr-data" hidden data-sai-code-raw="' + idx + '">' + rawEscaped + '</textarea>' +
+        '</div>'
+      );
+      return '\n\u0000CB' + idx + '\u0000\n';
+    });
+
+    // Escape remaining text completely
+    var lines = escapeHtml(withPlaceholders).split('\n');
+    var html = [];
+    var inUl = false;
+    var inOl = false;
+    var inBq = false;
+    var paraBuf = [];
+
+    function flushPara() {
+      if (!paraBuf.length) return;
+      html.push('<p class="sai-md-p">' + paraBuf.join('<br>') + '</p>');
+      paraBuf = [];
+    }
+    function closeLists() {
+      if (inUl) { html.push('</ul>'); inUl = false; }
+      if (inOl) { html.push('</ol>'); inOl = false; }
+    }
+    function closeBq() {
+      if (inBq) { html.push('</blockquote>'); inBq = false; }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var trimmed = line.trim();
+
+      var cbMatch = /^\u0000CB(\d+)\u0000$/.exec(trimmed);
+      if (cbMatch) {
+        flushPara(); closeLists(); closeBq();
+        html.push(codeBlocks[Number(cbMatch[1])] || '');
+        continue;
+      }
+      if (!trimmed) {
+        flushPara(); closeLists(); closeBq();
+        continue;
+      }
+      if (/^([-*_]){3,}$/.test(trimmed)) {
+        flushPara(); closeLists(); closeBq();
+        html.push('<hr class="sai-md-hr">');
+        continue;
+      }
+      var hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (hMatch) {
+        flushPara(); closeLists(); closeBq();
+        var level = hMatch[1].length;
+        html.push('<h' + (level + 2 > 6 ? 6 : level + 2) + ' class="sai-md-h sai-md-h' + level + '">' + renderInlineMarkdown(hMatch[2]) + '</h' + (level + 2 > 6 ? 6 : level + 2) + '>');
+        continue;
+      }
+      var bqMatch = /^&gt;\s?(.*)$/.exec(trimmed);
+      if (bqMatch) {
+        flushPara(); closeLists();
+        if (!inBq) { html.push('<blockquote class="sai-md-bq">'); inBq = true; }
+        html.push('<p class="sai-md-p">' + renderInlineMarkdown(bqMatch[1]) + '</p>');
+        continue;
+      } else {
+        closeBq();
+      }
+      var ulMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+      if (ulMatch) {
+        flushPara();
+        if (inOl) { html.push('</ol>'); inOl = false; }
+        if (!inUl) { html.push('<ul class="sai-md-list">'); inUl = true; }
+        html.push('<li>' + renderInlineMarkdown(ulMatch[1]) + '</li>');
+        continue;
+      }
+      var olMatch = /^(\d+|[۰-۹]+)[.)]\s+(.+)$/.exec(trimmed);
+      if (olMatch) {
+        flushPara();
+        if (inUl) { html.push('</ul>'); inUl = false; }
+        if (!inOl) { html.push('<ol class="sai-md-list">'); inOl = true; }
+        html.push('<li>' + renderInlineMarkdown(olMatch[2]) + '</li>');
+        continue;
+      }
+      closeLists();
+      paraBuf.push(renderInlineMarkdown(line));
+    }
+    flushPara(); closeLists(); closeBq();
+    return html.join('');
+  }
+
+  function mapErrorPresentation(code, rawMessage, ctx) {
+    var c = String(code || '').toUpperCase();
+    var platform = (ctx && ctx.platform) || 'pwa';
+    var isPwa = platform === 'pwa';
+
+    switch (c) {
+      case 'NO_PROVIDER':
+      case 'INVALID_PROVIDER':
+        return {
+          title: 'سرویس‌دهنده هوش مصنوعی انتخاب نشده',
+          detail: 'برای شروع گفتگو، یک سرویس‌دهنده API خارجی (مثل OpenAI، OpenRouter، Groq یا سرور سازگار با OpenAI) تنظیم و فعال کن.',
+          tone: 'warn',
+          actionLabel: 'تنظیم سرویس‌دهنده',
+          actionType: 'open-providers'
+        };
+      case 'NO_MODEL':
+      case 'UNSUPPORTED_MODEL':
+        return {
+          title: 'مدل معتبری انتخاب یا پشتیبانی نشده',
+          detail: 'شناسه مدل انتخاب‌شده خالی است یا در این سرویس‌دهنده در دسترس نیست. فهرست مدل‌ها را دریافت کن یا شناسه دقیق مدل را دستی وارد کن.',
+          tone: 'warn',
+          actionLabel: 'انتخاب مدل',
+          actionType: 'open-providers'
+        };
+      case 'KEY_NOT_CONFIGURED':
+        return {
+          title: 'کلید API ثبت نشده است',
+          detail: isPwa
+            ? 'در نسخه وب (PWA)، کلید API فقط در حافظه موقت همین تب نگه داشته می‌شود و پس از رفرش یا بستن صفحه پاک می‌شود. لطفاً کلید را دوباره وارد کن.'
+            : 'برای این سرویس‌دهنده هنوز کلید API ذخیره نشده است. کلید خود را در تنظیمات سرویس‌دهنده وارد کن.',
+          tone: 'warn',
+          actionLabel: 'وارد کردن کلید API',
+          actionType: 'open-providers'
+        };
+      case 'INVALID_API_KEY':
+        return {
+          title: 'کلید API نامعتبر است',
+          detail: 'سرویس‌دهنده این کلید را رد کرد. صحت کلید، انقضا و دسترسی‌های آن را بررسی و مجدداً ذخیره کن.',
+          tone: 'bad',
+          actionLabel: 'بررسی کلید در تنظیمات',
+          actionType: 'open-providers'
+        };
+      case 'FORBIDDEN':
+        return {
+          title: 'دسترسی به این سرویس یا مدل رد شد',
+          detail: 'حساب یا کلید API فعلی مجوز دسترسی به این درخواست یا مدل را ندارد.',
+          tone: 'bad',
+          actionLabel: 'بررسی تنظیمات سرویس‌دهنده',
+          actionType: 'open-providers'
+        };
+      case 'INSUFFICIENT_CREDITS':
+        return {
+          title: 'اعتبار یا سهمیه حساب کافی نیست',
+          detail: 'موجودی حساب در سرویس‌دهنده تمام شده یا سقف مصرف فعال است. حساب سرویس‌دهنده را بررسی کن یا سرویس دیگری را فعال کن.',
+          tone: 'bad',
+          actionLabel: 'تغییر سرویس‌دهنده',
+          actionType: 'open-providers'
+        };
+      case 'RATE_LIMIT':
+        return {
+          title: 'محدودیت تعداد درخواست (Rate Limit)',
+          detail: 'درخواست‌های متوالی به سقف مجاز سرویس‌دهنده رسید. چند ثانیه صبر کن و دوباره تلاش کن.',
+          tone: 'warn',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      case 'PROXY_DISCLOSURE_REQUIRED':
+        return {
+          title: 'نیاز به تأیید ارسال داده به سرور سفارشی',
+          detail: 'در نسخه وب (PWA) قبل از ارسال پیام یا کلید به یک پراکسی یا سرور سفارشی، باید پیام آگاهی امنیتی را در تنظیمات همان سرویس‌دهنده تأیید کنی.',
+          tone: 'warn',
+          actionLabel: 'تأیید در تنظیمات سرویس',
+          actionType: 'open-providers'
+        };
+      case 'CORS_BLOCKED':
+        return {
+          title: 'درخواست توسط CORS مرورگر مسدود شد',
+          detail: 'این سرویس‌دهنده اجازه اتصال مستقیم از مرورگر را نمی‌دهد. می‌توانی از نسخه اندروید/دسکتاپ استفاده کنی یا یک پراکسی HTTPS معتبر تنظیم کنی.',
+          tone: 'bad',
+          actionLabel: 'تنظیمات اتصال',
+          actionType: 'open-providers'
+        };
+      case 'NETWORK_UNAVAILABLE':
+        return {
+          title: isPwa ? 'خطای شبکه یا محدودیت CORS مرورگر' : 'ارتباط با اینترنت یا سرور برقرار نشد',
+          detail: isPwa
+            ? 'ارتباط با سرویس‌دهنده برقرار نشد. اینترنت را بررسی کن؛ اگر از مرورگر استفاده می‌کنی، ممکن است این سرویس‌دهنده CORS مستقیم را مسدود کرده باشد.'
+            : 'اتصال اینترنت یا آدرس سرویس‌دهنده را بررسی کن و دوباره تلاش کن.',
+          tone: 'bad',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      case 'TIMEOUT':
+        return {
+          title: 'زمان انتظار پاسخ به پایان رسید',
+          detail: 'سرور در زمان تعیین‌شده پاسخ نداد. ممکن است شبکه کند باشد یا سرویس‌دهنده شلوغ باشد.',
+          tone: 'warn',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      case 'SERVER_ERROR':
+        return {
+          title: 'سرویس‌دهنده موقتاً در دسترس نیست',
+          detail: 'خطای داخلی از سمت سرویس‌دهنده دریافت شد. کمی بعد دوباره امتحان کن.',
+          tone: 'bad',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      case 'CANCELLED':
+        return {
+          title: 'تولید پاسخ متوقف شد',
+          detail: 'درخواست به دستور شما یا هنگام قطع اتصال متوقف شد. در صورت نیاز می‌توانی دوباره تلاش کنی.',
+          tone: 'neutral',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      case 'UNSUPPORTED_STREAMING':
+        return {
+          title: 'پخش جریانی (Streaming) پشتیبانی نمی‌شود',
+          detail: 'این مدل یا سرور پاسخ جریانی را پشتیبانی نمی‌کند. می‌توانی گزینه Streaming را در تنظیمات سرویس خاموش کنی.',
+          tone: 'warn',
+          actionLabel: 'ویرایش تنظیمات',
+          actionType: 'open-providers'
+        };
+      case 'UNSUPPORTED_FEATURE':
+        return {
+          title: 'این قابلیت توسط سرویس‌دهنده پشتیبانی نمی‌شود',
+          detail: 'دریافت خودکار فهرست مدل‌ها برای این سرویس‌دهنده فعال یا پشتیبانی‌شده نیست. شناسه مدل را به‌صورت دستی وارد کن.',
+          tone: 'warn',
+          actionLabel: 'ورود دستی مدل',
+          actionType: 'dismiss'
+        };
+      case 'SECRET_REJECTED':
+        return {
+          title: 'متن شبیه اطلاعات محرمانه رد شد',
+          detail: 'برای حفظ امنیت شما، کلید API، رمز عبور یا توکن هرگز در گفتگو، عنوان یا حافظه ذخیره نمی‌شود.',
+          tone: 'bad',
+          actionLabel: 'متوجه شدم',
+          actionType: 'dismiss'
+        };
+      case 'CONSENT_REQUIRED':
+        return {
+          title: 'نیاز به تأیید صریح برای ذخیره در حافظه',
+          detail: 'هیچ موردی بدون تأیید مستقیم شما در حافظه دستیار ذخیره نمی‌شود.',
+          tone: 'warn',
+          actionLabel: 'متوجه شدم',
+          actionType: 'dismiss'
+        };
+      case 'HTTPS_REQUIRED':
+      case 'PRIVATE_HOST_BLOCKED':
+      case 'INVALID_ENDPOINT':
+        return {
+          title: 'آدرس Base URL معتبر یا امن نیست',
+          detail: 'فقط آدرس‌های عمومی HTTPS بدون نام کاربری/رمز عبور و بدون پارامتر کوئری مجاز هستند.',
+          tone: 'bad',
+          actionLabel: 'اصلاح آدرس',
+          actionType: 'open-providers'
+        };
+      case 'MALFORMED_RESPONSE':
+      case 'SCHEMA_VALIDATION_FAILED':
+        return {
+          title: 'پاسخ دریافتی ساختار استاندارد نداشت',
+          detail: 'پاسخ برگشتی از سرویس‌دهنده با فرمت استاندارد سازگار نبود یا ناقص دریافت شد.',
+          tone: 'bad',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+      default:
+        return {
+          title: 'انجام درخواست با خطا مواجه شد',
+          detail: rawMessage ? String(rawMessage).slice(0, 260) : 'خطای نامشخص در ارتباط با سرویس‌دهنده رخ داد.',
+          tone: 'bad',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
+    }
+  }
+
+  function formatClockOrDate(ts, faFn) {
+    var num = Number(ts || 0);
+    if (!num || !Number.isFinite(num)) return '';
+    var d = new Date(num);
+    var toFa = typeof faFn === 'function' ? faFn : function (v) { return String(v); };
+    var now = new Date();
+    var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    var hh = String(d.getHours()).padStart(2, '0');
+    var mm = String(d.getMinutes()).padStart(2, '0');
+    if (sameDay) return toFa(hh + ':' + mm);
+    try {
+      return d.toLocaleDateString('fa-IR', { month: 'short', day: 'numeric' });
+    } catch (e) {
+      return toFa((d.getMonth() + 1) + '/' + d.getDate());
+    }
+  }
+
+  function deriveConversationTitle(firstUserText) {
+    var cleaned = String(firstUserText || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return 'گفتگوی جدید';
+    return cleaned.length > 42 ? cleaned.slice(0, 42).trim() + '…' : cleaned;
+  }
+
+  function copyTextToClipboard(text) {
+    var value = String(text == null ? '' : text);
+    if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+      return global.navigator.clipboard.writeText(value).then(function () { return true; }).catch(function () {
+        return legacyCopy(value);
+      });
+    }
+    return Promise.resolve(legacyCopy(value));
+  }
+
+  function legacyCopy(value) {
+    if (typeof document === 'undefined' || !document.body) return false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand && document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* ==================== DECOUPLED STATE CONTROLLER ==================== */
+  function createAiUiController(options) {
+    var opts = options || {};
+    var aiCore = opts.aiCore || null;
+    var providers = opts.providers || null;
+    var onChange = typeof opts.onChange === 'function' ? opts.onChange : function () {};
+    var onStreamDelta = typeof opts.onStreamDelta === 'function' ? opts.onStreamDelta : function () {};
+    var onToast = typeof opts.onToast === 'function' ? opts.onToast : function () {};
+    var makeId = typeof opts.makeId === 'function' ? opts.makeId : function (p) {
+      return p + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    };
+    var nowFn = typeof opts.now === 'function' ? opts.now : function () { return Date.now(); };
+
+    var state = {
+      initialized: false,
+      loading: false,
+      subView: 'chat', // 'chat' | 'providers' | 'memory'
+      historyDrawerOpen: false,
+      searchQuery: '',
+      introDismissed: false,
+      includeContext: true,
+      memoryEnabled: true,
+
+      conversations: [],
+      activeConversationId: '',
+      messages: [],
+      draftText: '',
+
+      // Active streaming state
+      streaming: false,
+      streamRequestId: '',
+      streamConvId: '',
+      streamText: '',
+      streamStartedAt: 0,
+      streamAborted: false,
+      streamHiddenAt: 0,
+      streamInterruptedNotice: '',
+
+      // Providers state (never holds raw API keys!)
+      providerConfigs: [],
+      activeProviderId: '',
+      keyStatuses: {},
+      providerForm: null,
+      providerTestingId: '',
+      providerTestResult: null,
+      providerStatusMsg: null,
+      discoveredModels: [],
+      discoveringModels: false,
+      discoverError: null,
+
+      // Memory state (strictly separate from conversations)
+      memories: [],
+      memoryFilterCategory: '',
+      memoryForm: null,
+      memoryError: null,
+
+      // Transient error banner in chat
+      chatError: null,
+      confirmPending: null,
+      renameConvId: '',
+      renameTitleDraft: ''
+    };
+
+    var activeAbortController = null;
+    var streamFinalizedIds = new Set();
+
+    function emit() {
+      onChange(state);
+    }
+
+    function getPlatform() {
+      if (aiCore && aiCore.platform && typeof aiCore.platform.getPlatform === 'function') {
+        return aiCore.platform.getPlatform();
+      }
+      return 'pwa';
+    }
+
+    function getActiveConfig() {
+      if (!state.activeProviderId) return null;
+      return state.providerConfigs.find(function (c) { return c.id === state.activeProviderId; }) || null;
+    }
+
+    function getActiveKeyStatus() {
+      if (!state.activeProviderId) return { hasKey: false, keyHint: '' };
+      return state.keyStatuses[state.activeProviderId] || { hasKey: false, keyHint: '' };
+    }
+
+    function getFilteredConversations() {
+      var q = String(state.searchQuery || '').trim().toLowerCase();
+      if (!q) return state.conversations.slice();
+      return state.conversations.filter(function (c) {
+        return String(c.title || '').toLowerCase().indexOf(q) >= 0 ||
+          String(c.summary || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+
+    function getFilteredMemories() {
+      var cat = String(state.memoryFilterCategory || '').trim();
+      if (!cat) return state.memories.slice();
+      return state.memories.filter(function (m) { return m.category === cat; });
+    }
+
+    function readPrefValue(rawRes, fallback) {
+      if (!rawRes || !rawRes.found) return fallback;
+      try {
+        var parsed = JSON.parse(rawRes.valueJson);
+        return parsed === undefined ? fallback : parsed;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    async function loadPreferences() {
+      if (!aiCore || !aiCore.preferences) return;
+      try {
+        var memPref = await aiCore.preferences.get(PREF_MEMORY_ENABLED);
+        var ctxPref = await aiCore.preferences.get(PREF_INCLUDE_CONTEXT);
+        var introPref = await aiCore.preferences.get(PREF_INTRO_DISMISSED);
+        var activeConvPref = await aiCore.preferences.get(PREF_ACTIVE_CONV_ID);
+        state.memoryEnabled = readPrefValue(memPref, true) !== false;
+        state.includeContext = readPrefValue(ctxPref, true) !== false;
+        state.introDismissed = readPrefValue(introPref, false) === true;
+        var savedConv = readPrefValue(activeConvPref, '');
+        if (typeof savedConv === 'string' && savedConv) {
+          state.activeConversationId = savedConv;
+        }
+      } catch (e) {}
+    }
+
+    async function refreshProviders() {
+      if (!providers || !providers.configs) return;
+      try {
+        if (typeof providers.configs.syncRegistry === 'function') {
+          await providers.configs.syncRegistry();
+        }
+        var list = await providers.configs.list();
+        var activeId = await providers.configs.getActiveId();
+        var statuses = {};
+        for (var i = 0; i < list.length; i++) {
+          var cfg = list[i];
+          try {
+            var st = await providers.keys.status(cfg.id);
+            statuses[cfg.id] = {
+              hasKey: Boolean(st && st.hasKey),
+              keyHint: st && st.keyHint ? String(st.keyHint) : '',
+              storageLevel: st && st.storageLevel ? String(st.storageLevel) : ''
+            };
+          } catch (e) {
+            statuses[cfg.id] = { hasKey: false, keyHint: '', storageLevel: '' };
+          }
+        }
+        state.providerConfigs = list;
+        state.activeProviderId = activeId || '';
+        state.keyStatuses = statuses;
+      } catch (e) {}
+    }
+
+    async function refreshConversations() {
+      if (!aiCore || !aiCore.conversations) return;
+      try {
+        var res = await aiCore.conversations.list(false);
+        if (res && res.ok && Array.isArray(res.conversations)) {
+          state.conversations = res.conversations;
+          var stillExists = state.activeConversationId && state.conversations.some(function (c) {
+            return c.id === state.activeConversationId;
+          });
+          if (!stillExists) {
+            state.activeConversationId = state.conversations.length ? state.conversations[0].id : '';
+            if (aiCore.preferences) {
+              await aiCore.preferences.set(PREF_ACTIVE_CONV_ID, state.activeConversationId);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    async function loadMessages(conversationId) {
+      if (!conversationId || !aiCore || !aiCore.conversations) {
+        state.messages = [];
+        return;
+      }
+      try {
+        var res = await aiCore.conversations.getMessages(conversationId, 200);
+        if (res && res.ok && Array.isArray(res.messages)) {
+          state.messages = res.messages;
+        } else {
+          state.messages = [];
+        }
+      } catch (e) {
+        state.messages = [];
+      }
+    }
+
+    async function refreshMemories() {
+      if (!aiCore || !aiCore.memory) return;
+      try {
+        var res = typeof aiCore.memory.listAll === 'function'
+          ? await aiCore.memory.listAll('')
+          : await aiCore.memory.list('', false);
+        if (res && res.ok && Array.isArray(res.memories)) {
+          state.memories = res.memories;
+        }
+      } catch (e) {}
+    }
+
+    async function init() {
+      state.loading = true;
+      emit();
+      await loadPreferences();
+      await refreshProviders();
+      await refreshConversations();
+      if (state.activeConversationId) {
+        await loadMessages(state.activeConversationId);
+      } else {
+        state.messages = [];
+      }
+      await refreshMemories();
+      state.loading = false;
+      state.initialized = true;
+      emit();
+    }
+
+    function setSubView(view) {
+      if (view !== 'chat' && view !== 'providers' && view !== 'memory') return;
+      state.subView = view;
+      state.historyDrawerOpen = false;
+      state.providerStatusMsg = null;
+      state.discoverError = null;
+      state.memoryError = null;
+      if (view === 'providers') refreshProviders().then(emit);
+      if (view === 'memory') refreshMemories().then(emit);
+      emit();
+    }
+
+    function setHistoryDrawerOpen(open) {
+      state.historyDrawerOpen = Boolean(open);
+      emit();
+    }
+
+    function setSearchQuery(q) {
+      state.searchQuery = String(q || '');
+      emit();
+    }
+
+    function setDraftText(t) {
+      state.draftText = String(t || '');
+    }
+
+    async function dismissIntro() {
+      state.introDismissed = true;
+      if (aiCore && aiCore.preferences) {
+        await aiCore.preferences.set(PREF_INTRO_DISMISSED, true);
+      }
+      emit();
+    }
+
+    async function setIncludeContext(enabled) {
+      state.includeContext = Boolean(enabled);
+      if (aiCore && aiCore.preferences) {
+        await aiCore.preferences.set(PREF_INCLUDE_CONTEXT, state.includeContext);
+      }
+      emit();
+    }
+
+    async function setMemoryEnabled(enabled) {
+      state.memoryEnabled = Boolean(enabled);
+      if (aiCore && aiCore.preferences) {
+        await aiCore.preferences.set(PREF_MEMORY_ENABLED, state.memoryEnabled);
+      }
+      onToast(state.memoryEnabled ? 'استفاده از حافظه فعال شد' : 'استفاده از حافظه غیرفعال شد', 'ok');
+      emit();
+    }
+
+    async function createConversation(title) {
+      if (!aiCore || !aiCore.conversations) return null;
+      var activeCfg = getActiveConfig();
+      var res = await aiCore.conversations.create({
+        title: title || 'گفتگوی جدید',
+        provider: activeCfg ? activeCfg.id : '',
+        modelId: activeCfg ? activeCfg.model : ''
+      });
+      if (!res || !res.ok) {
+        var info = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        state.chatError = info;
+        onToast(info.title, 'err');
+        emit();
+        return null;
+      }
+      state.conversations.unshift(res.conversation);
+      state.activeConversationId = res.conversation.id;
+      state.messages = [];
+      state.chatError = null;
+      state.historyDrawerOpen = false;
+      state.subView = 'chat';
+      if (aiCore.preferences) {
+        await aiCore.preferences.set(PREF_ACTIVE_CONV_ID, res.conversation.id);
+      }
+      emit();
+      return res.conversation;
+    }
+
+    async function selectConversation(conversationId) {
+      if (!conversationId) return;
+      if (state.streaming && state.streamConvId && state.streamConvId !== conversationId) {
+        cancelStream('switched');
+      }
+      state.activeConversationId = conversationId;
+      state.chatError = null;
+      state.historyDrawerOpen = false;
+      state.subView = 'chat';
+      state.renameConvId = '';
+      if (aiCore && aiCore.preferences) {
+        await aiCore.preferences.set(PREF_ACTIVE_CONV_ID, conversationId);
+      }
+      await loadMessages(conversationId);
+      emit();
+    }
+
+    async function renameConversation(conversationId, newTitle) {
+      if (!aiCore || !aiCore.conversations) return { ok: false };
+      var trimmed = String(newTitle || '').trim();
+      if (!trimmed) {
+        onToast('عنوان گفتگو نمی‌تواند خالی باشد', 'warn');
+        return { ok: false, code: 'INVALID_TITLE' };
+      }
+      var res = await aiCore.conversations.rename(conversationId, trimmed);
+      if (!res || !res.ok) {
+        var errInfo = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        onToast(errInfo.title, 'err');
+        return res;
+      }
+      state.renameConvId = '';
+      state.renameTitleDraft = '';
+      await refreshConversations();
+      onToast('عنوان گفتگو تغییر کرد', 'ok');
+      emit();
+      return res;
+    }
+
+    async function deleteConversation(conversationId) {
+      if (!aiCore || !aiCore.conversations) return { ok: false };
+      if (state.streaming && state.streamConvId === conversationId) {
+        cancelStream('deleted');
+      }
+      var res = await aiCore.conversations.softDelete(conversationId);
+      if (!res || !res.ok) {
+        onToast('حذف گفتگو انجام نشد', 'err');
+        return res;
+      }
+      await refreshConversations();
+      if (state.activeConversationId) {
+        await loadMessages(state.activeConversationId);
+      } else {
+        state.messages = [];
+      }
+      onToast('گفتگو حذف شد', 'ok');
+      emit();
+      return res;
+    }
+
+    function checkReadinessBeforeSend() {
+      var cfg = getActiveConfig();
+      if (!cfg) {
+        return { ok: false, code: 'NO_PROVIDER' };
+      }
+      if (!cfg.enabled) {
+        return { ok: false, code: 'INVALID_PROVIDER' };
+      }
+      if (!cfg.model || !String(cfg.model).trim()) {
+        return { ok: false, code: 'NO_MODEL' };
+      }
+      var ks = getActiveKeyStatus();
+      if (!ks.hasKey) {
+        return { ok: false, code: 'KEY_NOT_CONFIGURED' };
+      }
+      if (getPlatform() === 'pwa' && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
+        return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED' };
+      }
+      return { ok: true, config: cfg };
+    }
+
+    async function persistAssistantOutcome(convId, requestId, cfg, content, metadata) {
+      if (streamFinalizedIds.has(requestId)) return null;
+      streamFinalizedIds.add(requestId);
+      if (!aiCore || !aiCore.conversations) return null;
+      var msgRes = await aiCore.conversations.appendMessage({
+        id: 'aim_' + requestId,
+        conversationId: convId,
+        role: 'assistant',
+        content: String(content || ''),
+        provider: cfg ? cfg.id : '',
+        modelId: cfg ? cfg.model : '',
+        metadata: metadata || {}
+      });
+      if (msgRes && msgRes.ok && msgRes.message) {
+        if (state.activeConversationId === convId) {
+          var already = state.messages.some(function (m) { return m.id === msgRes.message.id; });
+          if (!already) state.messages.push(msgRes.message);
+        }
+        return msgRes.message;
+      }
+      return null;
+    }
+
+    function buildPayloadMessages(convId, uptoMsgIdInclusive) {
+      var out = [];
+      for (var i = 0; i < state.messages.length; i++) {
+        var m = state.messages[i];
+        if (!m || m.conversationId !== convId) continue;
+        if (m.role !== 'user' && m.role !== 'assistant') continue;
+        if (m.metadata && (m.metadata.status === 'failed' || m.metadata.status === 'interrupted')) continue;
+        if (!m.content || !String(m.content).trim()) continue;
+        out.push({ role: m.role, content: String(m.content) });
+        if (uptoMsgIdInclusive && m.id === uptoMsgIdInclusive) break;
+      }
+      return out.slice(-24);
+    }
+
+    async function sendMessage(rawText, optsSend) {
+      var sendOpts = optsSend || {};
+      var text = String(rawText != null ? rawText : state.draftText).trim();
+      if (!text) return { ok: false, code: 'EMPTY_MESSAGE' };
+      if (state.streaming) return { ok: false, code: 'BUSY' };
+
+      if (aiCore && aiCore.security && typeof aiCore.security.containsSecretLikeText === 'function') {
+        if (aiCore.security.containsSecretLikeText(text)) {
+          state.chatError = mapErrorPresentation('SECRET_REJECTED', '', { platform: getPlatform() });
+          onToast(state.chatError.title, 'err');
+          emit();
+          return { ok: false, code: 'SECRET_REJECTED' };
+        }
+      }
+
+      var ready = checkReadinessBeforeSend();
+      if (!ready.ok) {
+        state.chatError = mapErrorPresentation(ready.code, '', { platform: getPlatform() });
+        emit();
+        return { ok: false, code: ready.code };
+      }
+      var cfg = ready.config;
+
+      // Ensure a conversation exists
+      var convId = state.activeConversationId;
+      if (!convId || !state.conversations.some(function (c) { return c.id === convId; })) {
+        var created = await createConversation(deriveConversationTitle(text));
+        if (!created) return { ok: false, code: 'STORAGE_ERROR' };
+        convId = created.id;
+      } else if (state.messages.length === 0) {
+        var currConv = state.conversations.find(function (c) { return c.id === convId; });
+        if (currConv && currConv.title === 'گفتگوی جدید') {
+          await aiCore.conversations.rename(convId, deriveConversationTitle(text));
+          await refreshConversations();
+        }
+      }
+
+      state.chatError = null;
+      state.streamInterruptedNotice = '';
+
+      // Save user message (skip duplicate append when retrying an existing user message)
+      var userMsgId = sendOpts.existingUserMsgId || '';
+      if (!userMsgId) {
+        var userAppend = await aiCore.conversations.appendMessage({
+          conversationId: convId,
+          role: 'user',
+          content: text,
+          provider: cfg.id,
+          modelId: cfg.model,
+          metadata: { status: 'sent' }
+        });
+        if (!userAppend || !userAppend.ok) {
+          var errInfo = mapErrorPresentation(userAppend && userAppend.code, userAppend && userAppend.error, { platform: getPlatform() });
+          state.chatError = errInfo;
+          emit();
+          return userAppend || { ok: false, code: 'STORAGE_ERROR' };
+        }
+        state.messages.push(userAppend.message);
+        userMsgId = userAppend.message.id;
+        state.draftText = '';
+        await refreshConversations();
+      }
+
+      var requestId = makeId('req');
+      var abortController = typeof AbortController === 'function' ? new AbortController() : null;
+      activeAbortController = abortController;
+
+      state.streaming = true;
+      state.streamRequestId = requestId;
+      state.streamConvId = convId;
+      state.streamText = '';
+      state.streamStartedAt = nowFn();
+      state.streamAborted = false;
+      state.streamHiddenAt = 0;
+      emit();
+
+      var payloadMessages = buildPayloadMessages(convId, userMsgId);
+      if (!payloadMessages.length) {
+        payloadMessages = [{ role: 'user', content: text }];
+      }
+
+      var res;
+      try {
+        res = await providers.sendChatCompletion({
+          requestId: requestId,
+          providerId: cfg.id,
+          model: cfg.model,
+          systemPrompt: DEFAULT_SYSTEM_PROMPT,
+          messages: payloadMessages,
+          includeContext: state.includeContext,
+          contextOptions: {
+            includeMemories: state.memoryEnabled,
+            redactPii: true,
+            maxChars: 6000
+          },
+          stream: cfg.supportsStreaming !== false,
+          onDelta: function (delta, fullText) {
+            if (state.streamRequestId !== requestId || state.streamAborted) return;
+            state.streamText = String(fullText != null ? fullText : (state.streamText + (delta || '')));
+            onStreamDelta(state.streamText, requestId);
+          },
+          signal: abortController ? abortController.signal : undefined
+        });
+      } catch (err) {
+        res = { ok: false, code: state.streamAborted ? 'CANCELLED' : 'NETWORK_UNAVAILABLE', error: err && err.message };
+      }
+
+      var wasAborted = state.streamAborted;
+      var partialSnapshot = state.streamText;
+      var wasBackgrounded = state.streamHiddenAt > 0;
+      activeAbortController = null;
+      state.streaming = false;
+      state.streamRequestId = '';
+      state.streamConvId = '';
+      state.streamText = '';
+      state.streamAborted = false;
+      state.streamHiddenAt = 0;
+
+      if (res && res.ok && !wasAborted) {
+        var finalText = String(res.assistantText || res.rawText || partialSnapshot || '').trim();
+        if (!finalText) finalText = 'پاسخی از مدل دریافت نشد.';
+        await persistAssistantOutcome(convId, requestId, cfg, finalText, {
+          status: 'complete',
+          model: res.model || cfg.model,
+          latencyMs: res.latencyMs || 0,
+          streamed: Boolean(res.streamed),
+          fellBackFromStream: Boolean(res.fellBackFromStream),
+          usage: res.usage || null,
+          finishReason: res.finishReason || ''
+        });
+        await refreshConversations();
+        emit();
+        return { ok: true, requestId: requestId, text: finalText };
+      }
+
+      var errCode = wasAborted ? 'CANCELLED' : ((res && res.code) || 'NETWORK_UNAVAILABLE');
+      var errMsg = (res && res.error) || '';
+      var mapped = mapErrorPresentation(errCode, errMsg, { platform: getPlatform() });
+      var savedPartial = partialSnapshot && partialSnapshot.trim() ? partialSnapshot : '';
+      await persistAssistantOutcome(
+        convId,
+        requestId,
+        cfg,
+        savedPartial || '',
+        {
+          status: savedPartial || wasAborted ? 'interrupted' : 'failed',
+          errorCode: errCode,
+          errorTitle: mapped.title,
+          errorDetail: mapped.detail,
+          backgroundInterrupted: wasBackgrounded,
+          retryText: text,
+          retryUserMsgId: userMsgId
+        }
+      );
+      if (wasBackgrounded && !wasAborted) {
+        state.streamInterruptedNotice = 'هنگام رفتن برنامه به پس‌زمینه ارتباط قطع شد. می‌توانی دوباره تلاش کنی.';
+      }
+      if (!wasAborted) {
+        state.chatError = mapped;
+      }
+      await refreshConversations();
+      emit();
+      return { ok: false, code: errCode, error: mapped.detail };
+    }
+
+    function cancelStream(reason) {
+      if (!state.streaming) return false;
+      state.streamAborted = true;
+      var rid = state.streamRequestId;
+      if (providers && typeof providers.cancelRequest === 'function' && rid) {
+        try { providers.cancelRequest(rid); } catch (e) {}
+      }
+      if (activeAbortController) {
+        try { activeAbortController.abort(); } catch (e) {}
+      }
+      if (reason === 'user') {
+        onToast('تولید پاسخ متوقف شد', 'warn');
+      }
+      return true;
+    }
+
+    async function retryMessage(failedMsgId) {
+      if (state.streaming) return { ok: false, code: 'BUSY' };
+      var msg = state.messages.find(function (m) { return m.id === failedMsgId; });
+      if (!msg || !msg.metadata) return { ok: false, code: 'NOT_FOUND' };
+      var retryText = msg.metadata.retryText || '';
+      var retryUserMsgId = msg.metadata.retryUserMsgId || '';
+      if (!retryText) {
+        // Fallback: find the preceding user message
+        var idx = state.messages.indexOf(msg);
+        for (var i = idx - 1; i >= 0; i--) {
+          if (state.messages[i].role === 'user') {
+            retryText = state.messages[i].content;
+            retryUserMsgId = state.messages[i].id;
+            break;
+          }
+        }
+      }
+      if (!retryText) return { ok: false, code: 'NOT_FOUND' };
+      return sendMessage(retryText, { existingUserMsgId: retryUserMsgId || undefined });
+    }
+
+    function onAppHidden() {
+      if (state.streaming) {
+        state.streamHiddenAt = nowFn();
+      }
+    }
+
+    function onAppResume() {
+      if (state.streaming && state.streamHiddenAt > 0) {
+        state.streamInterruptedNotice = 'برنامه در پس‌زمینه بود؛ در حال بررسی ادامه پاسخ…';
+        emit();
+      }
+      refreshProviders().then(emit);
+    }
+
+    /* -------- PROVIDER SETTINGS ACTIONS -------- */
+    function openProviderForm(existingIdOrPreset) {
+      var presets = (providers && providers.presets) || {};
+      var existing = existingIdOrPreset
+        ? state.providerConfigs.find(function (c) { return c.id === existingIdOrPreset; })
+        : null;
+      if (existing) {
+        var extra = existing.extraHeaders || {};
+        state.providerForm = {
+          mode: 'edit',
+          id: existing.id,
+          preset: existing.preset || 'custom',
+          label: existing.label || '',
+          baseUrl: existing.baseUrl || '',
+          model: existing.model || '',
+          supportsStreaming: existing.supportsStreaming !== false,
+          supportsModelDiscovery: existing.supportsModelDiscovery !== false,
+          supportsJsonMode: existing.supportsJsonMode !== false,
+          proxyDisclosureAccepted: Boolean(existing.proxyDisclosureAccepted),
+          httpReferer: extra['HTTP-Referer'] || '',
+          xTitle: extra['X-Title'] || '',
+          openaiOrg: extra['OpenAI-Organization'] || '',
+          openaiProject: extra['OpenAI-Project'] || '',
+          enabled: existing.enabled !== false,
+          apiKeyInput: ''
+        };
+      } else {
+        var presetKey = presets[existingIdOrPreset] ? existingIdOrPreset : 'openai';
+        var preset = presets[presetKey] || {};
+        state.providerForm = {
+          mode: 'create',
+          id: presetKey === 'custom' ? 'custom' : presetKey,
+          preset: presetKey,
+          label: preset.label || presetKey,
+          baseUrl: preset.baseUrl || '',
+          model: '',
+          supportsStreaming: preset.supportsStreaming !== false,
+          supportsModelDiscovery: preset.supportsModelDiscovery !== false,
+          supportsJsonMode: preset.supportsJsonMode !== false,
+          proxyDisclosureAccepted: false,
+          httpReferer: (preset.extraHeaders && preset.extraHeaders['HTTP-Referer']) || '',
+          xTitle: (preset.extraHeaders && preset.extraHeaders['X-Title']) || '',
+          openaiOrg: '',
+          openaiProject: '',
+          enabled: true,
+          apiKeyInput: ''
+        };
+      }
+      state.discoveredModels = [];
+      state.discoverError = null;
+      state.providerStatusMsg = null;
+      state.providerTestResult = null;
+      emit();
+    }
+
+    function changeProviderPreset(presetKey) {
+      if (!state.providerForm) return;
+      var presets = (providers && providers.presets) || {};
+      var p = presets[presetKey] || presets.custom || {};
+      var changedPreset = state.providerForm.preset !== presetKey;
+      state.providerForm.preset = presetKey;
+      if (state.providerForm.mode === 'create') {
+        state.providerForm.id = presetKey;
+      }
+      state.providerForm.label = p.label || presetKey;
+      state.providerForm.baseUrl = p.baseUrl || '';
+      if (changedPreset) {
+        // Never assume models are interchangeable between providers
+        state.providerForm.model = '';
+        state.discoveredModels = [];
+        state.discoverError = null;
+      }
+      state.providerForm.supportsStreaming = p.supportsStreaming !== false;
+      state.providerForm.supportsModelDiscovery = p.supportsModelDiscovery !== false;
+      state.providerForm.supportsJsonMode = p.supportsJsonMode !== false;
+      state.providerForm.proxyDisclosureAccepted = presetKey === 'custom' ? state.providerForm.proxyDisclosureAccepted : false;
+      emit();
+    }
+
+    function closeProviderForm() {
+      if (state.providerForm) state.providerForm.apiKeyInput = '';
+      state.providerForm = null;
+      state.discoveredModels = [];
+      state.discoverError = null;
+      emit();
+    }
+
+    async function saveProviderForm(formPatch, rawKeyInput) {
+      if (!providers || !providers.configs) return { ok: false };
+      var f = Object.assign({}, state.providerForm || {}, formPatch || {});
+      var extraHeaders = {};
+      if (f.httpReferer && String(f.httpReferer).trim()) extraHeaders['HTTP-Referer'] = String(f.httpReferer).trim();
+      if (f.xTitle && String(f.xTitle).trim()) extraHeaders['X-Title'] = String(f.xTitle).trim();
+      if (f.openaiOrg && String(f.openaiOrg).trim()) extraHeaders['OpenAI-Organization'] = String(f.openaiOrg).trim();
+      if (f.openaiProject && String(f.openaiProject).trim()) extraHeaders['OpenAI-Project'] = String(f.openaiProject).trim();
+
+      var presetKey = f.preset || 'custom';
+      var presetObj = (providers && providers.presets && providers.presets[presetKey]) || {};
+      var cfgPayload = {
+        id: String(f.id || presetKey || '').trim().toLowerCase(),
+        preset: presetKey,
+        label: String(f.label || '').trim(),
+        baseUrl: String(f.baseUrl || '').trim(),
+        model: String(f.model || '').trim(),
+        supportsStreaming: f.supportsStreaming !== undefined ? Boolean(f.supportsStreaming) : presetObj.supportsStreaming !== false,
+        supportsModelDiscovery: f.supportsModelDiscovery !== undefined ? Boolean(f.supportsModelDiscovery) : presetObj.supportsModelDiscovery !== false,
+        supportsJsonMode: f.supportsJsonMode !== undefined ? Boolean(f.supportsJsonMode) : presetObj.supportsJsonMode !== false,
+        proxyDisclosureAccepted: Boolean(f.proxyDisclosureAccepted),
+        extraHeaders: extraHeaders,
+        enabled: f.enabled !== false
+      };
+
+      var saveRes = await providers.configs.save(cfgPayload);
+      if (!saveRes || !saveRes.ok) {
+        var info = mapErrorPresentation(saveRes && saveRes.code, saveRes && saveRes.error, { platform: getPlatform() });
+        state.providerStatusMsg = { tone: 'bad', text: info.title + ' — ' + info.detail };
+        emit();
+        return saveRes;
+      }
+
+      // Save API key separately via secure key manager; NEVER store in config or state
+      var keyToSave = String(rawKeyInput != null ? rawKeyInput : '').trim();
+      if (state.providerForm) state.providerForm.apiKeyInput = '';
+      if (keyToSave) {
+        var keyRes = await providers.keys.set(saveRes.config.id, keyToSave);
+        if (!keyRes || !keyRes.ok) {
+          state.providerStatusMsg = {
+            tone: 'warn',
+            text: 'تنظیمات سرویس ذخیره شد، اما ذخیره کلید API ناموفق بود (' + (keyRes && keyRes.code || 'KEY_ERROR') + ').'
+          };
+          await refreshProviders();
+          emit();
+          return keyRes;
+        }
+      }
+
+      // Make first configured provider active automatically
+      if (!state.activeProviderId) {
+        await providers.configs.setActive(saveRes.config.id);
+      }
+
+      await refreshProviders();
+      state.providerForm = null;
+      state.providerStatusMsg = { tone: 'ok', text: 'تنظیمات سرویس‌دهنده با موفقیت ذخیره شد.' };
+      onToast('سرویس‌دهنده ذخیره شد', 'ok');
+      emit();
+      return { ok: true, config: saveRes.config };
+    }
+
+    async function saveProviderKeyOnly(providerId, rawKey) {
+      if (!providers || !providers.keys) return { ok: false };
+      var key = String(rawKey || '').trim();
+      if (!key) {
+        state.providerStatusMsg = { tone: 'warn', text: 'ابتدا کلید API را وارد کن.' };
+        emit();
+        return { ok: false, code: 'EMPTY_KEY' };
+      }
+      var res = await providers.keys.set(providerId, key);
+      if (!res || !res.ok) {
+        state.providerStatusMsg = { tone: 'bad', text: 'کلید API نامعتبر است یا ذخیره نشد (' + (res && res.code || 'ERROR') + ').' };
+        emit();
+        return res;
+      }
+      await refreshProviders();
+      state.providerStatusMsg = { tone: 'ok', text: 'کلید API با امنیت ذخیره شد.' };
+      onToast('کلید API ثبت شد', 'ok');
+      emit();
+      return { ok: true, keyHint: res.keyHint || '' };
+    }
+
+    async function removeProviderKey(providerId) {
+      if (!providers || !providers.keys) return { ok: false };
+      var res = await providers.keys.remove(providerId);
+      await refreshProviders();
+      state.providerStatusMsg = { tone: 'ok', text: 'کلید API این سرویس‌دهنده حذف شد.' };
+      onToast('کلید API حذف شد', 'ok');
+      emit();
+      return res;
+    }
+
+    async function removeProviderConfig(providerId) {
+      if (!providers || !providers.configs) return { ok: false };
+      await providers.keys.remove(providerId);
+      var res = await providers.configs.remove(providerId);
+      await refreshProviders();
+      state.providerStatusMsg = { tone: 'ok', text: 'سرویس‌دهنده و کلید مربوطه حذف شدند.' };
+      onToast('سرویس‌دهنده حذف شد', 'ok');
+      emit();
+      return res;
+    }
+
+    async function setActiveProvider(providerId) {
+      if (!providers || !providers.configs) return { ok: false };
+      var res = await providers.configs.setActive(providerId);
+      if (res && res.ok) {
+        await refreshProviders();
+        state.chatError = null;
+        onToast('سرویس‌دهنده فعال تغییر کرد', 'ok');
+        emit();
+      }
+      return res;
+    }
+
+    async function testProviderConnection(providerId) {
+      if (!providers || typeof providers.testConnection !== 'function') return { ok: false };
+      state.providerTestingId = providerId;
+      state.providerTestResult = null;
+      emit();
+      var res = await providers.testConnection(providerId);
+      state.providerTestingId = '';
+      if (res && res.ok) {
+        state.providerTestResult = {
+          providerId: providerId,
+          ok: true,
+          latencyMs: res.latencyMs || 0,
+          method: res.method || '',
+          modelCount: res.modelCount || 0,
+          title: 'اتصال برقرار شد'
+        };
+        onToast('اتصال موفق بود', 'ok');
+      } else {
+        var mapped = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        state.providerTestResult = {
+          providerId: providerId,
+          ok: false,
+          code: res && res.code,
+          title: mapped.title,
+          detail: mapped.detail
+        };
+        onToast(mapped.title, 'err');
+      }
+      emit();
+      return res;
+    }
+
+    async function discoverModelsFor(providerId) {
+      if (!providers || typeof providers.discoverModels !== 'function') return { ok: false, models: [] };
+      state.discoveringModels = true;
+      state.discoverError = null;
+      state.discoveredModels = [];
+      emit();
+      var res = await providers.discoverModels(providerId);
+      state.discoveringModels = false;
+      if (res && res.ok && Array.isArray(res.models)) {
+        state.discoveredModels = res.models;
+        if (!res.models.length) {
+          state.discoverError = {
+            title: 'فهرست مدل‌ها خالی برگشت',
+            detail: 'سرویس‌دهنده مدلی برنگرداند؛ می‌توانی شناسه دقیق مدل را به‌صورت دستی وارد کنی.'
+          };
+        }
+      } else {
+        var mapped = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        state.discoverError = { title: mapped.title, detail: mapped.detail };
+      }
+      emit();
+      return res;
+    }
+
+    async function selectModel(providerId, modelId) {
+      if (!providers || !providers.configs) return { ok: false };
+      var res = await providers.configs.selectModel(providerId, modelId);
+      if (res && res.ok) {
+        await refreshProviders();
+        if (state.providerForm && state.providerForm.id === providerId) {
+          state.providerForm.model = modelId;
+        }
+        onToast('مدل انتخاب شد', 'ok');
+        emit();
+      } else {
+        var mapped = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        onToast(mapped.title, 'err');
+      }
+      return res;
+    }
+
+    /* -------- MEMORY MANAGEMENT ACTIONS (SEPARATE FROM CONVERSATIONS) -------- */
+    function openMemoryForm(existingId) {
+      var existing = existingId
+        ? state.memories.find(function (m) { return m.id === existingId; })
+        : null;
+      if (existing) {
+        state.memoryForm = {
+          mode: 'edit',
+          id: existing.id,
+          category: existing.category || 'study_goal',
+          memoryKey: existing.memoryKey || '',
+          content: existing.content || '',
+          isActive: existing.isActive !== false,
+          consentGranted: true
+        };
+      } else {
+        state.memoryForm = {
+          mode: 'create',
+          id: '',
+          category: 'study_goal',
+          memoryKey: '',
+          content: '',
+          isActive: true,
+          consentGranted: false
+        };
+      }
+      state.memoryError = null;
+      emit();
+    }
+
+    function closeMemoryForm() {
+      state.memoryForm = null;
+      state.memoryError = null;
+      emit();
+    }
+
+    async function saveMemoryForm(patch) {
+      if (!aiCore || !aiCore.memory) return { ok: false };
+      var f = Object.assign({}, state.memoryForm || {}, patch || {});
+      if (f.consentGranted !== true) {
+        var consentInfo = mapErrorPresentation('CONSENT_REQUIRED', '', { platform: getPlatform() });
+        state.memoryError = consentInfo;
+        emit();
+        return { ok: false, code: 'CONSENT_REQUIRED' };
+      }
+      var content = String(f.content || '').trim();
+      if (!content) {
+        state.memoryError = { title: 'متن حافظه خالی است', detail: 'توضیح کوتاهی درباره هدف یا ترجیح مطالعه بنویس.' };
+        emit();
+        return { ok: false, code: 'INVALID_CONTENT' };
+      }
+      var res = f.mode === 'edit' && f.id
+        ? await aiCore.memory.update(f.id, {
+            category: f.category,
+            memoryKey: String(f.memoryKey || '').trim(),
+            content: content,
+            isActive: f.isActive !== false
+          })
+        : await aiCore.memory.save({
+            category: f.category,
+            memoryKey: String(f.memoryKey || '').trim(),
+            content: content,
+            isActive: f.isActive !== false,
+            consentGranted: true,
+            source: 'user'
+          });
+
+      if (!res || !res.ok) {
+        var mapped = mapErrorPresentation(res && res.code, res && res.error, { platform: getPlatform() });
+        state.memoryError = mapped;
+        emit();
+        return res;
+      }
+      state.memoryForm = null;
+      state.memoryError = null;
+      await refreshMemories();
+      onToast('مورد حافظه ذخیره شد', 'ok');
+      emit();
+      return res;
+    }
+
+    async function toggleMemoryItemActive(id) {
+      if (!aiCore || !aiCore.memory) return { ok: false };
+      var item = state.memories.find(function (m) { return m.id === id; });
+      if (!item) return { ok: false, code: 'NOT_FOUND' };
+      var res = await aiCore.memory.update(id, {
+        category: item.category,
+        memoryKey: item.memoryKey || '',
+        content: item.content,
+        isActive: !item.isActive
+      });
+      await refreshMemories();
+      emit();
+      return res;
+    }
+
+    async function deleteMemoryItem(id) {
+      if (!aiCore || !aiCore.memory) return { ok: false };
+      var res = await aiCore.memory.remove(id);
+      if (res && res.ok) {
+        await refreshMemories();
+        onToast('مورد حافظه حذف شد', 'ok');
+        emit();
+      }
+      return res;
+    }
+
+    async function clearAllMemories() {
+      if (!aiCore || !aiCore.memory) return { ok: false };
+      var list = state.memories.slice();
+      for (var i = 0; i < list.length; i++) {
+        await aiCore.memory.remove(list[i].id);
+      }
+      await refreshMemories();
+      onToast('تمام حافظه‌های ذخیره‌شده پاک شدند', 'ok');
+      emit();
+      return { ok: true, deletedCount: list.length };
+    }
+
+    function setMemoryFilter(cat) {
+      state.memoryFilterCategory = String(cat || '');
+      emit();
+    }
+
+    return {
+      state: state,
+      init: init,
+      getPlatform: getPlatform,
+      getActiveConfig: getActiveConfig,
+      getActiveKeyStatus: getActiveKeyStatus,
+      getFilteredConversations: getFilteredConversations,
+      getFilteredMemories: getFilteredMemories,
+      checkReadinessBeforeSend: checkReadinessBeforeSend,
+      setSubView: setSubView,
+      setHistoryDrawerOpen: setHistoryDrawerOpen,
+      setSearchQuery: setSearchQuery,
+      setDraftText: setDraftText,
+      dismissIntro: dismissIntro,
+      setIncludeContext: setIncludeContext,
+      setMemoryEnabled: setMemoryEnabled,
+      refreshProviders: refreshProviders,
+      refreshConversations: refreshConversations,
+      refreshMemories: refreshMemories,
+      createConversation: createConversation,
+      selectConversation: selectConversation,
+      renameConversation: renameConversation,
+      deleteConversation: deleteConversation,
+      sendMessage: sendMessage,
+      cancelStream: cancelStream,
+      retryMessage: retryMessage,
+      onAppHidden: onAppHidden,
+      onAppResume: onAppResume,
+      openProviderForm: openProviderForm,
+      changeProviderPreset: changeProviderPreset,
+      closeProviderForm: closeProviderForm,
+      saveProviderForm: saveProviderForm,
+      saveProviderKeyOnly: saveProviderKeyOnly,
+      removeProviderKey: removeProviderKey,
+      removeProviderConfig: removeProviderConfig,
+      setActiveProvider: setActiveProvider,
+      testProviderConnection: testProviderConnection,
+      discoverModelsFor: discoverModelsFor,
+      selectModel: selectModel,
+      openMemoryForm: openMemoryForm,
+      closeMemoryForm: closeMemoryForm,
+      saveMemoryForm: saveMemoryForm,
+      toggleMemoryItemActive: toggleMemoryItemActive,
+      deleteMemoryItem: deleteMemoryItem,
+      clearAllMemories: clearAllMemories,
+      setMemoryFilter: setMemoryFilter
+    };
+  }
+
+  /* ==================== SCOPED THEME-AWARE CSS ==================== */
+  var AI_UI_CSS = [
+    '.sai-shell{display:flex;flex-direction:column;height:calc(100dvh - var(--top-h,60px) - var(--nav-h,64px) - env(safe-area-inset-bottom,0px) - 20px);min-height:430px;max-width:1120px;margin:0 auto;color:var(--text);font-family:var(--font-main);direction:rtl;}',
+    '.sai-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0 10px;border-bottom:1px solid var(--border-soft);flex-shrink:0;flex-wrap:wrap;}',
+    '.sai-topbar-right,.sai-topbar-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
+    '.sai-title{font-size:15.5px;font-weight:900;display:flex;align-items:center;gap:7px;line-height:1.25;}',
+    '.sai-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);white-space:nowrap;}',
+    '.sai-badge.ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
+    '.sai-badge.warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
+    '.sai-badge.bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
+    '.sai-seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--border-soft);border-radius:var(--radius-sm-eff,12px);padding:3px;gap:2px;}',
+    '.sai-seg-btn{min-height:36px;padding:0 11px;border:0;border-radius:calc(var(--radius-sm-eff,12px) - 3px);background:transparent;color:var(--text-2);font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s;}',
+    '.sai-seg-btn.active{background:var(--surface-elevated,var(--surface));color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08);}',
+    '.sai-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:16px;font-family:inherit;transition:background .15s;}',
+    '.sai-icon-btn:hover{background:var(--surface-2);}',
+    '.sai-btn{min-height:42px;padding:0 14px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:opacity .15s,background .15s;}',
+    '.sai-btn:disabled{opacity:.5;cursor:not-allowed;}',
+    '.sai-btn-primary{background:var(--accent-bg,var(--accent));color:var(--accent-text);border-color:transparent;}',
+    '.sai-btn-danger{background:var(--bad-soft);color:var(--bad-text);border-color:var(--bad);}',
+    '.sai-btn-soft{background:var(--surface-2);color:var(--text);border-color:var(--border-soft);}',
+    '.sai-btn-sm{min-height:36px;padding:0 10px;font-size:11.5px;}',
+    '.sai-workspace{display:flex;flex:1;min-height:0;gap:12px;padding-top:10px;position:relative;}',
+    '.sai-sidebar{width:270px;flex-shrink:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);overflow:hidden;}',
+    '.sai-sidebar-head{padding:10px;border-bottom:1px solid var(--border-soft);display:flex;flex-direction:column;gap:8px;}',
+    '.sai-sidebar-list{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:4px;}',
+    '.sai-conv-item{display:flex;align-items:center;gap:6px;padding:8px;border-radius:var(--radius-sm-eff,12px);border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s;}',
+    '.sai-conv-item:hover{background:var(--surface-2);}',
+    '.sai-conv-item.active{background:var(--accent-soft);border-color:var(--accent);}',
+    '.sai-conv-main{flex:1;min-width:0;text-align:right;background:transparent;border:0;color:inherit;font-family:inherit;cursor:pointer;padding:2px 0;}',
+    '.sai-conv-title{font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);}',
+    '.sai-conv-meta{font-size:10.5px;color:var(--text-3);margin-top:2px;}',
+    '.sai-conv-actions{display:flex;gap:2px;flex-shrink:0;}',
+    '.sai-mini-act{min-width:34px;min-height:34px;border:0;background:transparent;color:var(--text-2);border-radius:8px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;justify-content:center;}',
+    '.sai-mini-act:hover{background:var(--surface-2);color:var(--text);}',
+    '.sai-chat-pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);overflow:hidden;}',
+    '.sai-chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--border-soft);background:var(--surface-bar,var(--surface));flex-shrink:0;flex-wrap:wrap;}',
+    '.sai-messages{flex:1;min-height:0;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth;}',
+    '.sai-msg{display:flex;flex-direction:column;gap:5px;max-width:90%;}',
+    '.sai-msg.user{align-self:flex-start;}',
+    '.sai-msg.assistant{align-self:stretch;max-width:100%;}',
+    '.sai-bubble{padding:11px 14px;border-radius:var(--radius-md-eff,16px);line-height:1.8;font-size:13.5px;word-wrap:break-word;overflow-wrap:anywhere;border:1px solid var(--border-soft);}',
+    '.sai-msg.user .sai-bubble{background:var(--accent-soft);border-color:var(--accent);color:var(--text);white-space:pre-wrap;}',
+    '.sai-msg.assistant .sai-bubble{background:var(--surface-2);color:var(--text);}',
+    '.sai-msg.failed .sai-bubble,.sai-msg.interrupted .sai-bubble{border-color:var(--warn);background:var(--warn-soft);color:var(--text);}',
+    '.sai-msg-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-3);padding:0 4px;flex-wrap:wrap;}',
+    '.sai-msg-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}',
+    '.sai-md-p{margin:0 0 8px;}',
+    '.sai-md-p:last-child{margin-bottom:0;}',
+    '.sai-md-h{margin:10px 0 6px;font-weight:900;line-height:1.45;}',
+    '.sai-md-h1{font-size:16px;}',
+    '.sai-md-h2{font-size:15px;}',
+    '.sai-md-h3,.sai-md-h4{font-size:14px;}',
+    '.sai-md-list{margin:4px 0 10px;padding-inline-start:20px;line-height:1.8;}',
+    '.sai-md-bq{margin:8px 0;padding:6px 12px;border-inline-start:3px solid var(--accent);background:var(--surface);border-radius:6px;color:var(--text-2);}',
+    '.sai-md-hr{border:0;border-top:1px solid var(--border);margin:10px 0;}',
+    '.sai-inline-code{display:inline-block;padding:1px 5px;border-radius:6px;background:var(--surface);border:1px solid var(--border-soft);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;}',
+    '.sai-code-block{margin:8px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg-solid,var(--surface));text-align:left;}',
+    '.sai-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:var(--surface-2);border-bottom:1px solid var(--border-soft);font-size:11px;color:var(--text-2);}',
+    '.sai-code-lang{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:700;}',
+    '.sai-code-copy{border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:var(--font-main);font-size:11px;font-weight:700;padding:3px 9px;border-radius:7px;cursor:pointer;min-height:28px;}',
+    '.sai-code-block pre{margin:0;padding:10px 12px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.65;color:var(--text);}',
+    '.sai-link{color:var(--accent);text-decoration:underline;word-break:break-all;}',
+    '.sai-composer{border-top:1px solid var(--border-soft);padding:10px;background:var(--surface-bar,var(--surface));display:flex;flex-direction:column;gap:8px;flex-shrink:0;}',
+    '.sai-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-2);}',
+    '.sai-composer-row{display:flex;align-items:flex-end;gap:8px;}',
+    '.sai-textarea{flex:1;min-height:46px;max-height:140px;resize:none;padding:11px 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:13.5px;line-height:1.6;}',
+    '.sai-input,.sai-select{width:100%;min-height:44px;padding:8px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;}',
+    '.sai-field{display:flex;flex-direction:column;gap:5px;}',
+    '.sai-label{font-size:12px;font-weight:800;color:var(--text-2);}',
+    '.sai-check{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;line-height:1.65;color:var(--text);cursor:pointer;padding:6px 0;}',
+    '.sai-check input{width:18px;height:18px;margin-top:3px;flex-shrink:0;accent-color:var(--accent);}',
+    '.sai-banner{padding:11px 13px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-2);font-size:12.5px;line-height:1.75;display:flex;flex-direction:column;gap:6px;}',
+    '.sai-banner.ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
+    '.sai-banner.warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
+    '.sai-banner.bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
+    '.sai-welcome{margin:auto;max-width:580px;width:100%;display:flex;flex-direction:column;gap:14px;padding:10px 4px;}',
+    '.sai-welcome-card{padding:18px;border:1px solid var(--border-soft);border-radius:var(--radius-lg-eff,20px);background:var(--surface-2);display:flex;flex-direction:column;gap:10px;}',
+    '.sai-prompts{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;}',
+    '.sai-prompt-card{text-align:right;padding:11px 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-height:48px;transition:border-color .15s,background .15s;}',
+    '.sai-prompt-card:hover{border-color:var(--accent);background:var(--accent-soft);}',
+    '.sai-scroll-pane{flex:1;min-height:0;overflow-y:auto;padding-top:10px;display:flex;flex-direction:column;gap:12px;}',
+    '.sai-card{background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);padding:14px;display:flex;flex-direction:column;gap:10px;}',
+    '.sai-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;}',
+    '.sai-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
+    '.sai-between{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
+    '.sai-muted{color:var(--text-3);font-size:11.5px;line-height:1.6;}',
+    '.sai-drawer-bg{display:none;}',
+    '.sai-typing{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);}',
+    '.sai-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:saiPulse 1s infinite ease-in-out;}',
+    '.sai-dot:nth-child(2){animation-delay:.18s;}',
+    '.sai-dot:nth-child(3){animation-delay:.36s;}',
+    '@keyframes saiPulse{0%,80%,100%{opacity:.35;transform:scale(.85)}40%{opacity:1;transform:scale(1.1)}}',
+    '@media (prefers-reduced-motion: reduce){.sai-dot{animation:none;opacity:.8}.sai-messages{scroll-behavior:auto;}}',
+    '.sai-hist-toggle{display:none;}',
+    '@media (max-width: 919px){',
+    '  .sai-hist-toggle{display:inline-flex;}',
+    '  .sai-sidebar{position:fixed;top:var(--top-h,60px);bottom:calc(var(--nav-h,64px) + env(safe-area-inset-bottom,0px));right:0;width:min(86vw,320px);z-index:110;border-radius:0;border-left:1px solid var(--border);box-shadow:var(--shadow);transform:translateX(105%);transition:transform .2s ease;}',
+    '  .sai-sidebar.open{transform:translateX(0);}',
+    '  .sai-drawer-bg.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:105;}',
+    '  .sai-msg{max-width:96%;}',
+    '}'
+  ].join('\n');
+
+  function ensureStylesInjected() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('smartAiUiCss')) return;
+    var style = document.createElement('style');
+    style.id = 'smartAiUiCss';
+    style.textContent = AI_UI_CSS;
+    document.head.appendChild(style);
+  }
+
+  /* ==================== BROWSER UI ADAPTER ==================== */
+  var hostDeps = {
+    toast: function () {},
+    confirmBox: null,
+    fa: function (v) { return String(v); },
+    esc: escapeHtml
+  };
+  var controller = null;
+  var listenersBound = false;
+
+  function toFa(v) {
+    return hostDeps && typeof hostDeps.fa === 'function' ? hostDeps.fa(v) : String(v);
+  }
+
+  function showConfirm(title, body, onYes, yesLabel, danger) {
+    if (hostDeps && typeof hostDeps.confirmBox === 'function') {
+      hostDeps.confirmBox(title, body, onYes, yesLabel || 'تأیید', danger !== false);
+      return;
+    }
+    if (typeof global.confirm === 'function' && global.confirm(title + '\n\n' + body)) {
+      onYes();
+    }
+  }
+
+  function renderErrorBanner(info, extraClass) {
+    if (!info) return '';
+    var toneClass = info.tone === 'ok' ? 'ok' : info.tone === 'warn' ? 'warn' : info.tone === 'neutral' ? '' : 'bad';
+    var actBtn = '';
+    if (info.actionType === 'open-providers' && info.actionLabel) {
+      actBtn = '<button type="button" class="sai-btn sai-btn-sm sai-btn-primary" data-sai-action="nav-providers" data-testid="sai_error_action_btn">' + escapeHtml(info.actionLabel) + '</button>';
+    } else if (info.actionType === 'retry' && info.actionLabel) {
+      actBtn = '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="retry-last" data-testid="sai_error_retry_btn">' + escapeHtml(info.actionLabel) + '</button>';
+    }
+    return (
+      '<div class="sai-banner ' + toneClass + ' ' + (extraClass || '') + '" role="alert">' +
+        '<b>' + escapeHtml(info.title || '') + '</b>' +
+        '<div>' + escapeHtml(info.detail || '') + '</div>' +
+        (actBtn ? '<div class="sai-row">' + actBtn + '</div>' : '') +
+      '</div>'
+    );
+  }
+
+  function renderWelcomePane(st) {
+    var cfg = controller.getActiveConfig();
+    var ks = controller.getActiveKeyStatus();
+    var isReady = Boolean(cfg && cfg.enabled && cfg.model && ks.hasKey);
+    var platform = controller.getPlatform();
+    var setupNotice = !isReady
+      ? '<div class="sai-banner warn">' +
+          '<b>برای شروع گفتگو نیاز به اتصال سرویس‌دهنده API است</b>' +
+          '<div>هیچ مدل هوش مصنوعی به‌صورت پیش‌فرض داخل برنامه نصب نشده است. برای استفاده از دستیار، یکی از سرویس‌دهندگان سازگار با OpenAI (مانند OpenAI، OpenRouter، Groq، Together AI، DeepSeek یا سرور اختصاصی) را تنظیم کن. پشتیبانی از مدل‌های محلی برای مراحل بعدی برنامه‌ریزی شده است.</div>' +
+          '<div class="sai-row">' +
+            '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="nav-providers" data-testid="sai_welcome_setup_btn">تنظیم سرویس‌دهنده هوش مصنوعی</button>' +
+            '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="nav-memory" data-testid="sai_welcome_memory_btn">مدیریت حافظه</button>' +
+          '</div>' +
+        '</div>'
+      : '<div class="sai-banner ok">' +
+          '<b>سرویس‌دهنده آماده گفتگو است: ' + escapeHtml(cfg.label) + '</b>' +
+          '<div>مدل فعال: <span dir="ltr">' + escapeHtml(cfg.model) + '</span></div>' +
+        '</div>';
+
+    var pwaNotice = platform === 'pwa'
+      ? '<div class="sai-banner">' +
+          '<b>نکته نسخه وب (PWA)</b>' +
+          '<div>در مرورگر، کلید API فقط در حافظه موقت همین تب نگه داشته می‌شود و با رفرش صفحه پاک می‌شود. همچنین ممکن است برخی سرویس‌دهندگان به دلیل CORS نیازمند پراکسی HTTPS باشند.</div>' +
+        '</div>'
+      : '';
+
+    var promptCards = STARTER_PROMPTS.map(function (sp) {
+      return (
+        '<button type="button" class="sai-prompt-card" data-sai-action="starter-prompt" data-sai-id="' + escapeHtml(sp.id) + '" data-testid="sai_starter_' + escapeHtml(sp.id) + '">' +
+          '<b style="font-size:12.5px">' + escapeHtml(sp.title) + '</b>' +
+          '<span class="sai-muted">' + escapeHtml(sp.prompt) + '</span>' +
+        '</button>'
+      );
+    }).join('');
+
+    return (
+      '<div class="sai-welcome">' +
+        '<div class="sai-welcome-card">' +
+          '<div class="sai-between">' +
+            '<b style="font-size:17px">دستیار آموزشی هوشمند</b>' +
+            '<span class="sai-badge">جدا از دیتابیس اصلی برنامه</span>' +
+          '</div>' +
+          '<div style="font-size:13px;line-height:1.85;color:var(--text-2)">' +
+            'تحلیل روند مطالعه هفتگی و ماهانه، بررسی عملکرد آزمون‌ها، مرور هدفمند سوال‌های سخت و ارائه پیشنهاد برنامه مطالعاتی — فقط با تکیه بر داده‌های واقعی شما و بدون تغییر خودکار در برنامه.' +
+          '</div>' +
+          setupNotice +
+          pwaNotice +
+        '</div>' +
+        '<div>' +
+          '<div class="sai-muted" style="margin-bottom:8px;font-weight:700">شروع سریع با یک پرسش پیشنهادی:</div>' +
+          '<div class="sai-prompts">' + promptCards + '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderMessageItem(msg) {
+    var meta = msg.metadata || {};
+    var isUser = msg.role === 'user';
+    var status = meta.status || 'complete';
+    var statusCls = status === 'failed' ? 'failed' : status === 'interrupted' ? 'interrupted' : '';
+    var timeLabel = formatClockOrDate(msg.createdAt, toFa);
+    var bodyHtml = '';
+
+    if (isUser) {
+      bodyHtml = escapeHtml(msg.content || '');
+    } else if (status === 'failed') {
+      bodyHtml =
+        '<b>' + escapeHtml(meta.errorTitle || 'خطا در دریافت پاسخ') + '</b>' +
+        '<div style="margin-top:4px;font-size:12.5px">' + escapeHtml(meta.errorDetail || 'ارتباط با سرویس‌دهنده انجام نشد.') + '</div>';
+    } else if (status === 'interrupted') {
+      bodyHtml =
+        (msg.content ? renderSafeMarkdown(msg.content) : '') +
+        '<div class="sai-muted" style="margin-top:8px;font-weight:700">⚠ ' + escapeHtml(meta.errorTitle || 'پاسخ ناقص ماند یا متوقف شد') +
+        (meta.backgroundInterrupted ? ' (قطع ارتباط هنگام رفتن به پس‌زمینه)' : '') + '</div>';
+    } else {
+      bodyHtml = renderSafeMarkdown(msg.content || '');
+    }
+
+    var actionsHtml = '';
+    if (!isUser) {
+      if (msg.content) {
+        actionsHtml += '<button type="button" class="sai-mini-act" data-sai-action="copy-msg" data-sai-id="' + escapeHtml(msg.id) + '" title="کپی پاسخ" aria-label="کپی پاسخ">📋</button>';
+      }
+      if (status === 'failed' || status === 'interrupted') {
+        actionsHtml += '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="retry-msg" data-sai-id="' + escapeHtml(msg.id) + '" data-testid="sai_retry_msg_btn">تلاش مجدد</button>';
+      }
+    }
+
+    var modelLabel = !isUser && (meta.model || msg.modelId)
+      ? ' • <span dir="ltr">' + escapeHtml(meta.model || msg.modelId) + '</span>'
+      : '';
+
+    return (
+      '<article class="sai-msg ' + (isUser ? 'user' : 'assistant') + ' ' + statusCls + '" data-msg-id="' + escapeHtml(msg.id) + '">' +
+        '<div class="sai-bubble">' + bodyHtml + '</div>' +
+        '<div class="sai-msg-meta">' +
+          '<span>' + (isUser ? 'شما' : 'دستیار') + (timeLabel ? ' • ' + timeLabel : '') + modelLabel + '</span>' +
+          '<div class="sai-msg-actions">' + actionsHtml + '</div>' +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function renderSidebar(st) {
+    var list = controller.getFilteredConversations();
+    var itemsHtml = list.length
+      ? list.map(function (c) {
+          var isAct = c.id === st.activeConversationId;
+          if (st.renameConvId === c.id) {
+            return (
+              '<div class="sai-conv-item active">' +
+                '<input type="text" class="sai-input" style="min-height:36px;padding:4px 8px" id="saiRenameInput" value="' + escapeHtml(st.renameTitleDraft || c.title) + '" data-sai-rename-id="' + escapeHtml(c.id) + '" />' +
+                '<button type="button" class="sai-mini-act" data-sai-action="save-rename" data-sai-id="' + escapeHtml(c.id) + '" aria-label="ذخیره نام">✓</button>' +
+                '<button type="button" class="sai-mini-act" data-sai-action="cancel-rename" aria-label="انصراف">✕</button>' +
+              '</div>'
+            );
+          }
+          return (
+            '<div class="sai-conv-item ' + (isAct ? 'active' : '') + '">' +
+              '<button type="button" class="sai-conv-main" data-sai-action="select-conv" data-sai-id="' + escapeHtml(c.id) + '" data-testid="sai_conv_item_' + escapeHtml(c.id) + '">' +
+                '<div class="sai-conv-title">' + escapeHtml(c.title || 'گفتگوی جدید') + '</div>' +
+                '<div class="sai-conv-meta">' + formatClockOrDate(c.updatedAt, toFa) + '</div>' +
+              '</button>' +
+              '<div class="sai-conv-actions">' +
+                '<button type="button" class="sai-mini-act" data-sai-action="start-rename" data-sai-id="' + escapeHtml(c.id) + '" title="تغییر نام" aria-label="تغییر نام">✎</button>' +
+                '<button type="button" class="sai-mini-act" data-sai-action="delete-conv" data-sai-id="' + escapeHtml(c.id) + '" title="حذف" aria-label="حذف گفتگو">🗑</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('')
+      : '<div class="sai-muted" style="padding:18px 8px;text-align:center">' +
+          (st.searchQuery ? 'گفتگویی با این عبارت پیدا نشد.' : 'هنوز گفتگویی ذخیره نشده است.') +
+        '</div>';
+
+    return (
+      '<div class="sai-drawer-bg ' + (st.historyDrawerOpen ? 'open' : '') + '" data-sai-action="close-history"></div>' +
+      '<aside class="sai-sidebar ' + (st.historyDrawerOpen ? 'open' : '') + '" aria-label="تاریخچه گفتگوها">' +
+        '<div class="sai-sidebar-head">' +
+          '<div class="sai-between">' +
+            '<b style="font-size:13px">گفتگوهای من</b>' +
+            '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="new-conv" data-testid="sai_new_conv_btn">+ جدید</button>' +
+          '</div>' +
+          '<input type="search" class="sai-input" style="min-height:38px" id="saiSearchInput" placeholder="جستجو در عنوان گفتگوها…" value="' + escapeHtml(st.searchQuery) + '" aria-label="جستجو در گفتگوها" />' +
+        '</div>' +
+        '<div class="sai-sidebar-list">' + itemsHtml + '</div>' +
+      '</aside>'
+    );
+  }
+
+  function renderChatView(st) {
+    var cfg = controller.getActiveConfig();
+    var ks = controller.getActiveKeyStatus();
+    var activeConv = st.conversations.find(function (c) { return c.id === st.activeConversationId; });
+    var statusBadge = !cfg
+      ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">سرویس‌دهنده تنظیم نشده</button>'
+      : !ks.hasKey
+        ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">نیازمند کلید API</button>'
+        : !cfg.model
+          ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">مدل انتخاب نشده</button>'
+          : '<button type="button" class="sai-badge ok" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">' + escapeHtml(cfg.label) + ' • <span dir="ltr">' + escapeHtml(cfg.model) + '</span></button>';
+
+    var messagesHtml = st.messages.length || st.streaming
+      ? st.messages.map(renderMessageItem).join('') +
+        (st.streaming
+          ? '<article class="sai-msg assistant" id="saiStreamingMsg">' +
+              '<div class="sai-bubble" id="saiStreamingBody">' +
+                (st.streamText ? renderSafeMarkdown(st.streamText) : '<span class="sai-typing"><span class="sai-dot"></span><span class="sai-dot"></span><span class="sai-dot"></span><span>در حال دریافت پاسخ…</span></span>') +
+              '</div>' +
+              '<div class="sai-msg-meta"><span>در حال تولید پاسخ…</span></div>' +
+            '</article>'
+          : '')
+      : renderWelcomePane(st);
+
+    var ctxHint = st.includeContext
+      ? 'آمار و وضعیت تحصیلی' + (st.memoryEnabled ? ' + حافظه فعال' : '')
+      : 'فقط متن همین گفتگو';
+
+    return (
+      '<div class="sai-workspace">' +
+        renderSidebar(st) +
+        '<section class="sai-chat-pane" aria-label="فضای گفتگو">' +
+          '<div class="sai-chat-head">' +
+            '<div class="sai-row">' +
+              '<button type="button" class="sai-icon-btn sai-hist-toggle" data-sai-action="open-history" aria-label="تاریخچه گفتگوها" data-testid="sai_history_btn">☰</button>' +
+              '<b style="font-size:13.5px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(activeConv ? activeConv.title : 'گفتگوی جدید') + '</b>' +
+            '</div>' +
+            '<div class="sai-row">' +
+              statusBadge +
+              '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="new-conv" aria-label="گفتگوی جدید">+ جدید</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="sai-messages" id="saiMessages">' +
+            (st.streamInterruptedNotice ? '<div class="sai-banner warn">' + escapeHtml(st.streamInterruptedNotice) + '</div>' : '') +
+            messagesHtml +
+            (st.chatError ? renderErrorBanner(st.chatError) : '') +
+          '</div>' +
+          '<div class="sai-composer">' +
+            '<div class="sai-composer-bar">' +
+              '<label class="sai-check" style="padding:0;gap:6px;font-size:11.5px">' +
+                '<input type="checkbox" id="saiIncludeContextChk" ' + (st.includeContext ? 'checked' : '') + ' />' +
+                '<span>ارسال خلاصه عملکرد تحصیلی</span>' +
+              '</label>' +
+              '<span class="sai-muted">' + escapeHtml(ctxHint) + '</span>' +
+            '</div>' +
+            '<div class="sai-composer-row">' +
+              '<textarea id="saiComposerInput" class="sai-textarea" rows="1" placeholder="سؤال درسی، تحلیل آزمون یا درخواست برنامه بنویس…" aria-label="متن پیام" data-testid="sai_composer_input">' + escapeHtml(st.draftText) + '</textarea>' +
+              (st.streaming
+                ? '<button type="button" class="sai-btn sai-btn-danger" data-sai-action="stop-stream" data-testid="sai_stop_btn">توقف</button>'
+                : '<button type="button" class="sai-btn sai-btn-primary" data-sai-action="send-msg" data-testid="sai_send_btn">ارسال</button>') +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+      '</div>'
+    );
+  }
+
+  function renderProvidersView(st) {
+    var platform = controller.getPlatform();
+    var presets = (global.SMART_AI_PROVIDERS && global.SMART_AI_PROVIDERS.presets) || {};
+    var isPwa = platform === 'pwa';
+
+    var securityBanner = isPwa
+      ? '<div class="sai-banner warn">' +
+          '<b>هشدار امنیتی نسخه وب (PWA)</b>' +
+          '<div>کلید API در مرورگر فقط در حافظه موقت همین تب (volatile memory) نگهداری می‌شود، در localStorage یا IndexedDB ذخیره نمی‌شود و پس از رفرش یا بستن تب پاک می‌شود. همچنین برخی سرویس‌دهندگان به دلیل CORS مرورگر ممکن است به پراکسی HTTPS نیاز داشته باشند.</div>' +
+        '</div>'
+      : '<div class="sai-banner ok">' +
+          '<b>ذخیره‌سازی امن کلید در سیستم‌عامل</b>' +
+          '<div>' + (platform === 'android'
+            ? 'کلیدهای API با رمزنگاری سخت‌افزاری Android Keystore (AES-256-GCM) ذخیره می‌شوند و هرگز به‌صورت متن خام به رابط کاربری برگردانده نمی‌شوند.'
+            : 'کلیدهای API از طریق ذخیره‌سازی امن سیستم‌عامل (Electron safeStorage) در پردازش اصلی ذخیره می‌شوند و به صفحه نمایش برگردانده نمی‌شوند.') + '</div>' +
+        '</div>';
+
+    var statusBanner = st.providerStatusMsg
+      ? '<div class="sai-banner ' + (st.providerStatusMsg.tone || '') + '">' + escapeHtml(st.providerStatusMsg.text) + '</div>'
+      : '';
+
+    var testBanner = st.providerTestResult
+      ? '<div class="sai-banner ' + (st.providerTestResult.ok ? 'ok' : 'bad') + '">' +
+          '<b>' + escapeHtml(st.providerTestResult.title) + '</b>' +
+          '<div>' + (st.providerTestResult.ok
+            ? 'زمان پاسخ: ' + toFa(st.providerTestResult.latencyMs) + ' میلی‌ثانیه' + (st.providerTestResult.modelCount ? ' • ' + toFa(st.providerTestResult.modelCount) + ' مدل شناسایی شد' : '')
+            : escapeHtml(st.providerTestResult.detail || '')) + '</div>' +
+        '</div>'
+      : '';
+
+    var formHtml = '';
+    if (st.providerForm) {
+      var pf = st.providerForm;
+      var presetObj = presets[pf.preset] || {};
+      var presetOpts = PRESET_ORDER.map(function (pk) {
+        var po = presets[pk] || {};
+        return '<option value="' + escapeHtml(pk) + '" ' + (pf.preset === pk ? 'selected' : '') + '>' + escapeHtml(po.label || pk) + '</option>';
+      }).join('');
+      var corsNote = isPwa
+        ? '<div class="sai-muted">وضعیت CORS مرورگر: ' + escapeHtml(CORS_STATUS_LABELS[presetObj.corsSupport || 'unknown'] || 'بسته به سرویس‌دهنده') + '</div>'
+        : '';
+      var proxyBox = isPwa && pf.preset === 'custom'
+        ? '<div class="sai-banner warn">' +
+            '<b>تأیید امنیتی پراکسی یا سرور سفارشی</b>' +
+            '<div>در صورت استفاده از پراکسی یا سرور سفارشی، کلید API و پیام‌های شما برای آن سرور ارسال می‌شود. فقط از سروری استفاده کن که کاملاً به آن اعتماد داری.</div>' +
+            '<label class="sai-check">' +
+              '<input type="checkbox" id="saiPfProxyAck" ' + (pf.proxyDisclosureAccepted ? 'checked' : '') + ' data-testid="sai_proxy_ack_chk" />' +
+              '<span>متوجهم و مسئولیت ارسال درخواست به این سرور HTTPS سفارشی را می‌پذیرم.</span>' +
+            '</label>' +
+          '</div>'
+        : '';
+
+      var modelButtons = st.discoveredModels.length
+        ? '<div class="sai-row" style="max-height:160px;overflow-y:auto;padding:4px 0">' +
+            st.discoveredModels.slice(0, 60).map(function (m) {
+              var active = pf.model === m.id;
+              return '<button type="button" class="sai-btn sai-btn-sm ' + (active ? 'sai-btn-primary' : 'sai-btn-soft') + '" dir="ltr" data-sai-action="pick-discovered-model" data-sai-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.id) + '</button>';
+            }).join('') +
+          '</div>'
+        : '';
+
+      var keyHintExisting = pf.mode === 'edit' && st.keyStatuses[pf.id] && st.keyStatuses[pf.id].hasKey
+        ? '<div class="sai-muted">کلید فعلی ثبت‌شده: <span dir="ltr">' + escapeHtml(st.keyStatuses[pf.id].keyHint || '••••') + '</span> (برای حفظ کلید فعلی، فیلد را خالی بگذار)</div>'
+        : '';
+
+      formHtml =
+        '<div class="sai-card" id="saiProviderFormCard">' +
+          '<div class="sai-between">' +
+            '<b>' + (pf.mode === 'edit' ? 'ویرایش سرویس‌دهنده' : 'افزودن سرویس‌دهنده جدید') + '</b>' +
+            '<button type="button" class="sai-btn sai-btn-sm sai-btn-soft" data-sai-action="close-provider-form">انصراف</button>' +
+          '</div>' +
+          '<div class="sai-grid-2">' +
+            '<div class="sai-field">' +
+              '<label class="sai-label" for="saiPfPreset">نوع سرویس‌دهنده (Preset)</label>' +
+              '<select id="saiPfPreset" class="sai-select" ' + (pf.mode === 'edit' ? 'disabled' : '') + ' data-testid="sai_pf_preset">' + presetOpts + '</select>' +
+              corsNote +
+            '</div>' +
+            '<div class="sai-field">' +
+              '<label class="sai-label" for="saiPfLabel">نام نمایشی</label>' +
+              '<input id="saiPfLabel" class="sai-input" value="' + escapeHtml(pf.label) + '" placeholder="مثلاً OpenAI شخصی" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="sai-field">' +
+            '<label class="sai-label" for="saiPfBaseUrl">آدرس Base URL (فقط HTTPS عمومی)</label>' +
+            '<input id="saiPfBaseUrl" class="sai-input" dir="ltr" value="' + escapeHtml(pf.baseUrl) + '" placeholder="https://api.openai.com/v1" data-testid="sai_pf_baseurl" />' +
+          '</div>' +
+          '<div class="sai-field">' +
+            '<div class="sai-between">' +
+              '<label class="sai-label" for="saiPfModel">شناسه مدل (ورود دستی یا انتخاب از فهرست)</label>' +
+              (pf.mode === 'edit' && pf.supportsModelDiscovery
+                ? '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="discover-models" data-sai-id="' + escapeHtml(pf.id) + '" ' + (st.discoveringModels ? 'disabled' : '') + ' data-testid="sai_discover_models_btn">' + (st.discoveringModels ? 'در حال دریافت…' : 'دریافت فهرست مدل‌ها') + '</button>'
+                : '') +
+            '</div>' +
+            '<input id="saiPfModel" class="sai-input" dir="ltr" value="' + escapeHtml(pf.model) + '" placeholder="شناسه دقیق مدل (مثلاً نام مدل ارائه‌شده توسط سرویس‌دهنده)" data-testid="sai_pf_model" />' +
+            '<div class="sai-muted">مدل‌ها بین سرویس‌دهندگان مختلف یکسان نیستند؛ لطفاً فقط مدل پشتیبانی‌شده توسط همین سرویس را وارد کن.</div>' +
+            (st.discoverError ? '<div class="sai-banner warn"><b>' + escapeHtml(st.discoverError.title) + '</b><div>' + escapeHtml(st.discoverError.detail) + '</div></div>' : '') +
+            modelButtons +
+          '</div>' +
+          '<div class="sai-field">' +
+            '<label class="sai-label" for="saiPfApiKey">کلید API (به‌صورت امن ذخیره می‌شود و در چت ذخیره نمی‌شود)</label>' +
+            '<input id="saiPfApiKey" type="password" class="sai-input" dir="ltr" autocomplete="off" spellcheck="false" placeholder="کلید API را وارد کن" data-testid="sai_pf_apikey" />' +
+            keyHintExisting +
+          '</div>' +
+          proxyBox +
+          '<div class="sai-grid-2">' +
+            '<label class="sai-check"><input type="checkbox" id="saiPfStream" ' + (pf.supportsStreaming ? 'checked' : '') + ' /><span>پشتیبانی از پخش جریانی (Streaming)</span></label>' +
+            '<label class="sai-check"><input type="checkbox" id="saiPfDiscovery" ' + (pf.supportsModelDiscovery ? 'checked' : '') + ' /><span>پشتیبانی از دریافت فهرست مدل‌ها</span></label>' +
+            '<label class="sai-check"><input type="checkbox" id="saiPfJson" ' + (pf.supportsJsonMode ? 'checked' : '') + ' /><span>پشتیبانی از حالت JSON</span></label>' +
+            '<label class="sai-check"><input type="checkbox" id="saiPfEnabled" ' + (pf.enabled ? 'checked' : '') + ' /><span>فعال</span></label>' +
+          '</div>' +
+          '<details style="border-top:1px solid var(--border-soft);padding-top:8px">' +
+            '<summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--text-2)">هدرهای مجاز اختیاری (OpenRouter / OpenAI)</summary>' +
+            '<div class="sai-grid-2" style="margin-top:8px">' +
+              '<div class="sai-field"><label class="sai-label" for="saiPfReferer">HTTP-Referer</label><input id="saiPfReferer" class="sai-input" dir="ltr" value="' + escapeHtml(pf.httpReferer) + '" /></div>' +
+              '<div class="sai-field"><label class="sai-label" for="saiPfXTitle">X-Title</label><input id="saiPfXTitle" class="sai-input" dir="ltr" value="' + escapeHtml(pf.xTitle) + '" /></div>' +
+              '<div class="sai-field"><label class="sai-label" for="saiPfOrg">OpenAI-Organization</label><input id="saiPfOrg" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiOrg) + '" /></div>' +
+              '<div class="sai-field"><label class="sai-label" for="saiPfProj">OpenAI-Project</label><input id="saiPfProj" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiProject) + '" /></div>' +
+            '</div>' +
+          '</details>' +
+          '<div class="sai-row">' +
+            '<button type="button" class="sai-btn sai-btn-primary" data-sai-action="save-provider-form" data-testid="sai_pf_save_btn">ذخیره سرویس‌دهنده</button>' +
+            (pf.mode === 'edit' && st.keyStatuses[pf.id] && st.keyStatuses[pf.id].hasKey
+              ? '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="remove-provider-key" data-sai-id="' + escapeHtml(pf.id) + '">حذف کلید API</button>'
+              : '') +
+          '</div>' +
+        '</div>';
+    }
+
+    var cardsHtml = st.providerConfigs.length
+      ? st.providerConfigs.map(function (c) {
+          var isAct = c.id === st.activeProviderId;
+          var ks = st.keyStatuses[c.id] || { hasKey: false, keyHint: '' };
+          return (
+            '<div class="sai-card" data-testid="sai_provider_card_' + escapeHtml(c.id) + '">' +
+              '<div class="sai-between">' +
+                '<div class="sai-row">' +
+                  '<b style="font-size:14px">' + escapeHtml(c.label) + '</b>' +
+                  (isAct ? '<span class="sai-badge ok">فعال</span>' : '') +
+                  (ks.hasKey ? '<span class="sai-badge ok">کلید ثبت شده</span>' : '<span class="sai-badge warn">بدون کلید</span>') +
+                  (isPwa && c.preset === 'custom' && !c.proxyDisclosureAccepted ? '<span class="sai-badge warn">نیاز به تأیید پراکسی</span>' : '') +
+                '</div>' +
+                '<span class="sai-muted" dir="ltr">' + escapeHtml(c.preset) + '</span>' +
+              '</div>' +
+              '<div class="sai-muted" dir="ltr" style="text-align:right">' + escapeHtml(c.baseUrl) + '</div>' +
+              '<div class="sai-muted">' +
+                'مدل: <b dir="ltr">' + escapeHtml(c.model || 'انتخاب نشده') + '</b>' +
+                (ks.hasKey && ks.keyHint ? ' • کلید: <span dir="ltr">' + escapeHtml(ks.keyHint) + '</span>' : '') +
+              '</div>' +
+              (isPwa ? '<div class="sai-muted">وضعیت CORS: ' + escapeHtml(CORS_STATUS_LABELS[c.corsSupport || 'unknown'] || 'بسته به سرور') + '</div>' : '') +
+              '<div class="sai-row">' +
+                (!isAct ? '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="activate-provider" data-sai-id="' + escapeHtml(c.id) + '">فعال‌سازی</button>' : '') +
+                '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="test-provider" data-sai-id="' + escapeHtml(c.id) + '" ' + (st.providerTestingId === c.id ? 'disabled' : '') + ' data-testid="sai_test_provider_btn">' + (st.providerTestingId === c.id ? 'در حال بررسی…' : 'تست اتصال') + '</button>' +
+                '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="edit-provider" data-sai-id="' + escapeHtml(c.id) + '">ویرایش / مدل</button>' +
+                '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="delete-provider" data-sai-id="' + escapeHtml(c.id) + '">حذف</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('')
+      : '<div class="sai-card"><div class="sai-muted" style="text-align:center;padding:12px">هنوز هیچ سرویس‌دهنده‌ای اضافه نشده است. یکی از سرویس‌های آماده را برای شروع انتخاب کن.</div></div>';
+
+    var quickAddBtns = PRESET_ORDER.map(function (pk) {
+      var po = presets[pk] || {};
+      return '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="add-preset" data-sai-id="' + escapeHtml(pk) + '" data-testid="sai_add_preset_' + escapeHtml(pk) + '">+ ' + escapeHtml(po.label || pk) + '</button>';
+    }).join('');
+
+    return (
+      '<div class="sai-scroll-pane">' +
+        securityBanner +
+        statusBanner +
+        testBanner +
+        '<div class="sai-card">' +
+          '<div class="sai-between">' +
+            '<b>افزودن سریع سرویس‌دهنده</b>' +
+            '<span class="sai-muted">سازگار با API استاندارد OpenAI</span>' +
+          '</div>' +
+          '<div class="sai-row">' + quickAddBtns + '</div>' +
+        '</div>' +
+        formHtml +
+        cardsHtml +
+      '</div>'
+    );
+  }
+
+  function renderMemoryView(st) {
+    var filterOpts = '<option value="">همه دسته‌ها</option>' +
+      Object.keys(MEMORY_CATEGORY_LABELS).map(function (cat) {
+        return '<option value="' + escapeHtml(cat) + '" ' + (st.memoryFilterCategory === cat ? 'selected' : '') + '>' + escapeHtml(MEMORY_CATEGORY_LABELS[cat]) + '</option>';
+      }).join('');
+
+    var formHtml = '';
+    if (st.memoryForm) {
+      var mf = st.memoryForm;
+      var catOpts = Object.keys(MEMORY_CATEGORY_LABELS).map(function (cat) {
+        return '<option value="' + escapeHtml(cat) + '" ' + (mf.category === cat ? 'selected' : '') + '>' + escapeHtml(MEMORY_CATEGORY_LABELS[cat]) + '</option>';
+      }).join('');
+      formHtml =
+        '<div class="sai-card">' +
+          '<div class="sai-between">' +
+            '<b>' + (mf.mode === 'edit' ? 'ویرایش حافظه' : 'افزودن حافظه جدید') + '</b>' +
+            '<button type="button" class="sai-btn sai-btn-sm sai-btn-soft" data-sai-action="close-memory-form">انصراف</button>' +
+          '</div>' +
+          (st.memoryError ? renderErrorBanner(st.memoryError) : '') +
+          '<div class="sai-grid-2">' +
+            '<div class="sai-field"><label class="sai-label" for="saiMfCat">دسته‌بندی</label><select id="saiMfCat" class="sai-select">' + catOpts + '</select></div>' +
+            '<div class="sai-field"><label class="sai-label" for="saiMfKey">کلید کوتاه (اختیاری)</label><input id="saiMfKey" class="sai-input" value="' + escapeHtml(mf.memoryKey) + '" placeholder="مثلاً هدف هفته" /></div>' +
+          '</div>' +
+          '<div class="sai-field">' +
+            '<label class="sai-label" for="saiMfContent">محتوای حافظه (بدون رمز عبور یا کلید API)</label>' +
+            '<textarea id="saiMfContent" class="sai-textarea" rows="3" placeholder="مثلاً: عصرها از ساعت ۱۷ تا ۲۰ بهترین بازدهی را دارم." data-testid="sai_mf_content">' + escapeHtml(mf.content) + '</textarea>' +
+          '</div>' +
+          '<label class="sai-check"><input type="checkbox" id="saiMfActive" ' + (mf.isActive ? 'checked' : '') + ' /><span>این مورد در پاسخ‌های بعدی دستیار فعال باشد</span></label>' +
+          '<label class="sai-check"><input type="checkbox" id="saiMfConsent" ' + (mf.consentGranted ? 'checked' : '') + ' data-testid="sai_mf_consent_chk" /><span>تأیید می‌کنم این اطلاعات با رضایت من در حافظه دستیار ذخیره شود.</span></label>' +
+          '<div class="sai-row"><button type="button" class="sai-btn sai-btn-primary" data-sai-action="save-memory-form" data-testid="sai_mf_save_btn">ذخیره در حافظه</button></div>' +
+        '</div>';
+    }
+
+    var filtered = controller.getFilteredMemories();
+    var listHtml = filtered.length
+      ? filtered.map(function (m) {
+          var label = MEMORY_CATEGORY_LABELS[m.category] || m.category;
+          return (
+            '<div class="sai-card" data-testid="sai_memory_item_' + escapeHtml(m.id) + '">' +
+              '<div class="sai-between">' +
+                '<div class="sai-row">' +
+                  '<span class="sai-badge">' + escapeHtml(label) + '</span>' +
+                  (m.memoryKey ? '<b style="font-size:12.5px">' + escapeHtml(m.memoryKey) + '</b>' : '') +
+                  (m.isActive ? '<span class="sai-badge ok">فعال</span>' : '<span class="sai-badge">غیرفعال</span>') +
+                '</div>' +
+                '<span class="sai-muted">' + formatClockOrDate(m.updatedAt, toFa) + '</span>' +
+              '</div>' +
+              '<div style="font-size:13px;line-height:1.75;white-space:pre-wrap">' + escapeHtml(m.content) + '</div>' +
+              '<div class="sai-row">' +
+                '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="toggle-memory-item" data-sai-id="' + escapeHtml(m.id) + '">' + (m.isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی') + '</button>' +
+                '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="edit-memory" data-sai-id="' + escapeHtml(m.id) + '">ویرایش</button>' +
+                '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="delete-memory" data-sai-id="' + escapeHtml(m.id) + '">حذف</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('')
+      : '<div class="sai-card"><div class="sai-muted" style="text-align:center;padding:12px">هیچ موردی در حافظه دستیار ذخیره نشده است. تاریخچه گفتگوها به‌صورت خودکار وارد حافظه نمی‌شود.</div></div>';
+
+    return (
+      '<div class="sai-scroll-pane">' +
+        '<div class="sai-card">' +
+          '<div class="sai-between">' +
+            '<div><b>حافظه آموزشی دستیار</b><div class="sai-muted">کاملاً جدا از تاریخچه گفتگوها • اطلاعات محرمانه رد می‌شوند</div></div>' +
+            '<label class="sai-check" style="padding:0"><input type="checkbox" id="saiMemoryGlobalChk" ' + (st.memoryEnabled ? 'checked' : '') + ' data-testid="sai_memory_global_chk" /><span>استفاده از حافظه در گفتگوها</span></label>' +
+          '</div>' +
+          '<div class="sai-between">' +
+            '<div class="sai-row" style="flex:1;min-width:180px">' +
+              '<select id="saiMemoryFilter" class="sai-select" style="max-width:220px" aria-label="فیلتر دسته حافظه">' + filterOpts + '</select>' +
+            '</div>' +
+            '<div class="sai-row">' +
+              '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="add-memory" data-testid="sai_add_memory_btn">+ افزودن مورد</button>' +
+              (st.memories.length ? '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="clear-all-memories" data-testid="sai_clear_memories_btn">پاک کردن همه</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        formHtml +
+        listHtml +
+      '</div>'
+    );
+  }
+
+  function renderHtml() {
+    ensureStylesInjected();
+    if (!controller) return '<div class="sai-shell"><div class="sai-banner bad">ماژول هوش مصنوعی بارگذاری نشد.</div></div>';
+    var st = controller.state;
+    var body = st.subView === 'providers'
+      ? renderProvidersView(st)
+      : st.subView === 'memory'
+        ? renderMemoryView(st)
+        : renderChatView(st);
+
+    return (
+      '<div id="saiRoot" class="sai-shell" data-testid="sai_root">' +
+        '<div class="sai-topbar">' +
+          '<div class="sai-topbar-right">' +
+            '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="back-hub" aria-label="بازگشت">› بازگشت</button>' +
+            '<span class="sai-title">✨ دستیار هوشمند</span>' +
+          '</div>' +
+          '<div class="sai-topbar-left">' +
+            '<div class="sai-seg" role="tablist" aria-label="بخش‌های دستیار">' +
+              '<button type="button" class="sai-seg-btn ' + (st.subView === 'chat' ? 'active' : '') + '" data-sai-action="nav-chat" data-testid="sai_tab_chat" role="tab">گفتگو</button>' +
+              '<button type="button" class="sai-seg-btn ' + (st.subView === 'providers' ? 'active' : '') + '" data-sai-action="nav-providers" data-testid="sai_tab_providers" role="tab">سرویس‌ها</button>' +
+              '<button type="button" class="sai-seg-btn ' + (st.subView === 'memory' ? 'active' : '') + '" data-sai-action="nav-memory" data-testid="sai_tab_memory" role="tab">حافظه</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        body +
+      '</div>'
+    );
+  }
+
+  function paintInPlace() {
+    var root = typeof document !== 'undefined' ? document.getElementById('saiRoot') : null;
+    if (!root) return;
+    var msgScroll = document.getElementById('saiMessages');
+    var nearBottom = msgScroll ? (msgScroll.scrollHeight - msgScroll.scrollTop - msgScroll.clientHeight < 120) : true;
+    var activeId = document.activeElement ? document.activeElement.id : '';
+    var selStart = (document.activeElement && typeof document.activeElement.selectionStart === 'number') ? document.activeElement.selectionStart : null;
+    var selEnd = (document.activeElement && typeof document.activeElement.selectionEnd === 'number') ? document.activeElement.selectionEnd : null;
+
+    var wrapper = document.createElement('div');
+    wrapper.innerHTML = renderHtml();
+    var nextRoot = wrapper.firstElementChild;
+    if (nextRoot && root.parentNode) {
+      root.parentNode.replaceChild(nextRoot, root);
+    }
+
+    if (activeId) {
+      var restored = document.getElementById(activeId);
+      if (restored && typeof restored.focus === 'function') {
+        restored.focus();
+        if (selStart !== null && typeof restored.setSelectionRange === 'function') {
+          try { restored.setSelectionRange(selStart, selEnd); } catch (e) {}
+        }
+      }
+    }
+    if (nearBottom) {
+      var nextScroll = document.getElementById('saiMessages');
+      if (nextScroll) nextScroll.scrollTop = nextScroll.scrollHeight;
+    }
+  }
+
+  function updateStreamingBubbleInPlace(fullText) {
+    var body = typeof document !== 'undefined' ? document.getElementById('saiStreamingBody') : null;
+    var scroll = typeof document !== 'undefined' ? document.getElementById('saiMessages') : null;
+    if (!body) return;
+    var stick = scroll ? (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140) : false;
+    body.innerHTML = renderSafeMarkdown(fullText);
+    if (stick && scroll) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function readProviderFormFromDom() {
+    if (typeof document === 'undefined') return { patch: {}, rawKey: '' };
+    var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    var chk = function (id) { var el = document.getElementById(id); return el ? Boolean(el.checked) : false; };
+    var rawKeyEl = document.getElementById('saiPfApiKey');
+    var rawKey = rawKeyEl ? rawKeyEl.value : '';
+    if (rawKeyEl) rawKeyEl.value = '';
+    return {
+      patch: {
+        preset: val('saiPfPreset') || (controller && controller.state.providerForm && controller.state.providerForm.preset) || 'custom',
+        label: val('saiPfLabel'),
+        baseUrl: val('saiPfBaseUrl'),
+        model: val('saiPfModel'),
+        supportsStreaming: chk('saiPfStream'),
+        supportsModelDiscovery: chk('saiPfDiscovery'),
+        supportsJsonMode: chk('saiPfJson'),
+        enabled: chk('saiPfEnabled'),
+        proxyDisclosureAccepted: chk('saiPfProxyAck'),
+        httpReferer: val('saiPfReferer'),
+        xTitle: val('saiPfXTitle'),
+        openaiOrg: val('saiPfOrg'),
+        openaiProject: val('saiPfProj')
+      },
+      rawKey: rawKey
+    };
+  }
+
+  function readMemoryFormFromDom() {
+    if (typeof document === 'undefined') return {};
+    var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    var chk = function (id) { var el = document.getElementById(id); return el ? Boolean(el.checked) : false; };
+    return {
+      category: val('saiMfCat'),
+      memoryKey: val('saiMfKey'),
+      content: val('saiMfContent'),
+      isActive: chk('saiMfActive'),
+      consentGranted: chk('saiMfConsent')
+    };
+  }
+
+  function bindGlobalListeners() {
+    if (listenersBound || typeof document === 'undefined') return;
+    listenersBound = true;
+
+    document.addEventListener('click', function (ev) {
+      var target = ev.target && ev.target.closest ? ev.target.closest('[data-sai-action]') : null;
+      if (!target || !controller) return;
+      var root = document.getElementById('saiRoot');
+      if (!root || !root.contains(target)) return;
+
+      var action = target.getAttribute('data-sai-action');
+      var id = target.getAttribute('data-sai-id') || '';
+
+      switch (action) {
+        case 'back-hub':
+          if (global.APP && typeof global.APP.openMore === 'function') global.APP.openMore('hub');
+          break;
+        case 'nav-chat': controller.setSubView('chat'); break;
+        case 'nav-providers': controller.setSubView('providers'); break;
+        case 'nav-memory': controller.setSubView('memory'); break;
+        case 'open-history': controller.setHistoryDrawerOpen(true); break;
+        case 'close-history': controller.setHistoryDrawerOpen(false); break;
+        case 'new-conv': controller.createConversation(); break;
+        case 'select-conv': controller.selectConversation(id); break;
+        case 'start-rename':
+          var cItem = controller.state.conversations.find(function (c) { return c.id === id; });
+          controller.state.renameConvId = id;
+          controller.state.renameTitleDraft = cItem ? cItem.title : '';
+          paintInPlace();
+          break;
+        case 'save-rename':
+          var rInput = document.getElementById('saiRenameInput');
+          controller.renameConversation(id, rInput ? rInput.value : '');
+          break;
+        case 'cancel-rename':
+          controller.state.renameConvId = '';
+          paintInPlace();
+          break;
+        case 'delete-conv':
+          showConfirm('حذف گفتگو', 'آیا مطمئن هستی این گفتگو حذف شود؟ حافظه‌های ذخیره‌شده دست‌نخورده باقی می‌مانند.', function () {
+            controller.deleteConversation(id);
+          }, 'حذف گفتگو', true);
+          break;
+        case 'starter-prompt':
+          var sp = STARTER_PROMPTS.find(function (x) { return x.id === id; });
+          if (sp) {
+            var ci = document.getElementById('saiComposerInput');
+            if (ci) ci.value = sp.prompt;
+            controller.setDraftText(sp.prompt);
+            controller.sendMessage(sp.prompt);
+          }
+          break;
+        case 'send-msg':
+          var composer = document.getElementById('saiComposerInput');
+          controller.sendMessage(composer ? composer.value : controller.state.draftText);
+          break;
+        case 'stop-stream': controller.cancelStream('user'); break;
+        case 'retry-msg': controller.retryMessage(id); break;
+        case 'retry-last':
+          var lastBad = controller.state.messages.slice().reverse().find(function (m) {
+            return m.role === 'assistant' && m.metadata && (m.metadata.status === 'failed' || m.metadata.status === 'interrupted');
+          });
+          if (lastBad) controller.retryMessage(lastBad.id);
+          break;
+        case 'copy-msg':
+          var msg = controller.state.messages.find(function (m) { return m.id === id; });
+          if (msg && msg.content) {
+            copyTextToClipboard(msg.content).then(function (ok) {
+              hostDeps.toast(ok ? 'پاسخ کپی شد' : 'کپی انجام نشد', ok ? 'ok' : 'warn');
+            });
+          }
+          break;
+        case 'copy-code':
+          var block = target.closest ? target.closest('.sai-code-block') : null;
+          var rawTa = block ? block.querySelector('[data-sai-code-raw]') : null;
+          if (rawTa) {
+            copyTextToClipboard(rawTa.value).then(function (ok) {
+              hostDeps.toast(ok ? 'کد کپی شد' : 'کپی انجام نشد', ok ? 'ok' : 'warn');
+            });
+          }
+          break;
+        case 'add-preset': controller.openProviderForm(id); break;
+        case 'edit-provider': controller.openProviderForm(id); break;
+        case 'close-provider-form': controller.closeProviderForm(); break;
+        case 'save-provider-form':
+          var pfData = readProviderFormFromDom();
+          controller.saveProviderForm(pfData.patch, pfData.rawKey);
+          break;
+        case 'activate-provider': controller.setActiveProvider(id); break;
+        case 'test-provider': controller.testProviderConnection(id); break;
+        case 'discover-models': controller.discoverModelsFor(id); break;
+        case 'pick-discovered-model':
+          var mInput = document.getElementById('saiPfModel');
+          if (mInput) mInput.value = id;
+          if (controller.state.providerForm) controller.state.providerForm.model = id;
+          paintInPlace();
+          break;
+        case 'remove-provider-key':
+          showConfirm('حذف کلید API', 'کلید API ذخیره‌شده برای این سرویس‌دهنده حذف شود؟', function () {
+            controller.removeProviderKey(id);
+          }, 'حذف کلید', true);
+          break;
+        case 'delete-provider':
+          showConfirm('حذف سرویس‌دهنده', 'این سرویس‌دهنده و کلید API مربوط به آن حذف شود؟', function () {
+            controller.removeProviderConfig(id);
+          }, 'حذف', true);
+          break;
+        case 'add-memory': controller.openMemoryForm(''); break;
+        case 'edit-memory': controller.openMemoryForm(id); break;
+        case 'close-memory-form': controller.closeMemoryForm(); break;
+        case 'save-memory-form':
+          controller.saveMemoryForm(readMemoryFormFromDom());
+          break;
+        case 'toggle-memory-item': controller.toggleMemoryItemActive(id); break;
+        case 'delete-memory':
+          showConfirm('حذف مورد حافظه', 'آیا این مورد از حافظه دستیار حذف شود؟', function () {
+            controller.deleteMemoryItem(id);
+          }, 'حذف', true);
+          break;
+        case 'clear-all-memories':
+          showConfirm('پاک کردن تمام حافظه‌ها', 'همه موارد ذخیره‌شده در حافظه دستیار حذف می‌شوند. تاریخچه گفتگوها حفظ خواهد شد.', function () {
+            controller.clearAllMemories();
+          }, 'پاک کردن همه', true);
+          break;
+      }
+    });
+
+    document.addEventListener('input', function (ev) {
+      if (!controller || !ev.target) return;
+      if (ev.target.id === 'saiComposerInput') {
+        controller.setDraftText(ev.target.value);
+        ev.target.style.height = 'auto';
+        ev.target.style.height = Math.min(140, Math.max(46, ev.target.scrollHeight)) + 'px';
+      } else if (ev.target.id === 'saiSearchInput') {
+        controller.setSearchQuery(ev.target.value);
+      } else if (ev.target.id === 'saiRenameInput') {
+        controller.state.renameTitleDraft = ev.target.value;
+      }
+    });
+
+    document.addEventListener('change', function (ev) {
+      if (!controller || !ev.target) return;
+      if (ev.target.id === 'saiIncludeContextChk') {
+        controller.setIncludeContext(ev.target.checked);
+      } else if (ev.target.id === 'saiMemoryGlobalChk') {
+        controller.setMemoryEnabled(ev.target.checked);
+      } else if (ev.target.id === 'saiMemoryFilter') {
+        controller.setMemoryFilter(ev.target.value);
+      } else if (ev.target.id === 'saiPfPreset') {
+        controller.changeProviderPreset(ev.target.value);
+      }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (!controller || !ev.target) return;
+      if (ev.target.id === 'saiComposerInput' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        if (!controller.state.streaming) {
+          controller.sendMessage(ev.target.value);
+        }
+      } else if (ev.target.id === 'saiRenameInput' && ev.key === 'Enter') {
+        ev.preventDefault();
+        var rid = ev.target.getAttribute('data-sai-rename-id');
+        if (rid) controller.renameConversation(rid, ev.target.value);
+      }
+    });
+  }
+
+  function init(deps) {
+    hostDeps = Object.assign({}, hostDeps, deps || {});
+    ensureStylesInjected();
+    if (!controller) {
+      controller = createAiUiController({
+        aiCore: global.SMART_AI || null,
+        providers: global.SMART_AI_PROVIDERS || null,
+        onChange: paintInPlace,
+        onStreamDelta: function (fullText) { updateStreamingBubbleInPlace(fullText); },
+        onToast: function (msg, type) {
+          if (hostDeps && typeof hostDeps.toast === 'function') hostDeps.toast(msg, type || '');
+        }
+      });
+    }
+    bindGlobalListeners();
+    controller.init();
+    return controller;
+  }
+
+  function onEnter() {
+    if (!controller) init(hostDeps);
+    else {
+      controller.refreshProviders().then(paintInPlace);
+      controller.refreshConversations().then(paintInPlace);
+    }
+  }
+
+  function handleBack() {
+    if (!controller) return false;
+    if (controller.state.historyDrawerOpen) {
+      controller.setHistoryDrawerOpen(false);
+      return true;
+    }
+    if (controller.state.providerForm) {
+      controller.closeProviderForm();
+      return true;
+    }
+    if (controller.state.memoryForm) {
+      controller.closeMemoryForm();
+      return true;
+    }
+    if (controller.state.subView !== 'chat') {
+      controller.setSubView('chat');
+      return true;
+    }
+    return false;
+  }
+
+  var api = {
+    version: '3.0.0-ai-ui',
+    MEMORY_CATEGORY_LABELS: MEMORY_CATEGORY_LABELS,
+    STARTER_PROMPTS: STARTER_PROMPTS,
+    PREF_KEYS: {
+      MEMORY_ENABLED: PREF_MEMORY_ENABLED,
+      INCLUDE_CONTEXT: PREF_INCLUDE_CONTEXT,
+      ACTIVE_CONV_ID: PREF_ACTIVE_CONV_ID,
+      INTRO_DISMISSED: PREF_INTRO_DISMISSED
+    },
+    AI_UI_CSS: AI_UI_CSS,
+    escapeHtml: escapeHtml,
+    sanitizeSafeUrl: sanitizeSafeUrl,
+    renderSafeMarkdown: renderSafeMarkdown,
+    mapErrorPresentation: mapErrorPresentation,
+    formatClockOrDate: formatClockOrDate,
+    deriveConversationTitle: deriveConversationTitle,
+    createAiUiController: createAiUiController,
+    init: init,
+    render: function () { return renderHtml(); },
+    onEnter: onEnter,
+    onAppHidden: function () { if (controller) controller.onAppHidden(); },
+    onAppResume: function () { if (controller) controller.onAppResume(); },
+    handleBack: handleBack,
+    getController: function () { return controller; }
+  };
+
+  global.SMART_AI_UI = api;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : window);
