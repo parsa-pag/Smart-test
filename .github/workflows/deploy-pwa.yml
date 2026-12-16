@@ -46,7 +46,7 @@ jobs:
       - name: Validate required PWA files
         run: |
           set -euo pipefail
-          for f in index.html account_sync.js manifest.webmanifest sw.js icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/apple-touch-icon-180.png; do
+          for f in index.html account_sync.js assistant.js manifest.webmanifest sw.js icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/apple-touch-icon-180.png; do
             test -s "pwa/$f" || { echo "::error::Missing pwa/$f"; exit 1; }
           done
           touch pwa/.nojekyll
