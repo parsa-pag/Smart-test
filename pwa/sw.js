@@ -62,7 +62,23 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Static app shell & icons: cache-first with background refresh
+  // Core HTML & JS modules: network-first with offline cached fallback so updates take effect cleanly
+  if (url.pathname.endsWith('.js') || url.pathname.endsWith('.html') || url.pathname.endsWith('/')) {
+    event.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  // Icons & static media: cache-first with background refresh
   event.respondWith(
     caches.match(req).then(cached => {
       const fetchPromise = fetch(req)

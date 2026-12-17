@@ -411,4 +411,31 @@ public class SmartAiProviderGatewayTest {
             gw.shutdown();
         }
     }
+
+    @Test
+    public void gateway_returnsCleanErrorWhenStartedAfterShutdown() throws Exception {
+        String rawKey = "sk-shutdown-secret-1234567890-ABCD";
+        SecureAiKeyStore.storeApiKey(context, keyPrefsName, "openai", rawKey);
+
+        AiProviderHttpGateway gw = new AiProviderHttpGateway(
+                context,
+                keyPrefsName,
+                false,
+                (req, cancelled, streamEmitter) -> new AiProviderHttpGateway.Response(200, "application/json", "", "{}", false),
+                Executors.newSingleThreadExecutor()
+        );
+        gw.shutdown();
+
+        String spec = new JSONObject()
+                .put("providerId", "openai")
+                .put("baseUrl", "https://api.openai.com/v1")
+                .put("path", "/chat/completions")
+                .put("method", "POST")
+                .put("bodyJson", "{}")
+                .toString();
+        JSONObject res = new JSONObject(gw.startRequest("req_after_shutdown", spec, evt -> {}));
+        assertFalse(res.getBoolean("ok"));
+        assertEquals("GATEWAY_SHUTDOWN", res.getString("code"));
+        assertEquals(0, gw.activeRequestCount());
+    }
 }

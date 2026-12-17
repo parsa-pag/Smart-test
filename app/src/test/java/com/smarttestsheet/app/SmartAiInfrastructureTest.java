@@ -379,4 +379,24 @@ public class SmartAiInfrastructureTest {
                     name.contains("getapikey") && !name.contains("status"));
         }
     }
+
+    @Test
+    public void aiDatabase_persistsLargeLearningPreferencesAboveLegacy16KbCap() throws Exception {
+        JSONArray largeQuizHistory = new JSONArray();
+        for (int i = 0; i < 260; i++) {
+            largeQuizHistory.put(new JSONObject()
+                    .put("id", "quiz_" + i)
+                    .put("title", "آزمون تمرینی زیست و فیزیک شماره " + i)
+                    .put("totalQuestions", 10)
+                    .put("answeredCount", 9)
+                    .put("elapsedSec", 240));
+        }
+        String payload = largeQuizHistory.toString();
+        assertTrue("Test payload must exceed legacy 16_384 cap", payload.length() > 16_384);
+        JSONObject setRes = new JSONObject(aiDb.setPreference("ai_quiz_history_v1", payload));
+        assertTrue(setRes.getBoolean("ok"));
+        JSONObject getRes = new JSONObject(aiDb.getPreference("ai_quiz_history_v1"));
+        assertTrue(getRes.getBoolean("found"));
+        assertEquals(payload, getRes.getString("valueJson"));
+    }
 }

@@ -9,7 +9,10 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
+import vm from 'node:vm';
+import { webcrypto } from 'node:crypto';
 const smartAiCoreMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_core.js'));
+const providersMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_providers.js'));
 const intel = require(path.join(rootDir, 'app/src/main/assets/smart_ai_intelligence.js'));
 const learning = require(path.join(rootDir, 'app/src/main/assets/smart_ai_learning.js'));
 
@@ -454,4 +457,237 @@ test('Cross-platform wiring, official stats exclusion guard, and PWA parity chec
   assert.ok(!/\beval\s*\(/.test(learningJs));
   assert.ok(!/\bnew\s+Function\b/.test(learningJs));
   assert.ok(!/\bonclick\s*=/i.test(learningJs));
+  assert.ok(learningJs.includes('var(--accent-text,#fff)'));
+  assert.doesNotMatch(learningJs, /color:#fff/);
+});
+
+test('Phase 3D: real SMART_AI_PROVIDERS activeId, rawText/assistantText, string errors, debounced typing, onTick, and corrupt recovery', async () => {
+  const storage = smartAiCoreMod.createMemoryStorageAdapter();
+  const aiCore = smartAiCoreMod.createSmartAiCore({ storageAdapter: storage, env: { platform: 'pwa' } });
+
+  const requestedUrls = [];
+  let returnErrorNext = false;
+  const fakeFetch = async (url, opts) => {
+    requestedUrls.push(String(url));
+    if (returnErrorNext) {
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: () => '' },
+        text: async () => JSON.stringify({ error: { message: 'محدودیت نرخ درخواست موقت' } })
+      };
+    }
+    const payload = {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            questions: [
+              { type: 'multiple_choice', question: 'سوال واقعی از سرویس فعال؟', options: ['بله', 'خیر'], correctIndex: 0, explanation: 'توضیح', topic: 'الکترومغناطیس' }
+            ]
+          })
+        }
+      }]
+    };
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (k) => k && k.toLowerCase() === 'content-type' ? 'application/json' : '' },
+      text: async () => JSON.stringify(payload)
+    };
+  };
+
+  const providers = providersMod.createProviderEngine({ aiCore, fetchFn: fakeFetch });
+  await providers.configs.save({ id: 'openai', preset: 'openai', model: 'gpt-4o-mini', enabled: true });
+  await providers.configs.save({ id: 'groq', preset: 'groq', model: 'llama-3.3-70b-versatile', enabled: true });
+  await providers.keys.set('openai', 'sk-openai-fake-key-999999');
+  await providers.keys.set('groq', 'gsk_fake_groq_key_1234567890');
+  await providers.configs.setActive('groq');
+
+  let fakeNow = 50000;
+  let tickCount = 0;
+  let changeCount = 0;
+  let intervalFn = null;
+  let timeoutFn = null;
+  const host = createHostMock();
+
+  const ctrl = learning.createLearningController({
+    aiCore,
+    providers,
+    intelligence: intel,
+    hostDeps: host,
+    now: () => fakeNow,
+    setInterval: (fn) => { intervalFn = fn; return 77; },
+    clearInterval: () => { intervalFn = null; },
+    setTimeout: (fn) => { timeoutFn = fn; return 88; },
+    clearTimeout: () => { timeoutFn = null; },
+    onTick: () => { tickCount++; },
+    onChange: () => { changeCount++; }
+  });
+  await ctrl.init();
+
+  // Real provider integration respects configs.getActiveId() === 'groq' and reads rawText/assistantText
+  ctrl.updateQuizForm({ catId: 2, subject: 'فیزیک', topic: 'مغناطیس', count: 1, useTimer: true, questionTypes: ['multiple_choice', 'short_answer'] });
+  const gen = await ctrl.generateQuiz();
+  assert.equal(gen.ok, true);
+  assert.ok(requestedUrls[0].includes('api.groq.com'), `Expected groq endpoint, got ${requestedUrls[0]}`);
+  assert.equal(ctrl.state.quizDraft.questions.length, 1);
+
+  // String error returned by real providers.sendChatCompletion is surfaced in Persian UI state
+  returnErrorNext = true;
+  const failGen = await ctrl.generateQuiz();
+  assert.equal(failGen.ok, false);
+  assert.ok(ctrl.state.errorMsg.length > 0);
+  assert.notEqual(ctrl.state.errorMsg, 'خطا در تولید کوییز. پاسخ‌های قبلی شما حفظ شده‌اند.');
+
+  // Timer tick triggers lightweight onTick without full onChange repaint
+  ctrl.startQuizFromDraft();
+  const changesBeforeTick = changeCount;
+  fakeNow += 3000;
+  assert.ok(typeof intervalFn === 'function');
+  intervalFn();
+  assert.equal(tickCount, 1);
+  assert.equal(changeCount, changesBeforeTick);
+  assert.equal(ctrl.state.activeQuiz.elapsedSec, 3);
+
+  // Debounced setTextAnswer does not emit or immediately write until flushed / backgrounded
+  const qid = ctrl.state.activeQuiz.questions[0].id;
+  ctrl.setTextAnswer(qid, 'پاسخ موقت تشریحی');
+  assert.ok(typeof timeoutFn === 'function');
+  ctrl.onAppHidden(); // must flush debounced text immediately
+  assert.equal(timeoutFn, null);
+  const storedActive = await aiCore.preferences.get(learning.PREF_KEYS.ACTIVE_QUIZ);
+  assert.equal(JSON.parse(storedActive.valueJson).answers[qid].text, 'پاسخ موقت تشریحی');
+  ctrl.stopTicker();
+
+  // Corrupt saved quiz + oversize cardReviewMeta sanitization on init()
+  await aiCore.preferences.set(learning.PREF_KEYS.ACTIVE_QUIZ, { questions: [null, {}, { question: '   ' }], finalized: false });
+  const hugeMeta = {};
+  for (let i = 0; i < 520; i++) hugeMeta['c_' + i] = { status: 'known', lastReviewedAt: i + 1 };
+  await aiCore.preferences.set(learning.PREF_KEYS.CARD_REVIEW_META, hugeMeta);
+
+  const ctrlRecovered = learning.createLearningController({ aiCore, providers, intelligence: intel, hostDeps: host });
+  const recInit = await ctrlRecovered.init();
+  assert.equal(recInit.restoredActiveQuiz, false);
+  assert.equal(ctrlRecovered.state.activeQuiz, null);
+  assert.equal(Object.keys(ctrlRecovered.state.cardReviewMeta).length, 500);
+});
+
+test('Phase 3D: host DB.exams official stats exclude saved ai_practice quizzes and updateHostCardStatus updates Leitner nextTs', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)]
+    .map(m => m[1])
+    .filter(s => s.trim().length > 0);
+  let appScript = scripts[scripts.length - 1];
+  const lastIdx = appScript.lastIndexOf('})();');
+  appScript = appScript.slice(0, lastIdx) +
+    `\nwindow.__STS_TEST_API = { DB, UI, calcGamification, weekSummary, catStats, renderStatsTab, renderCategoryDetailView, isOfficialExamRecord, isExamRecordScored, dateKey, SMART_AI_UI_DEPS_HOLDER: null };\n` +
+    appScript.slice(lastIdx);
+
+  const storageMap = new Map();
+  let capturedUiDeps = null;
+  const makeEl = (id) => ({
+    id, innerHTML: '', textContent: '', value: '', style: { display: '' }, attributes: {}, children: [], dataset: {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; },
+    classList: { add() {}, remove() {}, toggle() { return false; }, contains() { return false; } },
+    appendChild(c) { this.children.push(c); return c; },
+    focus() {}, setSelectionRange() {}, remove() {}
+  });
+  const els = new Map([
+    'styleInject', 'appMain', 'appNav', 'brandLogo', 'brandTitle', 'modalBg', 'modalBody',
+    'drawerBg', 'drawer', 'toastHost', 'themePreviewHost', 'themeFullscreenHost', 'topLivePill', 'topLiveDot', 'topLiveText', 'moreBadge'
+  ].map(id => [id, makeEl(id)]));
+  const metaTheme = makeEl('meta-theme-color');
+  const timers = [];
+  const sandbox = {
+    console, Math, Date, JSON, Number, String, Boolean, Array, Object, Set, Map, RegExp, Intl, Error, Promise,
+    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, crypto: webcrypto,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    navigator: { vibrate: () => {} },
+    location: { protocol: 'https:', hostname: 'localhost' },
+    fetch: () => Promise.resolve({ ok: false, status: 503, text: async () => '' }),
+    scrollY: 0, innerWidth: 400, innerHeight: 820, scrollTo: () => {}, addEventListener: () => {},
+    requestAnimationFrame: (cb) => { if (cb) cb(); },
+    SMART_AI_UI: { init(deps) { capturedUiDeps = deps; } },
+    localStorage: {
+      getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+      setItem: (k, v) => storageMap.set(k, String(v)),
+      removeItem: k => storageMap.delete(k)
+    },
+    document: {
+      title: 'PAG Smart Sheet', hidden: false, activeElement: null,
+      documentElement: { style: { setProperty() {} } },
+      body: { className: 'theme-midnight', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } }, appendChild() {} },
+      head: { appendChild() {} },
+      createElement: t => makeEl('dyn-' + t),
+      querySelector: sel => sel === 'meta[name="theme-color"]' ? metaTheme : (sel && sel.startsWith('#') ? (els.get(sel.slice(1)) || null) : null),
+      querySelectorAll: () => [], addEventListener: () => {}
+    }
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(appScript, sandbox, { filename: 'app/src/main/assets/index.html' });
+  while (timers.length) timers.shift()();
+
+  const api = sandbox.__STS_TEST_API;
+  const nowTs = Date.now();
+  api.DB.categories = [{ id: 1, name: 'فیزیک', color: '#38bdf8' }];
+  api.DB.exams = [
+    { id: 'ex_off_1', ts: nowTs, catId: 1, title: 'آزمون رسمی ۱', count: 10, correct: 8, wrong: 2, blank: 0, percent: 80, rawPercent: 80, incompleteKey: false, hardMarks: [] }
+  ];
+  api.DB.cards = [
+    { id: 'card_1', catId: 1, front: 'Q', back: 'A', box: 0, nextTs: nowTs - 1000, reviewStatus: 'new' }
+  ];
+
+  // Explicitly save an AI practice quiz to host DB.exams
+  const saveAiRes = capturedUiDeps.saveCompletedQuizToExamHistory({
+    id: 'ai_q1',
+    title: '[تمرین AI] فیزیک',
+    catId: 1,
+    ts: nowTs,
+    count: 5,
+    correct: 0,
+    wrong: 5,
+    blank: 0,
+    incompleteKey: true,
+    percent: null,
+    excludeFromOfficialStats: true,
+    sourceType: 'ai_practice'
+  });
+  assert.equal(saveAiRes.ok, true);
+  assert.equal(api.DB.exams.length, 2);
+
+  // Official stats MUST remain strictly 1 exam @ 80%
+  assert.equal(api.calcGamification().examCount, 1);
+  const ws = api.weekSummary(0, nowTs);
+  assert.equal(ws.exams.length, 1);
+  assert.equal(ws.avgPct, 80);
+
+  const cs = api.catStats(1);
+  assert.equal(cs.list.length, 2);
+  assert.equal(cs.count, 1);
+  assert.equal(cs.weekCount, 1);
+  assert.equal(cs.todayCount, 1);
+  assert.equal(cs.avg, 80);
+
+  // Stats tab HTML must reflect 8 صحیح (official only), not 8+0; intelligence input sees only 1 official exam
+  const statsHtml = api.renderStatsTab();
+  assert.ok(statsHtml.includes('صحیح <b>۸</b> • غلط <b>۲</b>'));
+  const intelIn = capturedUiDeps.getIntelligenceInput();
+  assert.equal(intelIn.exams.length, 1);
+  assert.equal(intelIn.exams[0].id, 'ex_off_1');
+
+  // Category detail renders AI badge instead of 0% for ai_practice history item
+  api.UI.catId = 1;
+  api.UI.catTab = 'hist';
+  const catHtml = api.renderCategoryDetailView();
+  assert.ok(catHtml.includes('تمرین هوشمند AI'));
+  assert.ok(catHtml.includes('>AI<'));
+
+  // Host Leitner status update MUST bump nextTs into the future and increment fcDone
+  const updRes = capturedUiDeps.updateHostCardStatus('card_1', 'known');
+  assert.equal(updRes.ok, true);
+  assert.equal(api.DB.cards[0].box, 1);
+  assert.ok(api.DB.cards[0].nextTs > Date.now() + 86400000);
+  assert.equal(api.DB.meta.fcDone, 1);
 });

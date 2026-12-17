@@ -423,61 +423,66 @@ public final class AiProviderHttpGateway {
 
         final String secretForRedaction = rawKey;
         final String targetHost = urlCheck.host;
-        executor.execute(() -> {
-            try {
-                if (active.cancelled.get()) {
-                    emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
-                    return;
+        try {
+            executor.execute(() -> {
+                try {
+                    if (active.cancelled.get()) {
+                        emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
+                        return;
+                    }
+                    // For custom test transports, perform DNS check here on the worker thread.
+                    // For production HttpURLConnection, PinnedDnsSslSocketFactory resolves & validates
+                    // DNS strictly once directly inside socket connect().
+                    if (resolveDns && !isDefaultTransport) {
+                        AiProviderSecurity.resolveAndVerifyPublicAddress(targetHost, dnsResolver);
+                    }
+                    if (active.cancelled.get()) {
+                        emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
+                        return;
+                    }
+                    Response resp = transport.execute(req, active.cancelled, eventJson -> {
+                        String safeEvent = AiProviderSecurity.redactSecretsUnlimited(eventJson, secretForRedaction);
+                        emitter.emit(safeEvent);
+                    });
+                    if (active.cancelled.get()) {
+                        emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
+                        return;
+                    }
+                    String safeBody = resp.streamed ? "" : resp.body;
+                    boolean ok = resp.status >= 200 && resp.status < 300;
+                    JSONObject done = new JSONObject()
+                            .put("type", "done")
+                            .put("requestId", requestId)
+                            .put("ok", ok)
+                            .put("status", resp.status)
+                            .put("contentType", resp.contentType)
+                            .put("retryAfter", resp.retryAfter)
+                            .put("streamed", resp.streamed)
+                            .put("body", ok
+                                    ? safeBody
+                                    : AiProviderSecurity.redactSecrets(safeBody, secretForRedaction));
+                    emitDone(emitter, done.toString());
+                } catch (BlockedHostException | SecurityException se) {
+                    emitDone(emitter, errJson(requestId, "PRIVATE_HOST_BLOCKED", "Endpoint resolves to a private or restricted IP address", 0, ""));
+                } catch (ResponseTooLargeException rtle) {
+                    emitDone(emitter, errJson(requestId, "MALFORMED_RESPONSE", "Response exceeded size limit", 0, ""));
+                } catch (SocketTimeoutException te) {
+                    emitDone(emitter, errJson(requestId, "TIMEOUT", "Request timed out", 0, ""));
+                } catch (Exception e) {
+                    if (active.cancelled.get()) {
+                        emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
+                    } else {
+                        emitDone(emitter, errJson(requestId, "NETWORK_UNAVAILABLE", "Network request failed", 0, ""));
+                    }
+                } finally {
+                    activeRequests.remove(requestId);
+                    closeQuietly(active.connection);
                 }
-                // For custom test transports, perform DNS check here on the worker thread.
-                // For production HttpURLConnection, PinnedDnsSslSocketFactory resolves & validates
-                // DNS strictly once directly inside socket connect().
-                if (resolveDns && !isDefaultTransport) {
-                    AiProviderSecurity.resolveAndVerifyPublicAddress(targetHost, dnsResolver);
-                }
-                if (active.cancelled.get()) {
-                    emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
-                    return;
-                }
-                Response resp = transport.execute(req, active.cancelled, eventJson -> {
-                    String safeEvent = AiProviderSecurity.redactSecretsUnlimited(eventJson, secretForRedaction);
-                    emitter.emit(safeEvent);
-                });
-                if (active.cancelled.get()) {
-                    emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
-                    return;
-                }
-                String safeBody = resp.streamed ? "" : resp.body;
-                boolean ok = resp.status >= 200 && resp.status < 300;
-                JSONObject done = new JSONObject()
-                        .put("type", "done")
-                        .put("requestId", requestId)
-                        .put("ok", ok)
-                        .put("status", resp.status)
-                        .put("contentType", resp.contentType)
-                        .put("retryAfter", resp.retryAfter)
-                        .put("streamed", resp.streamed)
-                        .put("body", ok
-                                ? safeBody
-                                : AiProviderSecurity.redactSecrets(safeBody, secretForRedaction));
-                emitDone(emitter, done.toString());
-            } catch (BlockedHostException | SecurityException se) {
-                emitDone(emitter, errJson(requestId, "PRIVATE_HOST_BLOCKED", "Endpoint resolves to a private or restricted IP address", 0, ""));
-            } catch (ResponseTooLargeException rtle) {
-                emitDone(emitter, errJson(requestId, "MALFORMED_RESPONSE", "Response exceeded size limit", 0, ""));
-            } catch (SocketTimeoutException te) {
-                emitDone(emitter, errJson(requestId, "TIMEOUT", "Request timed out", 0, ""));
-            } catch (Exception e) {
-                if (active.cancelled.get()) {
-                    emitDone(emitter, errJson(requestId, "CANCELLED", "Request cancelled", 0, ""));
-                } else {
-                    emitDone(emitter, errJson(requestId, "NETWORK_UNAVAILABLE", "Network request failed", 0, ""));
-                }
-            } finally {
-                activeRequests.remove(requestId);
-                closeQuietly(active.connection);
-            }
-        });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ree) {
+            activeRequests.remove(requestId);
+            return errJson(requestId, "GATEWAY_SHUTDOWN", "HTTP gateway is shutting down", 0, "");
+        }
 
         try {
             return new JSONObject().put("ok", true).put("requestId", requestId).put("started", true).toString();

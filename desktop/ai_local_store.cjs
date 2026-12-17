@@ -81,6 +81,47 @@ function atomicWriteJson(filePath, data) {
   fs.renameSync(tmpPath, filePath);
 }
 
+function isPlainObject(v) {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function isValidStoreShape(parsed) {
+  return Boolean(
+    isPlainObject(parsed) &&
+    isPlainObject(parsed.conversations) &&
+    isPlainObject(parsed.messages) &&
+    isPlainObject(parsed.memories) &&
+    isPlainObject(parsed.planBatches) &&
+    isPlainObject(parsed.preferences) &&
+    isPlainObject(parsed.examDetails)
+  );
+}
+
+function normalizeStoreShape(raw) {
+  return {
+    schemaVersion: 1,
+    conversations: isPlainObject(raw && raw.conversations) ? raw.conversations : {},
+    messages: isPlainObject(raw && raw.messages) ? raw.messages : {},
+    memories: isPlainObject(raw && raw.memories) ? raw.memories : {},
+    planBatches: isPlainObject(raw && raw.planBatches) ? raw.planBatches : {},
+    preferences: isPlainObject(raw && raw.preferences) ? raw.preferences : {},
+    examDetails: isPlainObject(raw && raw.examDetails) ? raw.examDetails : {}
+  };
+}
+
+function safeReadValidatedStore(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return { ok: false, missing: true };
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw || !raw.trim()) return { ok: false, corrupt: true };
+    const parsed = JSON.parse(raw);
+    if (!isValidStoreShape(parsed)) return { ok: false, corrupt: true };
+    return { ok: true, data: normalizeStoreShape(parsed) };
+  } catch {
+    return { ok: false, corrupt: true };
+  }
+}
+
 function safeReadJson(filePath, fallbackFactory) {
   try {
     if (!fs.existsSync(filePath)) return fallbackFactory();
@@ -102,24 +143,48 @@ function createDesktopAiStore(options) {
   }
   const baseDir = path.join(opts.userDataDir, 'smart_ai');
   const storePath = path.join(baseDir, 'ai_store.json');
+  const storeLastGoodPath = path.join(baseDir, 'ai_store.last_good.json');
   const keysPath = path.join(baseDir, 'ai_keys.json');
   const safeStorage = opts.safeStorage || null;
+  let lastRecoveryInfo = null;
+
+  function preserveCorruptFile(corruptSrcPath) {
+    try {
+      if (!fs.existsSync(corruptSrcPath)) return '';
+      const dest = path.join(baseDir, `ai_store.corrupt.${Date.now()}.json`);
+      fs.copyFileSync(corruptSrcPath, dest);
+      return dest;
+    } catch {
+      return '';
+    }
+  }
 
   function loadStore() {
-    const raw = safeReadJson(storePath, emptyStoreData);
-    return {
-      schemaVersion: 1,
-      conversations: (raw.conversations && typeof raw.conversations === 'object' && !Array.isArray(raw.conversations)) ? raw.conversations : {},
-      messages: (raw.messages && typeof raw.messages === 'object' && !Array.isArray(raw.messages)) ? raw.messages : {},
-      memories: (raw.memories && typeof raw.memories === 'object' && !Array.isArray(raw.memories)) ? raw.memories : {},
-      planBatches: (raw.planBatches && typeof raw.planBatches === 'object' && !Array.isArray(raw.planBatches)) ? raw.planBatches : {},
-      preferences: (raw.preferences && typeof raw.preferences === 'object' && !Array.isArray(raw.preferences)) ? raw.preferences : {},
-      examDetails: (raw.examDetails && typeof raw.examDetails === 'object' && !Array.isArray(raw.examDetails)) ? raw.examDetails : {}
-    };
+    const primary = safeReadValidatedStore(storePath);
+    if (primary.ok) return primary.data;
+    if (primary.corrupt) {
+      const backupFile = preserveCorruptFile(storePath);
+      const recovered = safeReadValidatedStore(storeLastGoodPath);
+      if (recovered.ok) {
+        lastRecoveryInfo = {
+          recoveredAt: Date.now(),
+          corruptBackupPath: backupFile,
+          source: 'last_good'
+        };
+        atomicWriteJson(storePath, recovered.data);
+        return recovered.data;
+      }
+    }
+    return emptyStoreData();
   }
 
   function saveStore(data) {
-    atomicWriteJson(storePath, data);
+    const normalized = normalizeStoreShape(data);
+    if (!isValidStoreShape(normalized)) {
+      throw new Error('INVALID_STORE_SHAPE');
+    }
+    atomicWriteJson(storePath, normalized);
+    atomicWriteJson(storeLastGoodPath, normalized);
   }
 
   function isEncryptionAvailable() {
@@ -163,7 +228,8 @@ function createDesktopAiStore(options) {
           memories: Object.keys(s.memories).length,
           planBatches: Object.keys(s.planBatches).length,
           preferences: Object.keys(s.preferences).length,
-          examDetails: Object.keys(s.examDetails).length
+          examDetails: Object.keys(s.examDetails).length,
+          recoveredFromLastGood: Boolean(lastRecoveryInfo)
         };
       }
       case 'ai:storage:wipe': {
@@ -548,6 +614,7 @@ function createDesktopAiStore(options) {
   return {
     baseDir,
     storePath,
+    storeLastGoodPath,
     keysPath,
     handle,
     readApiKeyForMainProcessOnly,

@@ -34,7 +34,7 @@ public class SmartAiDatabase extends SQLiteOpenHelper {
     static final int MAX_TITLE_CHARS = 120;
     static final int MAX_MESSAGE_CHARS = 32_000;
     static final int MAX_MEMORY_CHARS = 2_000;
-    static final int MAX_PREF_CHARS = 16_384;
+    static final int MAX_PREF_CHARS = 262_144;
     static final int MAX_PLAN_JSON_CHARS = 256_000;
     static final int MAX_METADATA_JSON_CHARS = 32_768;
 

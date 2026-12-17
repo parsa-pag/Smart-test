@@ -59,7 +59,7 @@
     '.sal-check input{width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;}',
     '.sal-btn{min-height:44px;padding:0 14px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s,opacity .15s;}',
     '.sal-btn:disabled{opacity:.5;cursor:not-allowed;}',
-    '.sal-btn-primary{background:var(--accent);color:#fff;border-color:transparent;}',
+    '.sal-btn-primary{background:var(--accent);color:var(--accent-text,#fff);border-color:transparent;}',
     '.sal-btn-ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
     '.sal-btn-warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
     '.sal-btn-bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
@@ -83,7 +83,7 @@
     '.sal-opt{width:100%;text-align:right;min-height:48px;padding:10px 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:13.5px;line-height:1.65;cursor:pointer;display:flex;align-items:flex-start;gap:10px;}',
     '.sal-opt.selected{border-color:var(--accent);background:var(--accent-soft);font-weight:700;}',
     '.sal-opt-key{min-width:26px;height:26px;border-radius:8px;background:var(--surface-2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex-shrink:0;}',
-    '.sal-opt.selected .sal-opt-key{background:var(--accent);color:#fff;}',
+    '.sal-opt.selected .sal-opt-key{background:var(--accent);color:var(--accent-text,#fff);}',
     '.sal-stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;}',
     '.sal-stat{background:var(--surface-2);border:1px solid var(--border-soft);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:3px;text-align:center;}',
     '.sal-stat b{font-size:18px;font-weight:900;color:var(--text);}',
@@ -196,11 +196,16 @@
     var intelligence = opts.intelligence || null;
     var hostDeps = opts.hostDeps || {};
     var onChange = typeof opts.onChange === 'function' ? opts.onChange : function () {};
+    var onTick = typeof opts.onTick === 'function' ? opts.onTick : null;
     var nowFn = typeof opts.now === 'function' ? opts.now : function () { return Date.now(); };
     var setIntervalFn = typeof opts.setInterval === 'function' ? opts.setInterval : (typeof setInterval === 'function' ? setInterval : null);
     var clearIntervalFn = typeof opts.clearInterval === 'function' ? opts.clearInterval : (typeof clearInterval === 'function' ? clearInterval : null);
+    var setTimeoutFn = typeof opts.setTimeout === 'function' ? opts.setTimeout : (typeof setTimeout === 'function' ? setTimeout : null);
+    var clearTimeoutFn = typeof opts.clearTimeout === 'function' ? opts.clearTimeout : (typeof clearTimeout === 'function' ? clearTimeout : null);
 
     var tickerId = null;
+    var persistDebounceId = null;
+    var dirtyTextPersist = false;
 
     var state = {
       initialized: false,
@@ -281,7 +286,28 @@
       if (!aiCore || !aiCore.preferences || typeof aiCore.preferences.set !== 'function') {
         return Promise.resolve({ ok: false });
       }
-      return Promise.resolve(aiCore.preferences.set(key, value)).catch(function () { return { ok: false }; });
+      return Promise.resolve(aiCore.preferences.set(key, value)).then(function (res) {
+        if (res && res.ok === false && key === PREF_ACTIVE_QUIZ && !state.errorMsg) {
+          state.noticeMsg = 'هشدار: فضای ذخیره‌سازی موقت محدود است؛ لطفاً کوییز را همین‌جا به پایان برسانید.';
+        }
+        return res || { ok: true };
+      }).catch(function () { return { ok: false }; });
+    }
+
+    function pruneCardReviewMeta(metaObj) {
+      var map = (metaObj && typeof metaObj === 'object' && !Array.isArray(metaObj)) ? metaObj : {};
+      var keys = Object.keys(map);
+      if (keys.length <= 500) return map;
+      keys.sort(function (a, b) {
+        var ta = Number((map[a] && map[a].lastReviewedAt) || 0);
+        var tb = Number((map[b] && map[b].lastReviewedAt) || 0);
+        return tb - ta;
+      });
+      var pruned = {};
+      for (var i = 0; i < 500; i++) {
+        pruned[keys[i]] = map[keys[i]];
+      }
+      return pruned;
     }
 
     function readCategories() {
@@ -328,11 +354,31 @@
       if (!providers || !providers.configs || typeof providers.configs.list !== 'function') {
         return Promise.resolve(null);
       }
-      return Promise.resolve(providers.configs.list()).then(function (list) {
-        var arr = Array.isArray(list) ? list : [];
+      var activeIdPromise = typeof providers.configs.getActiveId === 'function'
+        ? Promise.resolve(providers.configs.getActiveId()).catch(function () { return ''; })
+        : Promise.resolve('');
+      return Promise.all([
+        Promise.resolve(providers.configs.list()),
+        activeIdPromise
+      ]).then(function (pair) {
+        var arr = Array.isArray(pair[0]) ? pair[0] : [];
+        var activeId = typeof pair[1] === 'string' ? pair[1] : '';
+        if (activeId) {
+          var byActiveId = arr.find(function (c) { return c && c.id === activeId && c.enabled !== false; });
+          if (byActiveId) return byActiveId;
+        }
         return arr.find(function (c) { return c && c.isActive && c.enabled !== false; }) ||
           arr.find(function (c) { return c && c.enabled !== false; }) || null;
       }).catch(function () { return null; });
+    }
+
+    function extractProviderError(res, fallbackMsg) {
+      if (!res) return { code: 'PROVIDER_FAILED', message: fallbackMsg };
+      var code = res.code || (res.error && typeof res.error === 'object' && res.error.code) || 'PROVIDER_FAILED';
+      var message = typeof res.error === 'string'
+        ? res.error
+        : ((res.error && typeof res.error === 'object' && res.error.message) || res.message || fallbackMsg);
+      return { code: String(code || 'PROVIDER_FAILED'), message: String(message || fallbackMsg) };
     }
 
     function callProvider(systemPrompt, userPrompt) {
@@ -351,7 +397,8 @@
             { role: 'user', content: userPrompt }
           ],
           stream: false,
-          responseFormat: cfg.supportsJsonMode ? { type: 'json_object' } : undefined
+          temperature: 0.4,
+          maxTokens: 2500
         }));
       }).catch(function (err) {
         return {
@@ -366,6 +413,8 @@
 
     function extractProviderText(res) {
       if (!res) return '';
+      if (typeof res.rawText === 'string' && res.rawText) return res.rawText;
+      if (typeof res.assistantText === 'string' && res.assistantText) return res.assistantText;
       if (typeof res.text === 'string' && res.text) return res.text;
       if (typeof res.content === 'string' && res.content) return res.content;
       if (res.data && typeof res.data.text === 'string') return res.data.text;
@@ -374,7 +423,44 @@
       return '';
     }
 
+    function clearDebounceTimer() {
+      if (persistDebounceId !== null && clearTimeoutFn) {
+        clearTimeoutFn(persistDebounceId);
+        persistDebounceId = null;
+      }
+    }
+
+    function flushPendingPersist() {
+      clearDebounceTimer();
+      if (dirtyTextPersist) {
+        dirtyTextPersist = false;
+        persistActiveQuiz();
+      }
+    }
+
+    function scheduleDebouncedPersist() {
+      dirtyTextPersist = true;
+      clearDebounceTimer();
+      if (!setTimeoutFn) {
+        dirtyTextPersist = false;
+        persistActiveQuiz();
+        return;
+      }
+      persistDebounceId = setTimeoutFn(function () {
+        persistDebounceId = null;
+        if (dirtyTextPersist) {
+          dirtyTextPersist = false;
+          persistActiveQuiz();
+        }
+      }, 450);
+    }
+
     function stopTicker() {
+      clearDebounceTimer();
+      if (dirtyTextPersist) {
+        dirtyTextPersist = false;
+        persistActiveQuiz();
+      }
       if (tickerId !== null && clearIntervalFn) {
         clearIntervalFn(tickerId);
         tickerId = null;
@@ -400,6 +486,8 @@
     }
 
     function persistActiveQuiz() {
+      clearDebounceTimer();
+      dirtyTextPersist = false;
       if (!state.activeQuiz) {
         return writePref(PREF_ACTIVE_QUIZ, null);
       }
@@ -407,7 +495,10 @@
     }
 
     function startTicker() {
-      stopTicker();
+      if (tickerId !== null && clearIntervalFn) {
+        clearIntervalFn(tickerId);
+        tickerId = null;
+      }
       if (!setIntervalFn) return;
       if (state.subView !== 'quiz_take' || !state.activeQuiz || !state.activeQuiz.useTimer || state.activeQuiz.finalized || state.activeQuiz.pausedAt) {
         return;
@@ -418,7 +509,11 @@
           return;
         }
         commitActiveQuestionTime();
-        emit();
+        if (onTick) {
+          onTick(state.activeQuiz.elapsedSec || 0);
+        } else {
+          emit();
+        }
       }, 1000);
       if (tickerId && typeof tickerId.unref === 'function') {
         tickerId.unref();
@@ -467,8 +562,10 @@
         readPref(PREF_CARD_REVIEW_META, {})
       ]).then(function (results) {
         var savedActive = results[0];
-        var savedHist = Array.isArray(results[1]) ? results[1] : [];
-        var savedMeta = (results[2] && typeof results[2] === 'object') ? results[2] : {};
+        var savedHist = Array.isArray(results[1])
+          ? results[1].filter(function (h) { return h && typeof h === 'object' && typeof h.id === 'string' && Number(h.totalQuestions) > 0; })
+          : [];
+        var savedMeta = (results[2] && typeof results[2] === 'object' && !Array.isArray(results[2])) ? pruneCardReviewMeta(results[2]) : {};
 
         state.quizHistory = savedHist.slice(0, MAX_QUIZ_HISTORY);
         state.finalizedQuizIds = {};
@@ -479,9 +576,13 @@
         }
         state.cardReviewMeta = savedMeta;
 
-        if (savedActive && typeof savedActive === 'object' && Array.isArray(savedActive.questions) && savedActive.questions.length > 0 && !savedActive.finalized) {
-          savedActive.answers = savedActive.answers && typeof savedActive.answers === 'object' ? savedActive.answers : {};
-          savedActive.currentIndex = Math.max(0, Math.min(savedActive.questions.length - 1, Number(savedActive.currentIndex) || 0));
+        var cleanSavedQuestions = (savedActive && typeof savedActive === 'object' && Array.isArray(savedActive.questions))
+          ? savedActive.questions.filter(function (q) { return q && typeof q === 'object' && typeof q.question === 'string' && q.question.trim().length > 0; })
+          : [];
+        if (savedActive && cleanSavedQuestions.length > 0 && !savedActive.finalized) {
+          savedActive.questions = cleanSavedQuestions;
+          savedActive.answers = (savedActive.answers && typeof savedActive.answers === 'object' && !Array.isArray(savedActive.answers)) ? savedActive.answers : {};
+          savedActive.currentIndex = Math.max(0, Math.min(cleanSavedQuestions.length - 1, Number(savedActive.currentIndex) || 0));
           savedActive.pausedAt = 0;
           savedActive.questionEnteredAt = nowFn();
           state.activeQuiz = savedActive;
@@ -608,18 +709,18 @@
         state.busy = false;
         state.busyKind = '';
         if (!res || res.ok === false) {
-          state.errorMsg = (res && res.error && res.error.message) || 'خطا در تولید کوییز. پاسخ‌های قبلی شما حفظ شده‌اند.';
+          var errInfo = extractProviderError(res, 'خطا در تولید کوییز. پاسخ‌های قبلی شما حفظ شده‌اند.');
+          state.errorMsg = errInfo.message;
           emit();
-          return { ok: false, code: (res && res.error && res.error.code) || 'PROVIDER_FAILED', error: state.errorMsg };
+          return { ok: false, code: errInfo.code, error: state.errorMsg };
         }
         var rawText = extractProviderText(res);
-        var existingStems = (state.quizDraft && Array.isArray(state.quizDraft.questions)) ? [] : [];
         var validation = (intelligence && typeof intelligence.validateGeneratedQuiz === 'function')
           ? intelligence.validateGeneratedQuiz(rawText, {
               maxQuestions: count,
               topic: form.topic,
               defaultType: types[0],
-              existingStems: existingStems
+              existingStems: []
             })
           : { ok: false, questions: [], errors: ['ماژول اعتبارسنجی در دسترس نیست'], duplicatesRemoved: 0 };
 
@@ -786,7 +887,7 @@
       if (!q) return false;
       if (!aq.answers[questionId]) aq.answers[questionId] = { selectedIndex: null, text: '', timeSec: 0, flagged: false };
       aq.answers[questionId].text = String(textValue == null ? '' : textValue).slice(0, 1200);
-      persistActiveQuiz();
+      scheduleDebouncedPersist();
       return true;
     }
 
@@ -1000,9 +1101,10 @@
         state.busy = false;
         state.busyKind = '';
         if (!res || res.ok === false) {
-          state.errorMsg = (res && res.error && res.error.message) || 'خطا در تولید فلش‌کارت.';
+          var cardErr = extractProviderError(res, 'خطا در تولید فلش‌کارت.');
+          state.errorMsg = cardErr.message;
           emit();
-          return { ok: false, error: state.errorMsg };
+          return { ok: false, code: cardErr.code, error: state.errorMsg };
         }
         var rawText = extractProviderText(res);
         var validation = (intelligence && typeof intelligence.validateGeneratedFlashcards === 'function')
@@ -1120,6 +1222,7 @@
             verified: false
           };
         }
+        state.cardReviewMeta = pruneCardReviewMeta(state.cardReviewMeta);
         writePref(PREF_CARD_REVIEW_META, state.cardReviewMeta);
         state.cardDraft = null;
         state.subView = 'cards_browse';
@@ -1177,9 +1280,16 @@
         status: status,
         lastReviewedAt: nowFn()
       });
+      state.cardReviewMeta = pruneCardReviewMeta(state.cardReviewMeta);
       writePref(PREF_CARD_REVIEW_META, state.cardReviewMeta);
       if (hostDeps && typeof hostDeps.updateHostCardStatus === 'function') {
-        hostDeps.updateHostCardStatus(cardId, status);
+        var hostRes = hostDeps.updateHostCardStatus(cardId, status);
+        if (hostRes && hostRes.ok === false) {
+          state.cardReviewMeta[key] = prev;
+          state.errorMsg = hostRes.error || 'به‌روزرسانی وضعیت کارت ذخیره نشد.';
+          emit();
+          return false;
+        }
       }
       if (state.subView === 'cards_study' && state.studyQueue.length > 0) {
         state.studyFlipped = false;
@@ -1253,6 +1363,7 @@
       onAppHidden: onAppHidden,
       onAppResume: onAppResume,
       stopTicker: stopTicker,
+      flushPendingPersist: flushPendingPersist,
       readCategories: readCategories,
       readHostExams: readHostExams,
       readHostCards: readHostCards
@@ -1931,6 +2042,7 @@
         providers: global.SMART_AI_PROVIDERS || null,
         intelligence: global.SMART_AI_INTELLIGENCE || null,
         hostDeps: hostDeps,
+        onTick: typeof hostDeps.onTick === 'function' ? hostDeps.onTick : null,
         onChange: function () {
           if (onHostRepaint) onHostRepaint();
         }

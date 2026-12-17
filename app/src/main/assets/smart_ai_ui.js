@@ -974,7 +974,8 @@
       var effectiveIncludeContext = state.includeContext;
       if (intelligence && typeof intelligence.buildPersonalizedPromptPack === 'function') {
         try {
-          var intelSnapshot = state.intelReport || (getIntelligenceInput ? await computeIntelligenceSnapshot() : null);
+          var intelSnapshot = getIntelligenceInput ? await computeIntelligenceSnapshot() : state.intelReport;
+          if (intelSnapshot) state.intelReport = intelSnapshot;
           var activeMems = state.memoryEnabled ? state.memories.filter(function (m) { return m && m.isActive; }) : [];
           var rawIn = getIntelligenceInput ? getIntelligenceInput() : null;
           var pack = intelligence.buildPersonalizedPromptPack(text, intelSnapshot, {
@@ -2599,6 +2600,16 @@
     if (stick && scroll) scroll.scrollTop = scroll.scrollHeight;
   }
 
+  function updateQuizTimerInPlace(elapsedSec) {
+    if (typeof document === 'undefined') return;
+    var timerEl = document.querySelector('#saiRoot [data-testid="sal_quiz_timer"]');
+    if (!timerEl) return;
+    var s = Math.max(0, Math.round(Number(elapsedSec) || 0));
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    timerEl.textContent = '⏱ ' + toFa((m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r);
+  }
+
   function readProviderFormFromDom() {
     if (typeof document === 'undefined') return { patch: {}, rawKey: '' };
     var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
@@ -2897,6 +2908,7 @@
         updateHostCardStatus: hostDeps.updateHostCardStatus,
         saveCompletedQuizToExamHistory: hostDeps.saveCompletedQuizToExamHistory,
         getStudySummarySnippet: hostDeps.getStudySummarySnippet,
+        onTick: updateQuizTimerInPlace,
         onChange: paintInPlace
       });
     }

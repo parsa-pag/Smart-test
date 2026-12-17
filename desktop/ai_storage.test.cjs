@@ -105,3 +105,33 @@ test('Desktop preload is sandbox-safe and main.cjs enforces origin check on IPC 
   assert.match(main, /ai_storage_preload\.cjs/);
   assert.match(main, /safeStorage/);
 });
+
+test('Desktop AI store preserves last_good backup and recovers cleanly when ai_store.json is corrupted', () => {
+  const dir = makeTempDir();
+  try {
+    const store1 = createDesktopAiStore({ userDataDir: dir, safeStorage: makeFakeSafeStorage(true) });
+    assert.equal(store1.handle('ai:conv:create', { id: 'dc_rec_1', title: 'گفتگوی پایدار' }).ok, true);
+    assert.equal(store1.handle('ai:pref:set', { key: 'ai_quiz_history_v1', value: [{ id: 'q1', totalQuestions: 5 }] }).ok, true);
+    assert.equal(fs.existsSync(store1.storeLastGoodPath), true);
+
+    // Corrupt primary ai_store.json cleanly
+    fs.writeFileSync(store1.storePath, '{corrupted_json: [', 'utf8');
+
+    const store2 = createDesktopAiStore({ userDataDir: dir, safeStorage: makeFakeSafeStorage(true) });
+    const listRes = store2.handle('ai:conv:list', {});
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.conversations.length, 1);
+    assert.equal(listRes.conversations[0].id, 'dc_rec_1');
+
+    const prefRes = store2.handle('ai:pref:get', { key: 'ai_quiz_history_v1' });
+    assert.equal(prefRes.found, true);
+
+    const statusRes = store2.handle('ai:storage:status', {});
+    assert.equal(statusRes.recoveredFromLastGood, true);
+
+    const smartAiFiles = fs.readdirSync(store2.baseDir);
+    assert.ok(smartAiFiles.some(f => f.startsWith('ai_store.corrupt.')), 'Corrupt primary store should be archived for forensics');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
