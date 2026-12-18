@@ -387,6 +387,47 @@
           actionLabel: 'اصلاح آدرس',
           actionType: 'open-providers'
         };
+      case 'UNSUPPORTED_PLATFORM':
+        return {
+          title: 'مدل آفلاین در این نسخه پشتیبانی نمی‌شود',
+          detail: 'اجرای مدل هوش مصنوعی آفلاین فقط در نسخه اندروید در دسترس است. در نسخه وب یا دسکتاپ می‌توانی از سرویس‌دهنده‌های آنلاین استفاده کنی.',
+          tone: 'warn',
+          actionLabel: 'تنظیم سرویس آنلاین',
+          actionType: 'open-providers'
+        };
+      case 'MODEL_NOT_DOWNLOADED':
+        return {
+          title: 'مدل آفلاین هنوز دانلود یا تأیید نشده است',
+          detail: 'برای استفاده آفلاین بدون اینترنت، ابتدا مدل Qwen3-0.6B (~۵۸۶ مگابایت) را از بخش سرویس‌ها دانلود کن.',
+          tone: 'warn',
+          actionLabel: 'رفتن به بخش دانلود مدل',
+          actionType: 'open-providers'
+        };
+      case 'INSUFFICIENT_RAM':
+      case 'OUT_OF_MEMORY':
+        return {
+          title: 'حافظه رم دستگاه کافی نیست',
+          detail: rawMessage ? String(rawMessage).slice(0, 240) : 'حافظه رم آزاد برای اجرای مدل آفلاین کافی نیست. چند برنامه پس‌زمینه را ببند یا از سرویس آنلاین استفاده کن.',
+          tone: 'bad',
+          actionLabel: 'تغییر سرویس‌دهنده',
+          actionType: 'open-providers'
+        };
+      case 'UNSUPPORTED_ABI':
+        return {
+          title: 'معماری پردازنده پشتیبانی نمی‌شود',
+          detail: rawMessage ? String(rawMessage).slice(0, 240) : 'اجرای مدل آفلاین روی پردازنده‌های ۶۴ بیتی (arm64-v8a / x86_64) پشتیبانی می‌شود.',
+          tone: 'bad',
+          actionLabel: 'تغییر سرویس‌دهنده',
+          actionType: 'open-providers'
+        };
+      case 'INFERENCE_ERROR':
+        return {
+          title: 'خطا در اجرای مدل آفلاین',
+          detail: rawMessage ? String(rawMessage).slice(0, 240) : 'موتور آفلاین نتوانست پاسخ تولید کند. یک بار دیگر امتحان کن یا حافظه را آزاد کن.',
+          tone: 'bad',
+          actionLabel: 'تلاش مجدد',
+          actionType: 'retry'
+        };
       case 'MALFORMED_RESPONSE':
       case 'SCHEMA_VALIDATION_FAILED':
         return {
@@ -527,11 +568,20 @@
       planBatches: [],
       editingBatchId: '',
       editingBatchTasks: null,
-      planStatusMsg: null
+      planStatusMsg: null,
+
+      // Phase 4A Next-Week Plan Integration & Offline AI state
+      applyingPlanKey: '',
+      pendingPlanConflict: null,
+      lastAppliedPlanBanner: null,
+      offlineStatus: null,
+      offlineStatusMsg: null
     };
 
     var activeAbortController = null;
     var streamFinalizedIds = new Set();
+    var offlineUnsubscribe = null;
+    var lastOfflineProgressPaintAt = 0;
 
     function emit() {
       onChange(state);
@@ -672,10 +722,57 @@
       } catch (e) {}
     }
 
+    function refreshOfflineStatus(silent) {
+      if (!providers || typeof providers.getOfflineModelStatus !== 'function') {
+        state.offlineStatus = {
+          supported: false,
+          platform: getPlatform(),
+          state: 'unsupported',
+          downloaded: false,
+          verified: false,
+          backend: 'cpu',
+          message: 'در این نسخه پشتیبانی نمی‌شود'
+        };
+        return state.offlineStatus;
+      }
+      state.offlineStatus = providers.getOfflineModelStatus();
+      if (!silent) emit();
+      return state.offlineStatus;
+    }
+
+    async function refreshPlanBatches() {
+      if (!aiCore || !aiCore.plans || typeof aiCore.plans.listBatches !== 'function') return;
+      try {
+        var bRes = await aiCore.plans.listBatches(50);
+        state.planBatches = (bRes && Array.isArray(bRes.batches)) ? bRes.batches : [];
+      } catch (e) {}
+    }
+
     async function init() {
       state.loading = true;
       emit();
+      if (!offlineUnsubscribe && providers && providers.offline && typeof providers.offline.subscribe === 'function') {
+        offlineUnsubscribe = providers.offline.subscribe(function (evt) {
+          if (evt && typeof evt === 'object') {
+            state.offlineStatus = Object.assign({}, state.offlineStatus || {}, evt, { platform: getPlatform() });
+          } else {
+            refreshOfflineStatus(true);
+          }
+          var nowMs = Date.now();
+          var stName = state.offlineStatus && state.offlineStatus.state;
+          if (stName === 'downloading' && (nowMs - lastOfflineProgressPaintAt < 250)) {
+            return;
+          }
+          lastOfflineProgressPaintAt = nowMs;
+          if (stName === 'ready' || stName === 'error' || stName === 'idle' || stName === 'paused') {
+            refreshProviders().then(emit);
+          } else {
+            emit();
+          }
+        });
+      }
       await loadPreferences();
+      refreshOfflineStatus(true);
       await refreshProviders();
       await refreshConversations();
       if (state.activeConversationId) {
@@ -684,6 +781,7 @@
         state.messages = [];
       }
       await refreshMemories();
+      await refreshPlanBatches();
       state.loading = false;
       state.initialized = true;
       emit();
@@ -833,11 +931,25 @@
 
     function checkReadinessBeforeSend() {
       var cfg = getActiveConfig();
+      if (!cfg && state.activeProviderId === 'offline_local' && providers && providers.presets && providers.presets.offline_local) {
+        cfg = Object.assign({ id: 'offline_local', preset: 'offline_local', kind: 'local', enabled: true, model: 'qwen3-0.6b-litertlm' }, providers.presets.offline_local);
+      }
       if (!cfg) {
         return { ok: false, code: 'NO_PROVIDER' };
       }
       if (!cfg.enabled) {
         return { ok: false, code: 'INVALID_PROVIDER' };
+      }
+      var isOffline = cfg.id === 'offline_local' || cfg.preset === 'offline_local' || cfg.kind === 'local';
+      if (isOffline) {
+        var offSt = refreshOfflineStatus(true);
+        if (!offSt || !offSt.supported) {
+          return { ok: false, code: 'UNSUPPORTED_PLATFORM' };
+        }
+        if (!offSt.downloaded || !offSt.verified) {
+          return { ok: false, code: 'MODEL_NOT_DOWNLOADED' };
+        }
+        return { ok: true, config: cfg };
       }
       if (!cfg.model || !String(cfg.model).trim()) {
         return { ok: false, code: 'NO_MODEL' };
@@ -972,18 +1084,25 @@
 
       var effectiveSystemPrompt = DEFAULT_SYSTEM_PROMPT;
       var effectiveIncludeContext = state.includeContext;
+      var rawInSnapshot = getIntelligenceInput ? getIntelligenceInput() : null;
+      var allowedCatIds = rawInSnapshot && Array.isArray(rawInSnapshot.categories)
+        ? rawInSnapshot.categories.map(function (c) { return c.id; }).filter(Boolean)
+        : null;
       if (intelligence && typeof intelligence.buildPersonalizedPromptPack === 'function') {
         try {
           var intelSnapshot = getIntelligenceInput ? await computeIntelligenceSnapshot() : state.intelReport;
           if (intelSnapshot) state.intelReport = intelSnapshot;
           var activeMems = state.memoryEnabled ? state.memories.filter(function (m) { return m && m.isActive; }) : [];
-          var rawIn = getIntelligenceInput ? getIntelligenceInput() : null;
+          var rawIn = rawInSnapshot || (getIntelligenceInput ? getIntelligenceInput() : null);
           var pack = intelligence.buildPersonalizedPromptPack(text, intelSnapshot, {
             includeContext: state.includeContext,
             includeMemories: state.memoryEnabled,
             memories: activeMems,
             isPrivate: Boolean(rawIn && rawIn.isPrivate),
-            redactPii: true
+            redactPii: true,
+            nextWeekDays: rawIn && Array.isArray(rawIn.nextWeekDays) ? rawIn.nextWeekDays : undefined,
+            categories: rawIn && Array.isArray(rawIn.categories) ? rawIn.categories : undefined,
+            nextWeekExistingTasks: rawIn && Array.isArray(rawIn.tasks) ? rawIn.tasks : undefined
           });
           if (pack && pack.systemPrompt) {
             effectiveSystemPrompt = pack.systemPrompt;
@@ -1001,6 +1120,7 @@
           model: cfg.model,
           systemPrompt: effectiveSystemPrompt,
           messages: payloadMessages,
+          allowedCatIds: allowedCatIds,
           includeContext: effectiveIncludeContext,
           contextOptions: {
             includeMemories: state.memoryEnabled,
@@ -1033,6 +1153,36 @@
       if (res && res.ok && !wasAborted) {
         var finalText = String(res.assistantText || res.rawText || partialSnapshot || '').trim();
         if (!finalText) finalText = 'پاسخی از مدل دریافت نشد.';
+        var msgProposedPlan = null;
+        var rawProposedList = res.parsedJson && Array.isArray(res.parsedJson.proposedTasks)
+          ? res.parsedJson.proposedTasks
+          : (res.parsedJson && Array.isArray(res.parsedJson.tasks)
+              ? res.parsedJson.tasks
+              : (res.proposedPlan && Array.isArray(res.proposedPlan.tasks) ? res.proposedPlan.tasks : null));
+        if (rawProposedList && rawProposedList.length) {
+          var latestRaw = getIntelligenceInput ? (getIntelligenceInput() || {}) : (rawInSnapshot || {});
+          var nextDays = Array.isArray(latestRaw.nextWeekDays) ? latestRaw.nextWeekDays : null;
+          if (intelligence && typeof intelligence.validateNextWeekPlan === 'function') {
+            var nwCheck = intelligence.validateNextWeekPlan({ tasks: rawProposedList }, {
+              today: latestRaw.today || '',
+              nextWeekDays: nextDays,
+              allowedCatIds: allowedCatIds
+            });
+            msgProposedPlan = {
+              title: (res.proposedPlan && res.proposedPlan.title) || (res.parsedJson && (res.parsedJson.planTitle || res.parsedJson.title)) || 'برنامه پیشنهادی هفته آینده',
+              valid: Boolean(nwCheck.ok),
+              tasks: Array.isArray(nwCheck.tasks) ? nwCheck.tasks : [],
+              errors: Array.isArray(nwCheck.errors) ? nwCheck.errors : [],
+              hasOutOfWeekDates: Boolean(nwCheck.hasOutOfWeekDates),
+              targetWeekStart: nwCheck.targetWeekStart || '',
+              targetWeekEnd: nwCheck.targetWeekEnd || '',
+              signature: nwCheck.signature || '',
+              requiresUserConfirmation: true
+            };
+          } else if (res.proposedPlan) {
+            msgProposedPlan = res.proposedPlan;
+          }
+        }
         await persistAssistantOutcome(convId, requestId, cfg, finalText, {
           status: 'complete',
           model: res.model || cfg.model,
@@ -1040,11 +1190,12 @@
           streamed: Boolean(res.streamed),
           fellBackFromStream: Boolean(res.fellBackFromStream),
           usage: res.usage || null,
-          finishReason: res.finishReason || ''
+          finishReason: res.finishReason || '',
+          proposedPlan: msgProposedPlan
         });
         await refreshConversations();
         emit();
-        return { ok: true, requestId: requestId, text: finalText };
+        return { ok: true, requestId: requestId, text: finalText, proposedPlan: msgProposedPlan };
       }
 
       var errCode = wasAborted ? 'CANCELLED' : ((res && res.code) || 'NETWORK_UNAVAILABLE');
@@ -1534,6 +1685,94 @@
       emit();
     }
 
+    function computeBatchSig(tasks) {
+      if (intelligence && typeof intelligence.computePlanSignature === 'function') {
+        return intelligence.computePlanSignature(tasks);
+      }
+      return JSON.stringify(tasks || []);
+    }
+
+    function isPlanSignatureApplied(signature) {
+      if (!signature) return false;
+      return (state.planBatches || []).some(function (b) {
+        if (!b || b.status !== 'applied') return false;
+        return b.signature === signature || computeBatchSig(b.proposedTasks) === signature;
+      });
+    }
+
+    function startOfflineDownload() {
+      if (!providers || !providers.offline) return { ok: false, code: 'UNSUPPORTED_PLATFORM' };
+      var res = providers.offline.startDownload();
+      refreshOfflineStatus(true);
+      if (!res || !res.ok) {
+        state.offlineStatusMsg = { tone: 'bad', text: (res && (res.error || res.errorMessage)) || 'امکان شروع دانلود وجود ندارد.' };
+        onToast(state.offlineStatusMsg.text, 'err');
+      } else {
+        state.offlineStatusMsg = { tone: 'ok', text: 'دانلود مدل آفلاین آغاز شد.' };
+      }
+      emit();
+      return res;
+    }
+
+    function pauseOfflineDownload() {
+      if (!providers || !providers.offline) return { ok: false };
+      var res = providers.offline.pauseDownload();
+      refreshOfflineStatus(true);
+      emit();
+      return res;
+    }
+
+    function cancelOfflineDownload() {
+      if (!providers || !providers.offline) return { ok: false };
+      var res = providers.offline.cancelDownload();
+      refreshOfflineStatus(true);
+      state.offlineStatusMsg = { tone: 'neutral', text: 'دانلود مدل آفلاین لغو شد.' };
+      emit();
+      return res;
+    }
+
+    async function deleteOfflineModel() {
+      if (!providers || !providers.offline) return { ok: false };
+      var res = providers.offline.deleteModel();
+      if (state.activeProviderId === 'offline_local' && providers.configs) {
+        await providers.configs.setActive('');
+      }
+      refreshOfflineStatus(true);
+      await refreshProviders();
+      state.offlineStatusMsg = { tone: 'ok', text: 'فایل مدل آفلاین حذف و فضای ذخیره‌سازی آزاد شد.' };
+      onToast('مدل آفلاین حذف شد', 'ok');
+      emit();
+      return res;
+    }
+
+    function setOfflineBackend(backend) {
+      if (!providers || !providers.offline) return { ok: false };
+      var res = providers.offline.setBackend(backend);
+      refreshOfflineStatus(true);
+      if (res && res.ok) {
+        onToast('پردازشگر مدل آفلاین تنظیم شد', 'ok');
+      }
+      emit();
+      return res;
+    }
+
+    async function activateOfflineProvider() {
+      if (!providers || !providers.configs) return { ok: false };
+      var res = await providers.configs.setActive('offline_local');
+      refreshOfflineStatus(true);
+      if (res && res.ok) {
+        await refreshProviders();
+        state.chatError = null;
+        state.offlineStatusMsg = { tone: 'ok', text: 'مدل آفلاین به‌عنوان سرویس‌دهنده فعال انتخاب شد.' };
+        onToast('مدل آفلاین فعال شد', 'ok');
+      } else {
+        state.offlineStatusMsg = { tone: 'warn', text: (res && res.error) || 'ابتدا مدل آفلاین را دانلود و تأیید کن.' };
+        onToast(state.offlineStatusMsg.text, 'err');
+      }
+      emit();
+      return res;
+    }
+
     return {
       state: state,
       init: init,
@@ -1551,6 +1790,13 @@
       setIncludeContext: setIncludeContext,
       setMemoryEnabled: setMemoryEnabled,
       refreshProviders: refreshProviders,
+      refreshOfflineStatus: refreshOfflineStatus,
+      startOfflineDownload: startOfflineDownload,
+      pauseOfflineDownload: pauseOfflineDownload,
+      cancelOfflineDownload: cancelOfflineDownload,
+      deleteOfflineModel: deleteOfflineModel,
+      setOfflineBackend: setOfflineBackend,
+      activateOfflineProvider: activateOfflineProvider,
       refreshConversations: refreshConversations,
       refreshMemories: refreshMemories,
       createConversation: createConversation,
@@ -1582,12 +1828,16 @@
       setMemoryFilter: setMemoryFilter,
       refreshIntelligence: refreshIntelligence,
       generateStudyPlanPreview: generateStudyPlanPreview,
+      applyChatPlanToNextWeek: applyChatPlanToNextWeek,
+      cancelPendingPlanConflict: cancelPendingPlanConflict,
+      isPlanSignatureApplied: isPlanSignatureApplied,
       startEditBatch: startEditBatch,
       cancelEditBatch: cancelEditBatch,
       saveEditedBatch: saveEditedBatch,
       rejectPlanBatch: rejectPlanBatch,
       applyPlanBatch: applyPlanBatch,
-      undoPlanBatch: undoPlanBatch
+      undoPlanBatch: undoPlanBatch,
+      openNextWeekSchedule: openNextWeekSchedule
     };
 
     async function computeIntelligenceSnapshot() {
@@ -1639,10 +1889,7 @@
       if (!intelligence) return null;
       try {
         state.intelReport = await computeIntelligenceSnapshot();
-        if (aiCore && aiCore.plans && typeof aiCore.plans.listBatches === 'function') {
-          var bRes = await aiCore.plans.listBatches(20);
-          state.planBatches = (bRes && Array.isArray(bRes.batches)) ? bRes.batches : [];
-        }
+        await refreshPlanBatches();
       } catch (e) {}
       emit();
       return state.intelReport;
@@ -1652,9 +1899,11 @@
       if (!intelligence || !aiCore || !aiCore.gateway) return { ok: false, code: 'UNAVAILABLE' };
       var snap = state.intelReport || await computeIntelligenceSnapshot();
       if (!snap || !snap.raw) return { ok: false, code: 'NO_DATA' };
+      var planOpts = Object.assign({ targetWeek: 'next' }, optsPlan || {});
       var plan = intelligence.buildIntelligentStudyPlan({
         today: snap.raw.today,
         weekDays: snap.raw.weekDays,
+        nextWeekDays: snap.raw.nextWeekDays,
         existingTasks: snap.raw.tasks || [],
         events: snap.raw.events || [],
         categories: snap.raw.categories || [],
@@ -1664,7 +1913,7 @@
         studyReport: snap.studyReport,
         examReport: snap.examReport,
         reviewPlan: snap.reviewPlan
-      }, optsPlan || {});
+      }, planOpts);
       var propRes = await aiCore.gateway.proposePlanBatch({
         conversationId: state.activeConversationId || '',
         title: plan.title,
@@ -1677,10 +1926,157 @@
       }
       state.planStatusMsg = {
         tone: plan.conflicts && plan.conflicts.length ? 'warn' : 'ok',
-        text: 'پیش‌نمایش برنامه آماده است (هیچ تغییری بدون تأیید شما روی برنامه اصلی اعمال نشده است).'
+        text: 'پیش‌نمایش برنامه هفته آینده آماده است (هیچ تغییری بدون تأیید شما روی برنامه اصلی اعمال نشده است).'
       };
       await refreshIntelligence();
       return { ok: true, batch: propRes.batch, plan: plan };
+    }
+
+    function openNextWeekSchedule() {
+      if (opts && typeof opts.onOpenNextWeek === 'function') {
+        opts.onOpenNextWeek(1);
+        return true;
+      }
+      if (aiCore && aiCore.host && typeof aiCore.host.openScheduledWeek === 'function') {
+        aiCore.host.openScheduledWeek(1);
+        return true;
+      }
+      return false;
+    }
+
+    function cancelPendingPlanConflict() {
+      state.pendingPlanConflict = null;
+      emit();
+    }
+
+    async function applyChatPlanToNextWeek(msgIdOrPlan, modeOpt) {
+      if (!aiCore || !aiCore.gateway) return { ok: false, code: 'UNAVAILABLE' };
+      var msgId = '';
+      var planObj = null;
+      if (typeof msgIdOrPlan === 'string') {
+        msgId = msgIdOrPlan;
+        var foundMsg = state.messages.find(function (m) { return m.id === msgId; });
+        planObj = foundMsg && foundMsg.metadata ? foundMsg.metadata.proposedPlan : null;
+      } else if (msgIdOrPlan && typeof msgIdOrPlan === 'object') {
+        planObj = msgIdOrPlan;
+        msgId = planObj.msgId || '';
+      }
+      if (!planObj || !Array.isArray(planObj.tasks) || !planObj.tasks.length) {
+        onToast('برنامه معتبری برای افزودن به هفته آینده پیدا نشد', 'warn');
+        return { ok: false, code: 'NO_PLAN' };
+      }
+
+      var rawIn = getIntelligenceInput ? (getIntelligenceInput() || {}) : {};
+      var existingList = Array.isArray(rawIn.tasks)
+        ? rawIn.tasks
+        : (Array.isArray(rawIn.existingTasks)
+            ? rawIn.existingTasks
+            : (aiCore.host && typeof aiCore.host.readSnapshot === 'function'
+                ? ((aiCore.host.readSnapshot() || {}).tasks || [])
+                : []));
+      var allowedCatIds = Array.isArray(rawIn.categories)
+        ? rawIn.categories.map(function (c) { return c.id; }).filter(Boolean)
+        : null;
+      var tasksToValidate = planObj.tasks;
+      var validated = (intelligence && typeof intelligence.validateNextWeekPlan === 'function')
+        ? intelligence.validateNextWeekPlan({ tasks: tasksToValidate }, {
+            today: rawIn.today || '',
+            nextWeekDays: Array.isArray(rawIn.nextWeekDays) ? rawIn.nextWeekDays : null,
+            allowedCatIds: allowedCatIds,
+            existingTasks: existingList
+          })
+        : {
+            ok: true,
+            tasks: tasksToValidate,
+            conflicts: [],
+            errors: [],
+            signature: computeBatchSig(tasksToValidate),
+            targetWeekStart: planObj.targetWeekStart || '',
+            targetWeekEnd: planObj.targetWeekEnd || ''
+          };
+
+      if (!validated.ok) {
+        var errText = (validated.errors && validated.errors[0]) || 'برنامه پیشنهادی خارج از هفته آینده است یا ساختار معتبری ندارد.';
+        state.planStatusMsg = { tone: 'bad', text: errText };
+        onToast(errText, 'err');
+        emit();
+        return { ok: false, code: validated.hasOutOfWeekDates ? 'OUT_OF_NEXT_WEEK' : 'INVALID_PLAN_SCHEMA', errors: validated.errors };
+      }
+
+      var sig = validated.signature || computeBatchSig(validated.tasks);
+      if (state.applyingPlanKey && state.applyingPlanKey === sig) {
+        return { ok: false, code: 'APPLY_IN_PROGRESS' };
+      }
+      if (isPlanSignatureApplied(sig)) {
+        onToast('این برنامه قبلاً به هفته آینده اضافه شده است.', 'warn');
+        return { ok: false, code: 'ALREADY_APPLIED', signature: sig };
+      }
+
+      var conflicts = [];
+      if (typeof aiCore.gateway.findScheduleConflicts === 'function') {
+        conflicts = aiCore.gateway.findScheduleConflicts(validated.tasks) || [];
+      } else if (Array.isArray(validated.conflicts) && validated.conflicts.length) {
+        conflicts = validated.conflicts;
+      } else if (intelligence && typeof intelligence.findScheduleConflicts === 'function') {
+        conflicts = intelligence.findScheduleConflicts(validated.tasks, existingList) || [];
+      } else if (intelligence && typeof intelligence.detectPlanConflicts === 'function') {
+        conflicts = intelligence.detectPlanConflicts(existingList, validated.tasks) || [];
+      }
+
+      if (conflicts.length > 0 && modeOpt !== 'add' && modeOpt !== 'replace') {
+        state.pendingPlanConflict = {
+          msgId: msgId,
+          signature: sig,
+          title: planObj.title || 'برنامه پیشنهادی هفته آینده',
+          tasks: validated.tasks,
+          conflicts: conflicts,
+          targetWeekStart: validated.targetWeekStart || '',
+          targetWeekEnd: validated.targetWeekEnd || ''
+        };
+        emit();
+        return { ok: false, code: 'CONFLICT_CONFIRM_REQUIRED', conflicts: conflicts };
+      }
+
+      state.applyingPlanKey = sig;
+      emit();
+      try {
+        var propRes = await aiCore.gateway.proposePlanBatch({
+          conversationId: state.activeConversationId || '',
+          title: planObj.title || 'برنامه پیشنهادی هفته آینده',
+          proposedTasks: validated.tasks
+        });
+        if (!propRes || !propRes.ok || !propRes.batch) {
+          onToast('ثبت بسته برنامه ناموفق بود', 'err');
+          return propRes || { ok: false, code: 'PROPOSE_FAILED' };
+        }
+        var replaceExisting = modeOpt === 'replace';
+        var applyRes = await aiCore.gateway.applyApprovedPlanBatch(propRes.batch.id, true, { replaceExisting: replaceExisting });
+        if (!applyRes || !applyRes.ok) {
+          state.planStatusMsg = { tone: 'bad', text: 'افزودن به برنامه هفته آینده ناموفق بود (' + ((applyRes && applyRes.code) || 'ERROR') + ').' };
+          onToast(state.planStatusMsg.text, 'err');
+          return applyRes || { ok: false, code: 'APPLY_FAILED' };
+        }
+        state.pendingPlanConflict = null;
+        state.lastAppliedPlanBanner = {
+          batchId: propRes.batch.id,
+          signature: sig,
+          text: 'برنامه با موفقیت به هفته آینده اضافه شد.',
+          targetWeekStart: validated.targetWeekStart || '',
+          targetWeekEnd: validated.targetWeekEnd || ''
+        };
+        state.planStatusMsg = { tone: 'ok', text: 'برنامه با موفقیت به هفته آینده اضافه شد.' };
+        onToast('برنامه با موفقیت به هفته آینده اضافه شد.', 'ok');
+        await refreshPlanBatches();
+        return {
+          ok: true,
+          batchId: propRes.batch.id,
+          signature: sig,
+          appliedCount: applyRes.appliedCount || validated.tasks.length
+        };
+      } finally {
+        state.applyingPlanKey = '';
+        emit();
+      }
     }
 
     function startEditBatch(batchId) {
@@ -1729,19 +2125,30 @@
       if (!aiCore || !aiCore.gateway) return { ok: false };
       var approved = Boolean(optsApply && optsApply.userApproved === true);
       var replaceExisting = Boolean(optsApply && optsApply.replaceExisting === true);
+      var batch = state.planBatches.find(function (b) { return b.id === batchId; });
+      var sig = batch ? computeBatchSig(batch.proposedTasks) : '';
+      if (sig && isPlanSignatureApplied(sig)) {
+        onToast('این برنامه قبلاً به هفته آینده اضافه شده است.', 'warn');
+        return { ok: false, code: 'ALREADY_APPLIED' };
+      }
       var res = await aiCore.gateway.applyApprovedPlanBatch(batchId, approved, { replaceExisting: replaceExisting });
       if (!res || !res.ok) {
         state.planStatusMsg = { tone: 'bad', text: 'اعمال برنامه انجام نشد (' + ((res && res.code) || 'ERROR') + ').' };
         emit();
         return res;
       }
+      state.lastAppliedPlanBanner = {
+        batchId: batchId,
+        signature: sig,
+        text: 'برنامه با موفقیت به هفته آینده اضافه شد.'
+      };
       state.planStatusMsg = {
         tone: 'ok',
         text: replaceExisting
           ? 'برنامه جایگزین شد. در صورت نیاز می‌توانی از دکمه بازگردانی (Undo) استفاده کنی.'
-          : 'برنامه با تأیید شما به برنامه هفتگی اضافه شد. امکان بازگردانی (Undo) فعال است.'
+          : 'برنامه با موفقیت به هفته آینده اضافه شد. امکان بازگردانی (Undo) فعال است.'
       };
-      onToast('برنامه اعمال شد', 'ok');
+      onToast('برنامه با موفقیت به هفته آینده اضافه شد.', 'ok');
       await refreshIntelligence();
       return res;
     }
@@ -1754,6 +2161,9 @@
         emit();
         return res;
       }
+      if (state.lastAppliedPlanBanner && state.lastAppliedPlanBanner.batchId === batchId) {
+        state.lastAppliedPlanBanner = null;
+      }
       state.planStatusMsg = { tone: 'ok', text: 'تغییرات برنامه با موفقیت بازگردانی شد.' };
       onToast('برنامه بازگردانی شد', 'ok');
       await refreshIntelligence();
@@ -1761,97 +2171,103 @@
     }
   }
 
-  /* ==================== SCOPED THEME-AWARE CSS ==================== */
+  /* ==================== SCOPED THEME-AWARE CSS (COMPACT PHASE 4A) ==================== */
   var AI_UI_CSS = [
-    '.sai-shell{display:flex;flex-direction:column;height:calc(100dvh - var(--top-h,60px) - var(--nav-h,64px) - env(safe-area-inset-bottom,0px) - 20px);min-height:430px;max-width:1120px;margin:0 auto;color:var(--text);font-family:var(--font-main);direction:rtl;}',
-    '.sai-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0 10px;border-bottom:1px solid var(--border-soft);flex-shrink:0;flex-wrap:wrap;}',
-    '.sai-topbar-right,.sai-topbar-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
-    '.sai-title{font-size:15.5px;font-weight:900;display:flex;align-items:center;gap:7px;line-height:1.25;}',
-    '.sai-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);white-space:nowrap;}',
+    '.sai-shell{display:flex;flex-direction:column;height:calc(100dvh - var(--top-h,60px) - var(--nav-h,64px) - env(safe-area-inset-bottom,0px) - 10px);min-height:430px;max-width:1120px;margin:0 auto;color:var(--text);font-family:var(--font-main);direction:rtl;}',
+    '.sai-topbar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0 6px;border-bottom:1px solid var(--border-soft);flex-shrink:0;flex-wrap:wrap;}',
+    '.sai-topbar-right,.sai-topbar-left{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}',
+    '.sai-title{font-size:14.5px;font-weight:900;display:flex;align-items:center;gap:6px;line-height:1.2;}',
+    '.sai-badge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);white-space:nowrap;}',
     '.sai-badge.ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
     '.sai-badge.warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
     '.sai-badge.bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
-    '.sai-seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--border-soft);border-radius:var(--radius-sm-eff,12px);padding:3px;gap:2px;}',
-    '.sai-seg-btn{min-height:36px;padding:0 11px;border:0;border-radius:calc(var(--radius-sm-eff,12px) - 3px);background:transparent;color:var(--text-2);font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s;}',
+    '.sai-seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--border-soft);border-radius:var(--radius-sm-eff,12px);padding:2px;gap:2px;}',
+    '.sai-seg-btn{min-height:34px;padding:0 10px;border:0;border-radius:calc(var(--radius-sm-eff,12px) - 3px);background:transparent;color:var(--text-2);font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s;}',
     '.sai-seg-btn.active{background:var(--surface-elevated,var(--surface));color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08);}',
-    '.sai-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:16px;font-family:inherit;transition:background .15s;}',
+    '.sai-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:15px;font-family:inherit;transition:background .15s;}',
     '.sai-icon-btn:hover{background:var(--surface-2);}',
-    '.sai-btn{min-height:42px;padding:0 14px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:opacity .15s,background .15s;}',
+    '.sai-btn{min-height:40px;padding:0 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:opacity .15s,background .15s;}',
     '.sai-btn:disabled{opacity:.5;cursor:not-allowed;}',
     '.sai-btn-primary{background:var(--accent-bg,var(--accent));color:var(--accent-text);border-color:transparent;}',
     '.sai-btn-danger{background:var(--bad-soft);color:var(--bad-text);border-color:var(--bad);}',
     '.sai-btn-soft{background:var(--surface-2);color:var(--text);border-color:var(--border-soft);}',
     '.sai-btn-sm{min-height:36px;padding:0 10px;font-size:11.5px;}',
-    '.sai-workspace{display:flex;flex:1;min-height:0;gap:12px;padding-top:10px;position:relative;}',
-    '.sai-sidebar{width:270px;flex-shrink:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);overflow:hidden;}',
-    '.sai-sidebar-head{padding:10px;border-bottom:1px solid var(--border-soft);display:flex;flex-direction:column;gap:8px;}',
-    '.sai-sidebar-list{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:4px;}',
-    '.sai-conv-item{display:flex;align-items:center;gap:6px;padding:8px;border-radius:var(--radius-sm-eff,12px);border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s;}',
+    '.sai-workspace{display:flex;flex:1;min-height:0;gap:10px;padding-top:6px;position:relative;}',
+    '.sai-sidebar{width:256px;flex-shrink:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,14px);overflow:hidden;}',
+    '.sai-sidebar-head{padding:8px;border-bottom:1px solid var(--border-soft);display:flex;flex-direction:column;gap:6px;}',
+    '.sai-sidebar-list{flex:1;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px;}',
+    '.sai-conv-item{display:flex;align-items:center;gap:5px;padding:6px 8px;border-radius:var(--radius-sm-eff,10px);border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s;}',
     '.sai-conv-item:hover{background:var(--surface-2);}',
     '.sai-conv-item.active{background:var(--accent-soft);border-color:var(--accent);}',
     '.sai-conv-main{flex:1;min-width:0;text-align:right;background:transparent;border:0;color:inherit;font-family:inherit;cursor:pointer;padding:2px 0;}',
-    '.sai-conv-title{font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);}',
-    '.sai-conv-meta{font-size:10.5px;color:var(--text-3);margin-top:2px;}',
+    '.sai-conv-title{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);}',
+    '.sai-conv-meta{font-size:10px;color:var(--text-3);margin-top:1px;}',
     '.sai-conv-actions{display:flex;gap:2px;flex-shrink:0;}',
     '.sai-mini-act{min-width:34px;min-height:34px;border:0;background:transparent;color:var(--text-2);border-radius:8px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;justify-content:center;}',
     '.sai-mini-act:hover{background:var(--surface-2);color:var(--text);}',
-    '.sai-chat-pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);overflow:hidden;}',
-    '.sai-chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--border-soft);background:var(--surface-bar,var(--surface));flex-shrink:0;flex-wrap:wrap;}',
-    '.sai-messages{flex:1;min-height:0;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth;}',
-    '.sai-msg{display:flex;flex-direction:column;gap:5px;max-width:90%;}',
+    '.sai-chat-pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,14px);overflow:hidden;}',
+    '.sai-chat-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border-soft);background:var(--surface-bar,var(--surface));flex-shrink:0;flex-wrap:wrap;}',
+    '.sai-messages{flex:1;min-height:0;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth;}',
+    '.sai-msg{display:flex;flex-direction:column;gap:3px;max-width:92%;}',
     '.sai-msg.user{align-self:flex-start;}',
     '.sai-msg.assistant{align-self:stretch;max-width:100%;}',
-    '.sai-bubble{padding:11px 14px;border-radius:var(--radius-md-eff,16px);line-height:1.8;font-size:13.5px;word-wrap:break-word;overflow-wrap:anywhere;border:1px solid var(--border-soft);}',
+    '.sai-bubble{padding:8px 11px;border-radius:var(--radius-md-eff,13px);line-height:1.68;font-size:13px;word-wrap:break-word;overflow-wrap:anywhere;border:1px solid var(--border-soft);}',
     '.sai-msg.user .sai-bubble{background:var(--accent-soft);border-color:var(--accent);color:var(--text);white-space:pre-wrap;}',
     '.sai-msg.assistant .sai-bubble{background:var(--surface-2);color:var(--text);}',
     '.sai-msg.failed .sai-bubble,.sai-msg.interrupted .sai-bubble{border-color:var(--warn);background:var(--warn-soft);color:var(--text);}',
-    '.sai-msg-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-3);padding:0 4px;flex-wrap:wrap;}',
+    '.sai-msg-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--text-3);padding:0 3px;flex-wrap:wrap;}',
     '.sai-msg-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}',
-    '.sai-teacher-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 4px 0;}',
-    '.sai-teacher-chip{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:border-color .15s,background .15s;}',
+    '.sai-teacher-chips{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 3px;scrollbar-width:thin;}',
+    '.sai-teacher-chip{min-height:36px;padding:0 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;white-space:nowrap;transition:border-color .15s,background .15s;}',
     '.sai-teacher-chip:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--text);}',
+    '.sai-plan-card{margin-top:6px;padding:9px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--accent);background:var(--surface);display:flex;flex-direction:column;gap:6px;}',
+    '.sai-plan-task-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border-soft);font-size:11.5px;flex-wrap:wrap;}',
+    '.sai-plan-task-row:last-child{border-bottom:0;}',
+    '.sai-offline-card{border-color:var(--accent);}',
+    '.sai-progress{width:100%;height:8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border-soft);overflow:hidden;}',
+    '.sai-progress-fill{height:100%;background:var(--accent-bg,var(--accent));transition:width .2s ease;}',
     '.sai-math{display:inline-block;padding:1px 6px;margin:0 2px;border-radius:6px;background:var(--surface);border:1px solid var(--border-soft);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.94em;direction:ltr;unicode-bidi:isolate;}',
-    '.sai-math-block{display:block;margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.65;overflow-x:auto;direction:ltr;unicode-bidi:isolate;text-align:left;}',
-    '.sai-md-p{margin:0 0 8px;}',
+    '.sai-math-block{display:block;margin:6px 0;padding:8px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.6;overflow-x:auto;direction:ltr;unicode-bidi:isolate;text-align:left;}',
+    '.sai-md-p{margin:0 0 6px;}',
     '.sai-md-p:last-child{margin-bottom:0;}',
-    '.sai-md-h{margin:10px 0 6px;font-weight:900;line-height:1.45;}',
-    '.sai-md-h1{font-size:16px;}',
-    '.sai-md-h2{font-size:15px;}',
-    '.sai-md-h3,.sai-md-h4{font-size:14px;}',
-    '.sai-md-list{margin:4px 0 10px;padding-inline-start:20px;line-height:1.8;}',
-    '.sai-md-bq{margin:8px 0;padding:6px 12px;border-inline-start:3px solid var(--accent);background:var(--surface);border-radius:6px;color:var(--text-2);}',
-    '.sai-md-hr{border:0;border-top:1px solid var(--border);margin:10px 0;}',
-    '.sai-inline-code{display:inline-block;padding:1px 5px;border-radius:6px;background:var(--surface);border:1px solid var(--border-soft);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;}',
-    '.sai-code-block{margin:8px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg-solid,var(--surface));text-align:left;}',
-    '.sai-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:var(--surface-2);border-bottom:1px solid var(--border-soft);font-size:11px;color:var(--text-2);}',
+    '.sai-md-h{margin:8px 0 4px;font-weight:900;line-height:1.4;}',
+    '.sai-md-h1{font-size:15px;}',
+    '.sai-md-h2{font-size:14px;}',
+    '.sai-md-h3,.sai-md-h4{font-size:13.5px;}',
+    '.sai-md-list{margin:3px 0 8px;padding-inline-start:18px;line-height:1.7;}',
+    '.sai-md-bq{margin:6px 0;padding:5px 10px;border-inline-start:3px solid var(--accent);background:var(--surface);border-radius:6px;color:var(--text-2);}',
+    '.sai-md-hr{border:0;border-top:1px solid var(--border);margin:8px 0;}',
+    '.sai-inline-code{display:inline-block;padding:1px 5px;border-radius:6px;background:var(--surface);border:1px solid var(--border-soft);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;}',
+    '.sai-code-block{margin:6px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg-solid,var(--surface));text-align:left;}',
+    '.sai-code-head{display:flex;align-items:center;justify-content:space-between;padding:4px 9px;background:var(--surface-2);border-bottom:1px solid var(--border-soft);font-size:11px;color:var(--text-2);}',
     '.sai-code-lang{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:700;}',
-    '.sai-code-copy{border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:var(--font-main);font-size:11px;font-weight:700;padding:3px 9px;border-radius:7px;cursor:pointer;min-height:28px;}',
-    '.sai-code-block pre{margin:0;padding:10px 12px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.65;color:var(--text);}',
+    '.sai-code-copy{border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:var(--font-main);font-size:11px;font-weight:700;padding:3px 8px;border-radius:7px;cursor:pointer;min-height:28px;}',
+    '.sai-code-block pre{margin:0;padding:8px 10px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;color:var(--text);}',
     '.sai-link{color:var(--accent);text-decoration:underline;word-break:break-all;}',
-    '.sai-composer{border-top:1px solid var(--border-soft);padding:10px;background:var(--surface-bar,var(--surface));display:flex;flex-direction:column;gap:8px;flex-shrink:0;}',
-    '.sai-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-2);}',
-    '.sai-composer-row{display:flex;align-items:flex-end;gap:8px;}',
-    '.sai-textarea{flex:1;min-height:46px;max-height:140px;resize:none;padding:11px 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:13.5px;line-height:1.6;}',
-    '.sai-input,.sai-select{width:100%;min-height:44px;padding:8px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;}',
-    '.sai-field{display:flex;flex-direction:column;gap:5px;}',
-    '.sai-label{font-size:12px;font-weight:800;color:var(--text-2);}',
-    '.sai-check{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;line-height:1.65;color:var(--text);cursor:pointer;padding:6px 0;}',
-    '.sai-check input{width:18px;height:18px;margin-top:3px;flex-shrink:0;accent-color:var(--accent);}',
-    '.sai-banner{padding:11px 13px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-2);font-size:12.5px;line-height:1.75;display:flex;flex-direction:column;gap:6px;}',
+    '.sai-composer{border-top:1px solid var(--border-soft);padding:6px 8px;background:var(--surface-bar,var(--surface));display:flex;flex-direction:column;gap:5px;flex-shrink:0;}',
+    '.sai-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-2);}',
+    '.sai-composer-row{display:flex;align-items:flex-end;gap:6px;}',
+    '.sai-textarea{flex:1;min-height:42px;max-height:120px;resize:none;padding:8px 10px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:13px;line-height:1.5;}',
+    '.sai-input,.sai-select{width:100%;min-height:42px;padding:7px 10px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-input,var(--bg-solid));color:var(--text);font-family:inherit;font-size:12.5px;box-sizing:border-box;}',
+    '.sai-field{display:flex;flex-direction:column;gap:4px;}',
+    '.sai-label{font-size:11.5px;font-weight:800;color:var(--text-2);}',
+    '.sai-check{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.55;color:var(--text);cursor:pointer;padding:4px 0;}',
+    '.sai-check input{width:17px;height:17px;margin-top:2px;flex-shrink:0;accent-color:var(--accent);}',
+    '.sai-banner{padding:8px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface-2);font-size:12px;line-height:1.65;display:flex;flex-direction:column;gap:5px;}',
     '.sai-banner.ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
     '.sai-banner.warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
     '.sai-banner.bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
-    '.sai-welcome{margin:auto;max-width:580px;width:100%;display:flex;flex-direction:column;gap:14px;padding:10px 4px;}',
-    '.sai-welcome-card{padding:18px;border:1px solid var(--border-soft);border-radius:var(--radius-lg-eff,20px);background:var(--surface-2);display:flex;flex-direction:column;gap:10px;}',
-    '.sai-prompts{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;}',
-    '.sai-prompt-card{text-align:right;padding:11px 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-height:48px;transition:border-color .15s,background .15s;}',
+    '.sai-welcome{margin:auto;max-width:560px;width:100%;display:flex;flex-direction:column;gap:10px;padding:6px 2px;}',
+    '.sai-welcome-card{padding:12px 14px;border:1px solid var(--border-soft);border-radius:var(--radius-lg-eff,16px);background:var(--surface-2);display:flex;flex-direction:column;gap:7px;}',
+    '.sai-prompts{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px;}',
+    '.sai-prompt-card{text-align:right;padding:8px 10px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;display:flex;flex-direction:column;gap:3px;min-height:46px;transition:border-color .15s,background .15s;}',
     '.sai-prompt-card:hover{border-color:var(--accent);background:var(--accent-soft);}',
-    '.sai-scroll-pane{flex:1;min-height:0;overflow-y:auto;padding-top:10px;display:flex;flex-direction:column;gap:12px;}',
-    '.sai-card{background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,16px);padding:14px;display:flex;flex-direction:column;gap:10px;}',
-    '.sai-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;}',
-    '.sai-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
-    '.sai-between{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
-    '.sai-muted{color:var(--text-3);font-size:11.5px;line-height:1.6;}',
+    '.sai-scroll-pane{flex:1;min-height:0;overflow-y:auto;padding-top:8px;display:flex;flex-direction:column;gap:10px;}',
+    '.sai-card{background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md-eff,14px);padding:11px 12px;display:flex;flex-direction:column;gap:8px;}',
+    '.sai-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;}',
+    '.sai-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
+    '.sai-between{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}',
+    '.sai-muted{color:var(--text-3);font-size:11px;line-height:1.55;}',
     '.sai-drawer-bg{display:none;}',
     '.sai-typing{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);}',
     '.sai-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:saiPulse 1s infinite ease-in-out;}',
@@ -1865,7 +2281,7 @@
     '  .sai-sidebar{position:fixed;top:var(--top-h,60px);bottom:calc(var(--nav-h,64px) + env(safe-area-inset-bottom,0px));right:0;width:min(86vw,320px);z-index:110;border-radius:0;border-left:1px solid var(--border);box-shadow:var(--shadow);transform:translateX(105%);transition:transform .2s ease;}',
     '  .sai-sidebar.open{transform:translateX(0);}',
     '  .sai-drawer-bg.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:105;}',
-    '  .sai-msg{max-width:96%;}',
+    '  .sai-msg{max-width:97%;}',
     '}'
   ].join('\n');
 
@@ -1882,6 +2298,7 @@
   var hostDeps = {
     toast: function () {},
     confirmBox: null,
+    openScheduledWeek: null,
     fa: function (v) { return String(v); },
     esc: escapeHtml
   };
@@ -1923,33 +2340,37 @@
   function renderWelcomePane(st) {
     var cfg = controller.getActiveConfig();
     var ks = controller.getActiveKeyStatus();
-    var isReady = Boolean(cfg && cfg.enabled && cfg.model && ks.hasKey);
+    var offSt = st.offlineStatus || controller.refreshOfflineStatus(true);
+    var isOfflineAct = st.activeProviderId === 'offline_local' || Boolean(cfg && (cfg.id === 'offline_local' || cfg.preset === 'offline_local'));
+    var isReady = isOfflineAct
+      ? Boolean(offSt && offSt.supported && offSt.downloaded && offSt.verified)
+      : Boolean(cfg && cfg.enabled && cfg.model && ks.hasKey);
     var platform = controller.getPlatform();
     var setupNotice = !isReady
       ? '<div class="sai-banner warn">' +
-          '<b>برای شروع گفتگو نیاز به اتصال سرویس‌دهنده API است</b>' +
-          '<div>هیچ مدل هوش مصنوعی به‌صورت پیش‌فرض داخل برنامه نصب نشده است. برای استفاده از دستیار، یکی از سرویس‌دهندگان سازگار با OpenAI (مانند OpenAI، OpenRouter، Groq، Together AI، DeepSeek یا سرور اختصاصی) را تنظیم کن. پشتیبانی از مدل‌های محلی برای مراحل بعدی برنامه‌ریزی شده است.</div>' +
+          '<b>برای شروع گفتگو نیاز به اتصال سرویس‌دهنده یا مدل آفلاین است</b>' +
+          '<div>می‌توانی یکی از سرویس‌دهنده‌های API آنلاین را تنظیم کنی' + (platform === 'android' ? ' یا مدل آفلاین (Qwen3-0.6B) را در بخش سرویس‌ها دانلود و فعال کنی.' : '.') + '</div>' +
           '<div class="sai-row">' +
             '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="nav-providers" data-testid="sai_welcome_setup_btn">تنظیم سرویس‌دهنده هوش مصنوعی</button>' +
             '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="nav-memory" data-testid="sai_welcome_memory_btn">مدیریت حافظه</button>' +
           '</div>' +
         '</div>'
       : '<div class="sai-banner ok">' +
-          '<b>سرویس‌دهنده آماده گفتگو است: ' + escapeHtml(cfg.label) + '</b>' +
-          '<div>مدل فعال: <span dir="ltr">' + escapeHtml(cfg.model) + '</span></div>' +
+          '<b>سرویس‌دهنده آماده گفتگو است: ' + escapeHtml((cfg && cfg.label) || 'مدل آفلاین') + '</b>' +
+          '<div>مدل فعال: <span dir="ltr">' + escapeHtml((cfg && cfg.model) || 'qwen3-0.6b-litertlm') + '</span></div>' +
         '</div>';
 
     var pwaNotice = platform === 'pwa'
       ? '<div class="sai-banner">' +
           '<b>نکته نسخه وب (PWA)</b>' +
-          '<div>در مرورگر، کلید API فقط در حافظه موقت همین تب نگه داشته می‌شود و با رفرش صفحه پاک می‌شود. همچنین ممکن است برخی سرویس‌دهندگان به دلیل CORS نیازمند پراکسی HTTPS باشند.</div>' +
+          '<div>در مرورگر، کلید API فقط در حافظه موقت همین تب نگه داشته می‌شود و با رفرش صفحه پاک می‌شود.</div>' +
         '</div>'
       : '';
 
     var promptCards = STARTER_PROMPTS.map(function (sp) {
       return (
         '<button type="button" class="sai-prompt-card" data-sai-action="starter-prompt" data-sai-id="' + escapeHtml(sp.id) + '" data-testid="sai_starter_' + escapeHtml(sp.id) + '">' +
-          '<b style="font-size:12.5px">' + escapeHtml(sp.title) + '</b>' +
+          '<b style="font-size:12px">' + escapeHtml(sp.title) + '</b>' +
           '<span class="sai-muted">' + escapeHtml(sp.prompt) + '</span>' +
         '</button>'
       );
@@ -1959,24 +2380,90 @@
       '<div class="sai-welcome">' +
         '<div class="sai-welcome-card">' +
           '<div class="sai-between">' +
-            '<b style="font-size:17px">دستیار آموزشی هوشمند</b>' +
-            '<span class="sai-badge">جدا از دیتابیس اصلی برنامه</span>' +
+            '<b style="font-size:15.5px">دستیار آموزشی هوشمند</b>' +
+            '<span class="sai-badge">تحلیل، برنامه هفته آینده و تمرین</span>' +
           '</div>' +
-          '<div style="font-size:13px;line-height:1.85;color:var(--text-2)">' +
-            'تحلیل روند مطالعه هفتگی و ماهانه، بررسی عملکرد آزمون‌ها، مرور هدفمند سوال‌های سخت و ارائه پیشنهاد برنامه مطالعاتی — فقط با تکیه بر داده‌های واقعی شما و بدون تغییر خودکار در برنامه.' +
+          '<div style="font-size:12.5px;line-height:1.7;color:var(--text-2)">' +
+            'بررسی مطالعه و آزمون‌ها، ساخت برنامه هفته آینده با تأیید شما، مرور سوال‌های سخت و تدریس مرحله‌به‌مرحله.' +
           '</div>' +
           setupNotice +
           pwaNotice +
         '</div>' +
         '<div>' +
-          '<div class="sai-muted" style="margin-bottom:8px;font-weight:700">شروع سریع با یک پرسش پیشنهادی:</div>' +
+          '<div class="sai-muted" style="margin-bottom:6px;font-weight:700">شروع سریع با یک پرسش پیشنهادی:</div>' +
           '<div class="sai-prompts">' + promptCards + '</div>' +
         '</div>' +
       '</div>'
     );
   }
 
-  function renderMessageItem(msg) {
+  function renderProposedPlanCard(msg, plan, st) {
+    if (!plan || !Array.isArray(plan.tasks) || !plan.tasks.length) return '';
+    var alreadyApplied = Boolean(plan.signature && controller.isPlanSignatureApplied(plan.signature));
+    var isApplying = Boolean(st.applyingPlanKey && plan.signature && st.applyingPlanKey === plan.signature);
+    var pendingConflict = (st.pendingPlanConflict && plan.signature && st.pendingPlanConflict.signature === plan.signature)
+      ? st.pendingPlanConflict
+      : null;
+
+    var rowsHtml = plan.tasks.slice(0, 12).map(function (t) {
+      return (
+        '<div class="sai-plan-task-row">' +
+          '<b>' + escapeHtml(t.title || '') + '</b>' +
+          '<span class="sai-muted" dir="ltr">' + escapeHtml((t.date || '') + ' ' + (t.from || '') + '–' + (t.to || '')) + '</span>' +
+        '</div>'
+      );
+    }).join('');
+    if (plan.tasks.length > 12) {
+      rowsHtml += '<div class="sai-muted">+ ' + toFa(plan.tasks.length - 12) + ' جلسه دیگر</div>';
+    }
+
+    var footerHtml = '';
+    if (!plan.valid) {
+      var errs = Array.isArray(plan.errors) && plan.errors.length ? plan.errors.slice(0, 2).join(' — ') : 'ساختار یا تاریخ برنامه خارج از هفته آینده است.';
+      footerHtml = '<div class="sai-banner warn">' + escapeHtml(errs) + '</div>';
+    } else if (alreadyApplied) {
+      footerHtml =
+        '<div class="sai-row">' +
+          '<span class="sai-badge ok">به هفته آینده اضافه شد ✓</span>' +
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="open-next-week" data-testid="sai_open_next_week_btn">مشاهده در برنامه هفته آینده</button>' +
+        '</div>';
+    } else if (pendingConflict) {
+      footerHtml =
+        '<div class="sai-banner warn">' +
+          '<b>تداخل زمانی در هفته آینده (' + toFa(pendingConflict.conflicts.length) + ' مورد)</b>' +
+          '<div>برخی از بازه‌های پیشنهادی با تسک‌های فعلی هفته آینده هم‌پوشانی دارند. چه کاری انجام دهم؟</div>' +
+          '<div class="sai-row">' +
+            '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-chat-plan-add" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + '>افزودن کنار تسک‌های فعلی</button>' +
+            '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="apply-chat-plan-replace" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + '>جایگزینی روزهای تداخل‌دار</button>' +
+            '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="cancel-plan-conflict">انصراف</button>' +
+          '</div>' +
+        '</div>';
+    } else {
+      footerHtml =
+        '<div class="sai-row">' +
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-chat-plan" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + ' data-testid="sai_add_next_week_btn">' +
+            (isApplying ? 'در حال افزودن…' : 'افزودن به برنامه هفته آینده') +
+          '</button>' +
+        '</div>';
+    }
+
+    var weekRange = (plan.targetWeekStart && plan.targetWeekEnd)
+      ? '<span class="sai-badge" dir="ltr">' + escapeHtml(plan.targetWeekStart + ' → ' + plan.targetWeekEnd) + '</span>'
+      : '';
+
+    return (
+      '<div class="sai-plan-card" data-testid="sai_chat_plan_card">' +
+        '<div class="sai-between">' +
+          '<b style="font-size:12.5px">📅 ' + escapeHtml(plan.title || 'برنامه پیشنهادی هفته آینده') + '</b>' +
+          weekRange +
+        '</div>' +
+        rowsHtml +
+        footerHtml +
+      '</div>'
+    );
+  }
+
+  function renderMessageItem(msg, st) {
     var meta = msg.metadata || {};
     var isUser = msg.role === 'user';
     var status = meta.status || 'complete';
@@ -1998,6 +2485,10 @@
     } else {
       bodyHtml = renderSafeMarkdown(msg.content || '');
     }
+
+    var planCardHtml = (!isUser && status === 'complete' && meta.proposedPlan)
+      ? renderProposedPlanCard(msg, meta.proposedPlan, st || {})
+      : '';
 
     var actionsHtml = '';
     if (!isUser) {
@@ -2030,7 +2521,7 @@
 
     return (
       '<article class="sai-msg ' + (isUser ? 'user' : 'assistant') + ' ' + statusCls + '" data-msg-id="' + escapeHtml(msg.id) + '">' +
-        '<div class="sai-bubble">' + bodyHtml + '</div>' +
+        '<div class="sai-bubble">' + bodyHtml + planCardHtml + '</div>' +
         '<div class="sai-msg-meta">' +
           '<span>' + (isUser ? 'شما' : 'دستیار') + (timeLabel ? ' • ' + timeLabel : '') + modelLabel + '</span>' +
           '<div class="sai-msg-actions">' + actionsHtml + '</div>' +
@@ -2079,7 +2570,7 @@
             '<b style="font-size:13px">گفتگوهای من</b>' +
             '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="new-conv" data-testid="sai_new_conv_btn">+ جدید</button>' +
           '</div>' +
-          '<input type="search" class="sai-input" style="min-height:38px" id="saiSearchInput" placeholder="جستجو در عنوان گفتگوها…" value="' + escapeHtml(st.searchQuery) + '" aria-label="جستجو در گفتگوها" />' +
+          '<input type="search" class="sai-input" style="min-height:36px" id="saiSearchInput" placeholder="جستجو در عنوان گفتگوها…" value="' + escapeHtml(st.searchQuery) + '" aria-label="جستجو در گفتگوها" />' +
         '</div>' +
         '<div class="sai-sidebar-list">' + itemsHtml + '</div>' +
       '</aside>'
@@ -2089,17 +2580,25 @@
   function renderChatView(st) {
     var cfg = controller.getActiveConfig();
     var ks = controller.getActiveKeyStatus();
+    var offSt = st.offlineStatus || controller.refreshOfflineStatus(true);
+    var isOfflineAct = st.activeProviderId === 'offline_local' || Boolean(cfg && (cfg.id === 'offline_local' || cfg.preset === 'offline_local'));
     var activeConv = st.conversations.find(function (c) { return c.id === st.activeConversationId; });
-    var statusBadge = !cfg
-      ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">سرویس‌دهنده تنظیم نشده</button>'
-      : !ks.hasKey
-        ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">نیازمند کلید API</button>'
-        : !cfg.model
-          ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">مدل انتخاب نشده</button>'
-          : '<button type="button" class="sai-badge ok" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">' + escapeHtml(cfg.label) + ' • <span dir="ltr">' + escapeHtml(cfg.model) + '</span></button>';
+    var statusBadge = isOfflineAct
+      ? (!offSt.supported
+          ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">در این نسخه پشتیبانی نمی‌شود</button>'
+          : (!offSt.downloaded || !offSt.verified)
+            ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">مدل آفلاین دانلود نشده</button>'
+            : '<button type="button" class="sai-badge ok" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">مدل آفلاین • Qwen3-0.6B</button>')
+      : !cfg
+        ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">سرویس‌دهنده تنظیم نشده</button>'
+        : !ks.hasKey
+          ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">نیازمند کلید API</button>'
+          : !cfg.model
+            ? '<button type="button" class="sai-badge warn" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">مدل انتخاب نشده</button>'
+            : '<button type="button" class="sai-badge ok" style="cursor:pointer" data-sai-action="nav-providers" data-testid="sai_status_badge">' + escapeHtml(cfg.label) + ' • <span dir="ltr">' + escapeHtml(cfg.model) + '</span></button>';
 
     var messagesHtml = st.messages.length || st.streaming
-      ? st.messages.map(renderMessageItem).join('') +
+      ? st.messages.map(function (m) { return renderMessageItem(m, st); }).join('') +
         (st.streaming
           ? '<article class="sai-msg assistant" id="saiStreamingMsg">' +
               '<div class="sai-bubble" id="saiStreamingBody">' +
@@ -2109,6 +2608,18 @@
             '</article>'
           : '')
       : renderWelcomePane(st);
+
+    var appliedBannerHtml = st.lastAppliedPlanBanner
+      ? '<div class="sai-banner ok" data-testid="sai_applied_plan_banner">' +
+          '<div class="sai-between">' +
+            '<b>' + escapeHtml(st.lastAppliedPlanBanner.text || 'برنامه با موفقیت به هفته آینده اضافه شد.') + '</b>' +
+            '<div class="sai-row">' +
+              '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="open-next-week" data-testid="sai_view_next_week_btn">مشاهده در برنامه هفته آینده</button>' +
+              (st.lastAppliedPlanBanner.batchId ? '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="undo-batch" data-sai-id="' + escapeHtml(st.lastAppliedPlanBanner.batchId) + '">بازگردانی</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      : '';
 
     var ctxHint = st.includeContext
       ? 'آمار و وضعیت تحصیلی' + (st.memoryEnabled ? ' + حافظه فعال' : '')
@@ -2121,7 +2632,7 @@
           '<div class="sai-chat-head">' +
             '<div class="sai-row">' +
               '<button type="button" class="sai-icon-btn sai-hist-toggle" data-sai-action="open-history" aria-label="تاریخچه گفتگوها" data-testid="sai_history_btn">☰</button>' +
-              '<b style="font-size:13.5px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(activeConv ? activeConv.title : 'گفتگوی جدید') + '</b>' +
+              '<b style="font-size:13px;max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(activeConv ? activeConv.title : 'گفتگوی جدید') + '</b>' +
             '</div>' +
             '<div class="sai-row">' +
               statusBadge +
@@ -2131,24 +2642,132 @@
           '<div class="sai-messages" id="saiMessages">' +
             (st.streamInterruptedNotice ? '<div class="sai-banner warn">' + escapeHtml(st.streamInterruptedNotice) + '</div>' : '') +
             messagesHtml +
+            appliedBannerHtml +
             (st.chatError ? renderErrorBanner(st.chatError) : '') +
           '</div>' +
           '<div class="sai-composer">' +
             '<div class="sai-composer-bar">' +
-              '<label class="sai-check" style="padding:0;gap:6px;font-size:11.5px">' +
+              '<label class="sai-check" style="padding:0;gap:5px;font-size:11px">' +
                 '<input type="checkbox" id="saiIncludeContextChk" ' + (st.includeContext ? 'checked' : '') + ' />' +
                 '<span>ارسال خلاصه عملکرد تحصیلی</span>' +
               '</label>' +
               '<span class="sai-muted">' + escapeHtml(ctxHint) + '</span>' +
             '</div>' +
             '<div class="sai-composer-row">' +
-              '<textarea id="saiComposerInput" class="sai-textarea" rows="1" placeholder="سؤال درسی، تحلیل آزمون یا درخواست برنامه بنویس…" aria-label="متن پیام" data-testid="sai_composer_input">' + escapeHtml(st.draftText) + '</textarea>' +
+              '<textarea id="saiComposerInput" class="sai-textarea" rows="1" placeholder="سؤال درسی، تحلیل آزمون یا درخواست برنامه هفته آینده بنویس…" aria-label="متن پیام" data-testid="sai_composer_input">' + escapeHtml(st.draftText) + '</textarea>' +
               (st.streaming
                 ? '<button type="button" class="sai-btn sai-btn-danger" data-sai-action="stop-stream" data-testid="sai_stop_btn">توقف</button>'
                 : '<button type="button" class="sai-btn sai-btn-primary" data-sai-action="send-msg" data-testid="sai_send_btn">ارسال</button>') +
             '</div>' +
           '</div>' +
         '</section>' +
+      '</div>'
+    );
+  }
+
+  function renderOfflineModelCard(st) {
+    var offSt = st.offlineStatus || controller.refreshOfflineStatus(true);
+    var isActiveOffline = st.activeProviderId === 'offline_local';
+    if (!offSt || !offSt.supported) {
+      return (
+        '<div class="sai-card sai-offline-card" data-testid="sai_offline_model_card">' +
+          '<div class="sai-between">' +
+            '<b>🤖 مدل هوش مصنوعی آفلاین</b>' +
+            '<span class="sai-badge warn">در این نسخه پشتیبانی نمی‌شود</span>' +
+          '</div>' +
+          '<div class="sai-muted">اجرای مدل هوش مصنوعی آفلاین روی دستگاه (Qwen3-0.6B • LiteRT-LM) فقط در اپلیکیشن اندروید پشتیبانی می‌شود. در نسخه وب و دسکتاپ می‌توانی از سرویس‌دهنده‌های آنلاین زیر استفاده کنی.</div>' +
+        '</div>'
+      );
+    }
+
+    var dlState = String(offSt.state || 'idle');
+    var expectedMb = Math.round((Number(offSt.expectedBytes) || 614236160) / (1024 * 1024));
+    var downloadedMb = Math.round((Number(offSt.downloadedBytes) || 0) / (1024 * 1024));
+    var pct = Math.max(0, Math.min(100, Number(offSt.progressPct) || 0));
+    var stateBadgeMap = {
+      ready: { cls: 'ok', text: 'آماده و تأییدشده ✓' },
+      downloading: { cls: 'warn', text: 'در حال دانلود… ' + toFa(pct) + '٪' },
+      verifying: { cls: 'warn', text: 'در حال بررسی SHA-256…' },
+      paused: { cls: 'warn', text: 'متوقف‌شده (' + toFa(pct) + '٪)' },
+      error: { cls: 'bad', text: 'خطا' },
+      idle: { cls: '', text: 'دانلود نشده' }
+    };
+    var badgeInfo = stateBadgeMap[dlState] || stateBadgeMap.idle;
+
+    var progressHtml = (dlState === 'downloading' || dlState === 'paused' || dlState === 'verifying' || (downloadedMb > 0 && dlState !== 'ready'))
+      ? '<div class="sai-field">' +
+          '<div class="sai-progress"><div class="sai-progress-fill" style="width:' + pct + '%"></div></div>' +
+          '<div class="sai-between sai-muted"><span>' + toFa(downloadedMb) + ' از ' + toFa(expectedMb) + ' مگابایت</span><span>' + toFa(pct) + '٪</span></div>' +
+        '</div>'
+      : '';
+
+    var ramNote = '';
+    if (offSt.abiSupported === false) {
+      ramNote = '<div class="sai-banner bad">معماری پردازنده این دستگاه (۶۴ بیتی arm64-v8a / x86_64) برای اجرای مدل آفلاین پشتیبانی نمی‌شود.</div>';
+    } else if (offSt.isLowMemory) {
+      ramNote = '<div class="sai-banner warn">حافظه رم آزاد دستگاه کم است (' + toFa(offSt.availRamMb || 0) + ' مگابایت آزاد). پیش از اجرا چند برنامه پس‌زمینه را ببند.</div>';
+    } else if (offSt.belowRecommendedRam) {
+      ramNote = '<div class="sai-banner warn">توجه: رم کل دستگاه (' + toFa(offSt.totalRamMb || 0) + ' مگابایت) کمتر از ۲.۸ گیگابایت است؛ مدل اجرا می‌شود اما ممکن است کندتر باشد.</div>';
+    }
+
+    var spaceNote = (offSt.hasEnoughSpace === false && dlState !== 'ready')
+      ? '<div class="sai-banner bad">فضای ذخیره‌سازی داخلی کافی نیست (فضای آزاد: ' + toFa(offSt.freeSpaceMb || 0) + ' مگابایت).</div>'
+      : '';
+
+    var errBanner = (dlState === 'error' && offSt.errorMessage)
+      ? '<div class="sai-banner bad">' + escapeHtml(offSt.errorMessage) + '</div>'
+      : (st.offlineStatusMsg ? '<div class="sai-banner ' + (st.offlineStatusMsg.tone || '') + '">' + escapeHtml(st.offlineStatusMsg.text) + '</div>' : '');
+
+    var backendVal = offSt.backend === 'gpu' ? 'gpu' : 'cpu';
+    var backendHtml =
+      '<div class="sai-field">' +
+        '<label class="sai-label" for="saiOfflineBackend">پردازشگر اجرا (Backend)</label>' +
+        '<select id="saiOfflineBackend" class="sai-select" data-testid="sai_offline_backend_select">' +
+          '<option value="cpu" ' + (backendVal === 'cpu' ? 'selected' : '') + '>CPU (پایدارتر — پیش‌فرض)</option>' +
+          '<option value="gpu" ' + (backendVal === 'gpu' ? 'selected' : '') + '>GPU (در صورت پشتیبانی دستگاه، با بازگشت خودکار به CPU)</option>' +
+        '</select>' +
+      '</div>';
+
+    var actHtml = '';
+    if (dlState === 'downloading' || dlState === 'verifying') {
+      actHtml =
+        '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="offline-pause" ' + (dlState === 'verifying' ? 'disabled' : '') + '>توقف موقت</button>' +
+        '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="offline-cancel">لغو</button>';
+    } else if (dlState === 'paused') {
+      actHtml =
+        '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="offline-resume">ادامه دانلود</button>' +
+        '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="offline-cancel">لغو</button>';
+    } else if (dlState === 'ready' && offSt.downloaded && offSt.verified) {
+      actHtml =
+        (!isActiveOffline
+          ? '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="offline-activate" data-testid="sai_offline_activate_btn">فعال‌سازی به‌عنوان سرویس‌دهنده</button>'
+          : '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="test-provider" data-sai-id="offline_local" ' + (st.providerTestingId === 'offline_local' ? 'disabled' : '') + '>' + (st.providerTestingId === 'offline_local' ? 'در حال تست…' : 'تست اجرای آفلاین') + '</button>') +
+        '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="offline-delete" data-testid="sai_offline_delete_btn">حذف مدل و آزادسازی فضا</button>';
+    } else if (dlState === 'error') {
+      actHtml =
+        '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="offline-retry">تلاش مجدد</button>' +
+        '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="offline-cancel">لغو</button>';
+    } else {
+      actHtml = '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="offline-start" data-testid="sai_offline_download_btn">دانلود مدل آفلاین (~' + toFa(expectedMb) + ' مگابایت)</button>';
+    }
+
+    return (
+      '<div class="sai-card sai-offline-card" data-testid="sai_offline_model_card">' +
+        '<div class="sai-between">' +
+          '<div class="sai-row">' +
+            '<b style="font-size:13.5px">🤖 مدل هوش مصنوعی آفلاین</b>' +
+            (isActiveOffline ? '<span class="sai-badge ok">سرویس‌دهنده فعال</span>' : '') +
+            '<span class="sai-badge ' + badgeInfo.cls + '">' + escapeHtml(badgeInfo.text) + '</span>' +
+          '</div>' +
+          '<span class="sai-muted" dir="ltr">Qwen3-0.6B (LiteRT-LM)</span>' +
+        '</div>' +
+        '<div class="sai-muted">اجرای محلی بدون نیاز به اینترنت و بدون ارسال داده به سرور خارجی (ذخیره در فضای خصوصی اپلیکیشن • ' + toFa(expectedMb) + ' مگابایت).</div>' +
+        ramNote +
+        spaceNote +
+        errBanner +
+        progressHtml +
+        backendHtml +
+        '<div class="sai-row">' + actHtml + '</div>' +
       '</div>'
     );
   }
@@ -2161,7 +2780,7 @@
     var securityBanner = isPwa
       ? '<div class="sai-banner warn">' +
           '<b>هشدار امنیتی نسخه وب (PWA)</b>' +
-          '<div>کلید API در مرورگر فقط در حافظه موقت همین تب (volatile memory) نگهداری می‌شود، در localStorage یا IndexedDB ذخیره نمی‌شود و پس از رفرش یا بستن تب پاک می‌شود. همچنین برخی سرویس‌دهندگان به دلیل CORS مرورگر ممکن است به پراکسی HTTPS نیاز داشته باشند.</div>' +
+          '<div>کلید API در مرورگر فقط در حافظه موقت همین تب (volatile memory) نگهداری می‌شود، در localStorage یا IndexedDB ذخیره نمی‌شود و پس از رفرش یا بستن تب پاک می‌شود.</div>' +
         '</div>'
       : '<div class="sai-banner ok">' +
           '<b>ذخیره‌سازی امن کلید در سیستم‌عامل</b>' +
@@ -2281,8 +2900,11 @@
         '</div>';
     }
 
-    var cardsHtml = st.providerConfigs.length
-      ? st.providerConfigs.map(function (c) {
+    var remoteConfigs = (st.providerConfigs || []).filter(function (c) {
+      return c && c.id !== 'offline_local' && c.preset !== 'offline_local';
+    });
+    var cardsHtml = remoteConfigs.length
+      ? remoteConfigs.map(function (c) {
           var isAct = c.id === st.activeProviderId;
           var ks = st.keyStatuses[c.id] || { hasKey: false, keyHint: '' };
           return (
@@ -2311,7 +2933,7 @@
             '</div>'
           );
         }).join('')
-      : '<div class="sai-card"><div class="sai-muted" style="text-align:center;padding:12px">هنوز هیچ سرویس‌دهنده‌ای اضافه نشده است. یکی از سرویس‌های آماده را برای شروع انتخاب کن.</div></div>';
+      : '<div class="sai-card"><div class="sai-muted" style="text-align:center;padding:10px">هنوز سرویس‌دهنده آنلاینی اضافه نشده است.</div></div>';
 
     var quickAddBtns = PRESET_ORDER.map(function (pk) {
       var po = presets[pk] || {};
@@ -2320,12 +2942,13 @@
 
     return (
       '<div class="sai-scroll-pane">' +
+        renderOfflineModelCard(st) +
         securityBanner +
         statusBanner +
         testBanner +
         '<div class="sai-card">' +
           '<div class="sai-between">' +
-            '<b>افزودن سریع سرویس‌دهنده</b>' +
+            '<b>افزودن سریع سرویس‌دهنده آنلاین</b>' +
             '<span class="sai-muted">سازگار با API استاندارد OpenAI</span>' +
           '</div>' +
           '<div class="sai-row">' + quickAddBtns + '</div>' +
@@ -2488,7 +3111,7 @@
       var actBtns = '';
       if (b.status === 'proposed' && !isEditing) {
         actBtns =
-          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-batch-add" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_apply_batch_btn">افزودن به برنامه</button>' +
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-batch-add" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_apply_batch_btn">افزودن به برنامه هفته آینده</button>' +
           '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="apply-batch-replace" data-sai-id="' + escapeHtml(b.id) + '">جایگزینی این روزها</button>' +
           '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="edit-batch" data-sai-id="' + escapeHtml(b.id) + '">ویرایش</button>' +
           '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="reject-batch" data-sai-id="' + escapeHtml(b.id) + '">رد</button>';
@@ -2497,7 +3120,9 @@
           '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="save-edit-batch" data-sai-id="' + escapeHtml(b.id) + '">ذخیره ویرایش</button>' +
           '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="cancel-edit-batch">انصراف</button>';
       } else if (b.status === 'applied') {
-        actBtns = '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="undo-batch" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_undo_batch_btn">بازگردانی (Undo)</button>';
+        actBtns =
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="open-next-week">مشاهده در برنامه هفته آینده</button>' +
+          '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="undo-batch" data-sai-id="' + escapeHtml(b.id) + '" data-testid="sai_undo_batch_btn">بازگردانی (Undo)</button>';
       }
 
       return '<div class="sai-card">' +
@@ -2509,10 +3134,12 @@
 
     return (
       '<div class="sai-scroll-pane">' +
-        (st.planStatusMsg ? '<div class="sai-banner ' + (st.planStatusMsg.tone || '') + '">' + escapeHtml(st.planStatusMsg.text) + '</div>' : '') +
+        (st.lastAppliedPlanBanner
+          ? '<div class="sai-banner ok"><div class="sai-between"><b>' + escapeHtml(st.lastAppliedPlanBanner.text) + '</b><button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="open-next-week">مشاهده در برنامه هفته آینده</button></div></div>'
+          : (st.planStatusMsg ? '<div class="sai-banner ' + (st.planStatusMsg.tone || '') + '">' + escapeHtml(st.planStatusMsg.text) + '</div>' : '')) +
         '<div class="sai-row">' +
           '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="refresh-intel" data-testid="sai_refresh_intel_btn">بروزرسانی تحلیل</button>' +
-          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="generate-plan-preview" data-testid="sai_generate_plan_btn">ساخت پیش‌نمایش برنامه هوشمند</button>' +
+          '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="generate-plan-preview" data-testid="sai_generate_plan_btn">ساخت پیش‌نمایش برنامه هفته آینده</button>' +
         '</div>' +
         studyCard +
         examCard +
@@ -2698,6 +3325,36 @@
         }
         case 'refresh-intel': controller.refreshIntelligence(); break;
         case 'generate-plan-preview': controller.generateStudyPlanPreview(); break;
+        case 'apply-chat-plan': controller.applyChatPlanToNextWeek(id); break;
+        case 'apply-chat-plan-add': controller.applyChatPlanToNextWeek(id, 'add'); break;
+        case 'apply-chat-plan-replace': controller.applyChatPlanToNextWeek(id, 'replace'); break;
+        case 'cancel-plan-conflict': controller.cancelPendingPlanConflict(); break;
+        case 'open-next-week':
+          if (hostDeps && typeof hostDeps.openScheduledWeek === 'function') {
+            hostDeps.openScheduledWeek(1);
+          } else if (global.APP && typeof global.APP.goTab === 'function') {
+            global.APP.goTab('plan');
+          }
+          break;
+        case 'offline-start':
+        case 'offline-resume':
+        case 'offline-retry':
+          controller.startOfflineDownload();
+          break;
+        case 'offline-pause':
+          controller.pauseOfflineDownload();
+          break;
+        case 'offline-cancel':
+          controller.cancelOfflineDownload();
+          break;
+        case 'offline-activate':
+          controller.activateOfflineProvider();
+          break;
+        case 'offline-delete':
+          showConfirm('حذف مدل آفلاین', 'فایل مدل (~۵۸۶ مگابایت) از حافظه داخلی حذف شود؟ بعداً می‌توانی دوباره دانلودش کنی.', function () {
+            controller.deleteOfflineModel();
+          }, 'حذف مدل', true);
+          break;
         case 'edit-batch': controller.startEditBatch(id); break;
         case 'cancel-edit-batch': controller.cancelEditBatch(); break;
         case 'save-edit-batch':
@@ -2716,12 +3373,12 @@
           break;
         case 'reject-batch': controller.rejectPlanBatch(id); break;
         case 'apply-batch-add':
-          showConfirm('افزودن برنامه پیشنهادی', 'آیا این جلسه‌ها به برنامه هفتگی فعلی اضافه شوند؟ برنامه قبلی شما حفظ می‌شود.', function () {
+          showConfirm('افزودن برنامه به هفته آینده', 'آیا این جلسه‌ها به برنامه هفته آینده اضافه شوند؟ تسک‌های قبلی شما حفظ می‌شوند.', function () {
             controller.applyPlanBatch(id, { userApproved: true, replaceExisting: false });
           }, 'افزودن', false);
           break;
         case 'apply-batch-replace':
-          showConfirm('جایگزینی برنامه روزهای انتخاب‌شده', 'تسک‌های موجود در همان روزها موقتاً جایگزین می‌شوند و امکان بازگردانی (Undo) وجود دارد. ادامه می‌دهی؟', function () {
+          showConfirm('جایگزینی برنامه روزهای هفته آینده', 'تسک‌های موجود در همان روزها موقتاً جایگزین می‌شوند و امکان بازگردانی (Undo) وجود دارد. ادامه می‌دهی؟', function () {
             controller.applyPlanBatch(id, { userApproved: true, replaceExisting: true });
           }, 'جایگزینی با تأیید', true);
           break;
@@ -2842,7 +3499,7 @@
       if (ev.target.id === 'saiComposerInput') {
         controller.setDraftText(ev.target.value);
         ev.target.style.height = 'auto';
-        ev.target.style.height = Math.min(140, Math.max(46, ev.target.scrollHeight)) + 'px';
+        ev.target.style.height = Math.min(120, Math.max(42, ev.target.scrollHeight)) + 'px';
       } else if (ev.target.id === 'saiSearchInput') {
         controller.setSearchQuery(ev.target.value);
       } else if (ev.target.id === 'saiRenameInput') {
@@ -2860,6 +3517,8 @@
         controller.setMemoryFilter(ev.target.value);
       } else if (ev.target.id === 'saiPfPreset') {
         controller.changeProviderPreset(ev.target.value);
+      } else if (ev.target.id === 'saiOfflineBackend') {
+        controller.setOfflineBackend(ev.target.value);
       }
     });
 
@@ -2891,6 +3550,16 @@
         onStreamDelta: function (fullText) { updateStreamingBubbleInPlace(fullText); },
         onToast: function (msg, type) {
           if (hostDeps && typeof hostDeps.toast === 'function') hostDeps.toast(msg, type || '');
+        },
+        onOpenNextWeek: function (offset) {
+          var off = Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 1;
+          if (hostDeps && typeof hostDeps.openScheduledWeek === 'function') {
+            hostDeps.openScheduledWeek(off);
+          } else if (global.SMART_AI && global.SMART_AI.host && typeof global.SMART_AI.host.openScheduledWeek === 'function') {
+            global.SMART_AI.host.openScheduledWeek(off);
+          } else if (global.APP && typeof global.APP.goTab === 'function') {
+            global.APP.goTab('plan');
+          }
         }
       });
     }

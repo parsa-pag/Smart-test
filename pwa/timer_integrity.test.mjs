@@ -55,7 +55,7 @@ function createAppHarness(initialStorage = {}, options = {}) {
       getTaskRecordedSessionSec, getTaskSessions, reconcileTaskStudyDuration, deduplicateSessions, normalizeStudyAdjustments,
       normalizeFocusState, normalizeLoadedDB, loadDB, readRawKV, saveDB, flushDB,
       startFocusSession, toggleFocusPause, stopFocusSession, startBreakSession, finishBreakSession,
-      calcGamification, calcStreak,
+      calcGamification, calcStreak, getKonkurCountdownInfo, calendarDaysBetween,
       renderTodayTab, renderPlanTab, renderStatsTab, renderSettingsView, buildWeeklyReportPaperHtml,
       openModal, closeModal, renderAll,
       replaceDB: (nextDb) => { DB = nextDb; },
@@ -439,7 +439,7 @@ test('7. Background/visibility restore and idle trim commit exact capped duratio
   assert.equal(h.api.netTotalStudySec(), 5400);
 });
 
-test('8. Pause and resume across midnight splits exact timestamp segments per day', () => {
+test('8. Pause and resume across midnight attributes 100% of active duration to session start day', () => {
   const start = new Date(2026, 5, 10, 23, 30, 0, 0).getTime();
   const clock = createClockHarness(start);
   const h = createAppHarness({}, { clock });
@@ -447,21 +447,23 @@ test('8. Pause and resume across midnight splits exact timestamp segments per da
   const day2 = localKey(start + 2 * 3600 * 1000);
 
   h.api.startFocusSession(0);
-  clock.advanceMin(20); // 23:50 (20m studied on day1)
+  clock.advanceMin(20); // 23:50 (20m studied)
   h.api.toggleFocusPause();
   clock.advanceMin(30); // 00:20 (paused across midnight)
   h.api.toggleFocusPause();
-  clock.advanceMin(25); // 00:45 (25m studied on day2)
+  clock.advanceMin(25); // 00:45 (25m more studied after midnight)
 
-  // Live split before stopping
-  assert.equal(h.api.liveFocusSec(day1), 20 * 60);
-  assert.equal(h.api.liveFocusSec(day2), 25 * 60);
+  // Live attribution stays 100% on start day (day1)
+  assert.equal(h.api.liveFocusSec(day1), 45 * 60);
+  assert.equal(h.api.liveFocusSec(day2), 0);
 
   const stop = h.api.stopFocusSession();
   assert.equal(stop.sec, 45 * 60);
-  assert.equal(h.api.dayStudySec(day1), 20 * 60);
-  assert.equal(h.api.dayStudySec(day2), 25 * 60);
+  assert.equal(h.api.dayStudySec(day1), 45 * 60);
+  assert.equal(h.api.dayStudySec(day2), 0);
   assert.equal(h.api.netTotalStudySec(), 45 * 60);
+  const savedSess = h.api.getDB().sessions[h.api.getDB().sessions.length - 1];
+  assert.equal(savedSess.studyDateKey, day1);
 });
 
 test('9. Individual lesson timer tracks task independently and reconciles task.spent from sessions ledger', () => {
@@ -837,8 +839,9 @@ test('21. Transitive deduplication in app and SMART_MERGE collapses linked id/fo
   assert.equal(merged.sessions[0].updatedAt, 300);
 });
 
-test('22. COMMUNITY.buildMySnapshot deduplicates session counts and splits live midnight timer accurately', () => {
+test('22. COMMUNITY.buildMySnapshot deduplicates session counts and attributes overnight live timer to start date', () => {
   const start = new Date(2026, 5, 10, 23, 40, 0, 0).getTime();
+  const day1 = localKey(start);
   const clock = createClockHarness(start);
   const h = createAppHarness({}, { clock });
   const db = h.api.getDB();
@@ -849,16 +852,19 @@ test('22. COMMUNITY.buildMySnapshot deduplicates session counts and splits live 
   );
   h.api.startFocusSession(0);
   h.api.getFocus().catId = 7;
-  clock.advanceMin(35); // 20m before midnight, 15m after midnight
+  clock.advanceMin(35); // 23:40 -> 00:15 (all 35m belong to day 1 start date)
 
   const snap = h.api.COMMUNITY.buildMySnapshot();
   assert.equal(snap.stats.sessionsCount, 1);
   assert.equal(snap.stats.forestTrees, 1);
   assert.equal(snap.studyStyle.preferredMode, 'pom');
   assert.equal(snap.studyStyle.avgSessionMin, 30);
-  // Today (day 2) should only include the 15m studied after midnight, NOT the full 35m
-  assert.equal(snap.stats.todayStudySec, 15 * 60);
-  assert.equal(snap.studyStyle.todaySubjects[0].sec, 15 * 60);
+  // Day 2 (today) is 0 because overnight live session belongs 100% to day 1 (yesterday)
+  assert.equal(snap.stats.todayStudySec, 0);
+  assert.equal(snap.studyStyle.todaySubjects.length, 0);
+  const day1Entry = snap.studyStyle.daily7.find(d => d.d === day1);
+  assert.ok(day1Entry);
+  assert.equal(day1Entry.sec, 1800 + 35 * 60);
   assert.equal(snap.stats.totalStudySec, 1800 + 35 * 60);
   assert.equal(snap.studyStyle.subjects[0].sec, 1800 + 35 * 60);
 });
@@ -1592,7 +1598,7 @@ test('50. Global free-study and individual task sessions stay distinct without d
   assert.equal(Math.round(h.api.netTotalStudySec()), 40 * 60);
 });
 
-test('51. COMMUNITY.buildMySnapshot reflects single-instant net total, daily7, week, and subject breakdown consistently', () => {
+test('51. COMMUNITY.buildMySnapshot reflects single-instant net total, daily7 start-date attribution, week, and subject breakdown consistently', () => {
   const now = new Date(2026, 5, 10, 23, 50, 0, 0).getTime();
   const clock = createClockHarness(now);
   const h = createAppHarness({}, { clock });
@@ -1606,16 +1612,19 @@ test('51. COMMUNITY.buildMySnapshot reflects single-instant net total, daily7, w
   });
   h.api.applyTotalStudyAdjustment({ id: 'adj_comm_1', deductedSec: 600, ts: now });
 
-  // Active 20m session crossing midnight into next day
+  // Active 20m session started before midnight on 2026-06-10 and running into 2026-06-11
   h.api.startFocusSession(0);
   clock.advanceMin(20); // 2026-06-11 00:10
 
   const snap = h.api.COMMUNITY.buildMySnapshot();
   assert.equal(snap.stats.totalStudySec, 3600 - 600 + 1200);
-  assert.equal(snap.stats.todayStudySec, 600); // only 00:00 -> 00:10 on new day
+  assert.equal(snap.stats.todayStudySec, 0); // Day 2 (2026-06-11) has 0; entire session belongs to 2026-06-10
+  const dailyStart = snap.studyStyle.daily7.find(d => d.d === '2026-06-10');
+  assert.ok(dailyStart);
+  assert.equal(dailyStart.sec, 3600 + 1200);
   const dailyToday = snap.studyStyle.daily7.find(d => d.d === '2026-06-11');
   assert.ok(dailyToday);
-  assert.equal(dailyToday.sec, 600);
+  assert.equal(dailyToday.sec, 0);
 });
 
 test('52. SMART_MERGE preserves legacyLog max, unique studyAdjustments, and deduplicated sessions across devices', () => {
@@ -1690,4 +1699,129 @@ test('53. Delayed Pomodoro with active monotonic clock clamps to f.endAt and NAT
   assert.equal(pendingEvents.length, 0);
   assert.deepEqual(h.ackedIds, ['ev_brk_1']);
   assert.equal(h.api.getFocus().phase, 'breakDone');
+});
+
+test('54. Overnight 23:59->00:10 and 22:00->01:30 sessions credit 100% to start date across stops, duplicate stops, stats, and streak', () => {
+  // Scenario A: 23:59 -> 00:10
+  const s1Start = new Date(2026, 7, 14, 23, 59, 0, 0).getTime();
+  const c1 = createClockHarness(s1Start);
+  const h1 = createAppHarness({}, { clock: c1 });
+  const dayA1 = localKey(s1Start);
+  const dayA2 = localKey(s1Start + 2 * 3600 * 1000);
+  h1.api.startFocusSession(0);
+  c1.advanceMin(11); // 00:10
+  const stop1 = h1.api.stopFocusSession();
+  const dupStop = h1.api.stopFocusSession(); // Duplicate stop must be no-op
+  assert.equal(stop1.sec, 11 * 60);
+  assert.equal(dupStop.ok, false);
+  assert.equal(dupStop.sec, 0);
+  assert.equal(h1.api.dayStudySec(dayA1), 11 * 60);
+  assert.equal(h1.api.dayStudySec(dayA2), 0);
+  assert.equal(h1.api.getDB().sessions[0].studyDateKey, dayA1);
+
+  // Scenario B: 22:00 -> 01:30 with pause/resume
+  const s2Start = new Date(2026, 7, 20, 22, 0, 0, 0).getTime();
+  const c2 = createClockHarness(s2Start);
+  const h2 = createAppHarness({}, { clock: c2 });
+  const dayB1 = localKey(s2Start);
+  const dayB2 = localKey(s2Start + 5 * 3600 * 1000);
+  h2.api.startFocusSession(0);
+  c2.advanceMin(90); // 23:30
+  h2.api.toggleFocusPause();
+  c2.advanceMin(45); // 00:15 (paused)
+  h2.api.toggleFocusPause();
+  c2.advanceMin(75); // 01:30 (total active = 165m)
+  h2.api.stopFocusSession();
+  assert.equal(h2.api.dayStudySec(dayB1), 165 * 60);
+  assert.equal(h2.api.dayStudySec(dayB2), 0);
+  assert.equal(h2.api.netTotalStudySec(), 165 * 60);
+});
+
+test('55. App kill and reopen after midnight preserves overnight studyDateKey without splitting or shifting to stop day', () => {
+  const start = new Date(2026, 8, 5, 23, 50, 0, 0).getTime();
+  const c1 = createClockHarness(start);
+  const h1 = createAppHarness({}, { clock: c1 });
+  const day1 = localKey(start);
+  const day2 = localKey(start + 3 * 3600 * 1000);
+  h1.api.startFocusSession(0);
+  assert.equal(h1.api.getFocus().studyDateKey, day1);
+
+  // Advance clock across midnight and simulate reopen from persisted sts_v5_db
+  c1.advanceMin(35); // 00:25 next day
+  const savedJson = h1.storageMap.get('sts_v5_db');
+  const h2 = createAppHarness({ sts_v5_db: savedJson }, { clock: c1 });
+  assert.equal(h2.api.getFocus().studyDateKey, day1);
+  assert.equal(h2.api.liveFocusSec(day1), 35 * 60);
+  assert.equal(h2.api.liveFocusSec(day2), 0);
+
+  const stopped = h2.api.stopFocusSession();
+  assert.equal(stopped.sec, 35 * 60);
+  assert.equal(h2.api.dayStudySec(day1), 35 * 60);
+  assert.equal(h2.api.dayStudySec(day2), 0);
+});
+
+test('56. Manual session reconciliation and DST/month boundary always attribute whole duration to startDate', () => {
+  const clock = createClockHarness(new Date(2026, 2, 21, 23, 40, 0, 0).getTime());
+  const h = createAppHarness({}, { clock });
+  const startTs = new Date(2026, 2, 21, 23, 40, 0, 0).getTime();
+  const endTs = new Date(2026, 2, 22, 1, 15, 0, 0).getTime();
+
+  h.api.getDB().sessions.push({
+    id: 'ses_overnight_rec',
+    focusSessionId: 'ses_overnight_rec',
+    startTs,
+    endTs,
+    durationSec: 95 * 60,
+    catId: 0,
+    taskId: 0,
+    mode: 'free'
+  });
+  assert.equal(h.api.dayStudySec('2026-03-21'), 95 * 60);
+  assert.equal(h.api.dayStudySec('2026-03-22'), 0);
+});
+
+test('57. Konkur countdown computes exact integer calendar days across DST, renders Home pill, and clears in Settings', () => {
+  const clock = createClockHarness(new Date(2026, 5, 10, 23, 55, 0, 0).getTime()); // 2026-06-10 23:55
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+
+  // Unset -> set:false and omitted from Today header
+  assert.equal(h.api.getKonkurCountdownInfo().set, false);
+  assert.ok(!h.api.renderTodayTab().includes('data-testid="konkur_countdown_badge"'));
+
+  // Future date (10 calendar days ahead even at 23:55!)
+  db.settings.examDate = '2026-06-20';
+  const futureInfo = h.api.getKonkurCountdownInfo('2026-06-10');
+  assert.equal(futureInfo.set, true);
+  assert.equal(futureInfo.daysLeft, 10);
+  assert.equal(futureInfo.state, 'upcoming');
+  const todayHtml = h.api.renderTodayTab();
+  assert.ok(todayHtml.includes('data-testid="konkur_countdown_badge"'));
+  assert.ok(todayHtml.includes('۱۰ روز تا کنکور'));
+
+  // Today == Konkur date
+  db.settings.examDate = '2026-06-10';
+  const todayInfo = h.api.getKonkurCountdownInfo('2026-06-10');
+  assert.equal(todayInfo.daysLeft, 0);
+  assert.equal(todayInfo.state, 'today');
+  assert.ok(todayInfo.label.includes('امروز روز کنکور است'));
+
+  // Past date
+  db.settings.examDate = '2026-06-05';
+  const pastInfo = h.api.getKonkurCountdownInfo('2026-06-10');
+  assert.equal(pastInfo.daysLeft, -5);
+  assert.equal(pastInfo.state, 'past');
+  assert.ok(pastInfo.label.includes('تاریخ کنکور گذشته است'));
+
+  // Integer day diff across DST spring-forward boundary
+  assert.equal(h.api.calendarDaysBetween('2026-03-20', '2026-03-25'), 5);
+
+  // Settings tab renders input & clear controls, and clearing hides badge
+  const settingsHtml = h.api.renderSettingsView();
+  assert.ok(settingsHtml.includes('data-testid="settings_exam_date_input"'));
+  assert.ok(settingsHtml.includes('data-testid="clear_exam_date_btn"'));
+  assert.ok(settingsHtml.includes('تاریخ برگزاری کنکور'));
+  h.api.APP.setSetting('examDate', '');
+  assert.equal(h.api.getKonkurCountdownInfo().set, false);
+  assert.ok(!h.api.renderTodayTab().includes('data-testid="konkur_countdown_badge"'));
 });

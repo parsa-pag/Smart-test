@@ -51,10 +51,13 @@ function makeTestEnv(fetchFn) {
   return { aiCore, engine };
 }
 
-test('All 6 OpenAI-compatible provider presets exist and PWA copy matches Android', () => {
+test('All 6 OpenAI-compatible provider presets plus offline_local virtual preset exist and PWA copy matches Android', () => {
   const ids = Object.keys(provMod.PROVIDER_PRESETS).sort();
-  assert.deepEqual(ids, ['custom', 'deepseek', 'groq', 'openai', 'openrouter', 'together']);
+  assert.deepEqual(ids, ['custom', 'deepseek', 'groq', 'offline_local', 'openai', 'openrouter', 'together']);
   assert.deepEqual(Object.keys(pwaProvMod.PROVIDER_PRESETS).sort(), ids);
+  const onlineIds = ids.filter(k => provMod.PROVIDER_PRESETS[k].kind !== 'local');
+  assert.deepEqual(onlineIds, ['custom', 'deepseek', 'groq', 'openai', 'openrouter', 'together']);
+  assert.equal(provMod.PROVIDER_PRESETS.offline_local.kind, 'local');
   assert.equal(provMod.PROVIDER_PRESETS.openai.defaultModel, '');
   assert.equal(provMod.PROVIDER_PRESETS.custom.baseUrl, '');
 });
@@ -543,3 +546,145 @@ test('Phase 2.5: long Persian SSE chunk stays untruncated, split UTF-8 decodes c
   assert.equal(cancelled, true);
   assert.equal(bigEngine.getActiveRequestCount(), 0);
 });
+
+test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message and streams via AndroidBridge with zero cloud fallback', async () => {
+  // 1) PWA: unsupported and zero fetch calls (no silent cloud fallback!)
+  let cloudFetchCalled = false;
+  const pwaAiCore = coreMod.createSmartAiCore({
+    storageAdapter: coreMod.createMemoryStorageAdapter(),
+    platform: 'pwa',
+    env: { fetch: async () => { cloudFetchCalled = true; throw new Error('Must never fall back to cloud'); } }
+  });
+  const pwaEngine = provMod.createProviderEngine({
+    aiCore: pwaAiCore,
+    env: { fetch: async () => { cloudFetchCalled = true; throw new Error('Must never fall back to cloud'); } },
+    sleepFn: async () => {}
+  });
+  const pwaSt = pwaEngine.getOfflineModelStatus();
+  assert.equal(pwaSt.supported, false);
+  assert.equal(pwaSt.message, 'در این نسخه پشتیبانی نمی‌شود');
+  const pwaRes = await pwaEngine.sendChatCompletion({
+    providerId: 'offline_local',
+    messages: [{ role: 'user', content: 'سلام' }]
+  });
+  assert.equal(pwaRes.ok, false);
+  assert.equal(pwaRes.code, 'UNSUPPORTED_PLATFORM');
+  assert.equal(cloudFetchCalled, false);
+
+  // 2) Android bridge ready + streaming + abort
+  let offState = {
+    ok: true,
+    supported: true,
+    modelId: 'qwen3-0.6b-litertlm',
+    modelName: 'Qwen3-0.6B (LiteRT-LM)',
+    state: 'idle',
+    expectedBytes: 614236160,
+    downloadedBytes: 0,
+    progressPct: 0,
+    downloaded: false,
+    verified: false,
+    backend: 'cpu',
+    abiSupported: true,
+    totalRamMb: 4096,
+    availRamMb: 1800,
+    isLowMemory: false
+  };
+  let cancelledReqId = '';
+  const androidEnv = {
+    fetch: async () => { cloudFetchCalled = true; throw new Error('Offline mode must never hit cloud fetch'); },
+    AndroidBridge: {
+      aiStoreStatus: () => '{}',
+      aiDbStatus: () => '{}',
+      aiKeyList: () => '{}',
+      aiKeyStatus: () => '{"configured":false}',
+      aiHttpRequest: () => '{"ok":false}',
+      aiHttpCancel: () => false,
+      offlineAiGetStatus: () => JSON.stringify(offState),
+      offlineAiStartDownload: () => {
+        offState = { ...offState, state: 'ready', downloaded: true, verified: true, downloadedBytes: 614236160, progressPct: 100 };
+        if (androidEnv.__smartAiOfflineDownloadCallback) {
+          androidEnv.__smartAiOfflineDownloadCallback(JSON.stringify(offState));
+        }
+        return JSON.stringify({ ok: true, ...offState });
+      },
+      offlineAiPauseDownload: () => JSON.stringify({ ok: true, ...offState }),
+      offlineAiCancelDownload: () => JSON.stringify({ ok: true, ...offState }),
+      offlineAiDeleteModel: () => {
+        offState = { ...offState, state: 'idle', downloaded: false, verified: false, downloadedBytes: 0, progressPct: 0 };
+        return JSON.stringify({ ok: true, ...offState });
+      },
+      offlineAiSetBackend: (b) => {
+        offState = { ...offState, backend: b };
+        return JSON.stringify({ ok: true, ...offState });
+      },
+      offlineAiChatStart: (reqId, _specJson, cbId) => {
+        setTimeout(() => {
+          androidEnv.__smartAiHttpCallback(cbId, JSON.stringify({ type: 'chunk', delta: 'پاسخ ', accumulated: 'پاسخ ' }));
+          androidEnv.__smartAiHttpCallback(cbId, JSON.stringify({ type: 'done', ok: true, text: 'پاسخ آفلاین کامل', backendUsed: offState.backend, fallbackNote: '' }));
+        }, 5);
+        return '{"ok":true}';
+      },
+      offlineAiChatCancel: (reqId) => {
+        cancelledReqId = reqId;
+        return true;
+      }
+    }
+  };
+  const andCore = coreMod.createSmartAiCore({
+    storageAdapter: coreMod.createMemoryStorageAdapter(),
+    platform: 'android',
+    env: androidEnv
+  });
+  const andEngine = provMod.createProviderEngine({
+    aiCore: andCore,
+    env: androidEnv,
+    sleepFn: async () => {}
+  });
+
+  // Not downloaded yet -> returns MODEL_NOT_DOWNLOADED and never falls back to cloud
+  const notDlRes = await andEngine.sendChatCompletion({
+    providerId: 'offline_local',
+    messages: [{ role: 'user', content: 'سلام' }]
+  });
+  assert.equal(notDlRes.ok, false);
+  assert.equal(notDlRes.code, 'MODEL_NOT_DOWNLOADED');
+  assert.equal(cloudFetchCalled, false);
+
+  // Trigger download via engine.offline -> becomes ready -> activates -> streams response
+  let seenEvent = null;
+  const unsub = andEngine.offline.subscribe(e => { seenEvent = e; });
+  const dlRes = andEngine.offline.startDownload();
+  assert.equal(dlRes.ok, true);
+  assert.equal(seenEvent.state, 'ready');
+  unsub();
+
+  await andEngine.configs.setActive('offline_local');
+  const deltas = [];
+  const chatRes = await andEngine.sendChatCompletion({
+    messages: [{ role: 'user', content: 'برنامه فردا چطور باشد؟' }],
+    stream: true,
+    onDelta: d => deltas.push(d)
+  });
+  assert.equal(chatRes.ok, true);
+  assert.equal(chatRes.offline, true);
+  assert.equal(chatRes.assistantText, 'پاسخ آفلاین کامل');
+  assert.equal(deltas[0], 'پاسخ ');
+  assert.equal(cloudFetchCalled, false);
+
+  // Test abort cancels native inference cleanly
+  androidEnv.AndroidBridge.offlineAiChatStart = () => '{"ok":true}';
+  const ac = new AbortController();
+  const pendingAbort = andEngine.sendChatCompletion({
+    providerId: 'offline_local',
+    requestId: 'req_off_abort_1',
+    messages: [{ role: 'user', content: 'تست لغو' }],
+    signal: ac.signal
+  });
+  await new Promise(r => setTimeout(r, 5));
+  ac.abort();
+  const abortRes = await pendingAbort;
+  assert.equal(abortRes.ok, false);
+  assert.equal(abortRes.code, 'CANCELLED');
+  assert.equal(cancelledReqId, 'req_off_abort_1');
+});
+

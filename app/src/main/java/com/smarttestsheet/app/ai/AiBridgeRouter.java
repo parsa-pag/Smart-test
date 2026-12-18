@@ -4,12 +4,15 @@ import android.content.Context;
 
 import com.smarttestsheet.app.SmartTestDatabase;
 
+import org.json.JSONObject;
+
 /**
  * Isolated routing layer between MainActivity.AndroidBridge and Smart AI native subsystems
- * (SmartAiDatabase, SecureAiKeyStore, and SmartTestDatabase.exam_details).
+ * (SmartAiDatabase, SecureAiKeyStore, SmartTestDatabase.exam_details, OfflineModelManager, and OfflineLlmRuntime).
  *
  * Security boundary:
  *  - Raw API keys can be stored/deleted/status-checked, NEVER read back to JavaScript.
+ *  - Offline AI model is verified by exact byte size + SHA-256 and never bundled in APK.
  *  - No direct SQL or unvalidated mutations are exposed.
  */
 public final class AiBridgeRouter {
@@ -17,12 +20,16 @@ public final class AiBridgeRouter {
     private final SmartAiDatabase aiDb;
     private final SmartTestDatabase mainDb;
     private final AiProviderHttpGateway httpGateway;
+    private final OfflineModelManager offlineModelManager;
+    private final OfflineLlmRuntime offlineLlmRuntime;
 
     public AiBridgeRouter(Context context, SmartTestDatabase mainDb) {
         this.appContext = context.getApplicationContext();
         this.aiDb = SmartAiDatabase.getInstance(this.appContext);
         this.mainDb = mainDb;
         this.httpGateway = new AiProviderHttpGateway(this.appContext);
+        this.offlineModelManager = new OfflineModelManager(this.appContext);
+        this.offlineLlmRuntime = new OfflineLlmRuntime(this.appContext);
     }
 
     public SmartAiDatabase getAiDatabase() {
@@ -152,7 +159,135 @@ public final class AiBridgeRouter {
         return httpGateway.cancel(requestId);
     }
 
+    // Offline downloadable AI model (Qwen3-0.6B .litertlm via LiteRT-LM)
+    public void setOfflineStatusListener(OfflineModelManager.StatusListener listener) {
+        offlineModelManager.setStatusListener(listener);
+    }
+
+    public String offlineGetStatus() {
+        return offlineModelManager.buildStatusJson(offlineLlmRuntime).toString();
+    }
+
+    public String offlineStartDownload() {
+        return offlineModelManager.startDownload(offlineLlmRuntime);
+    }
+
+    public String offlinePauseDownload() {
+        return offlineModelManager.pauseDownload(offlineLlmRuntime);
+    }
+
+    public String offlineCancelDownload() {
+        return offlineModelManager.cancelDownload(offlineLlmRuntime);
+    }
+
+    public String offlineDeleteModel() {
+        return offlineModelManager.deleteModel(offlineLlmRuntime);
+    }
+
+    public String offlineSetBackend(String backend) {
+        return offlineModelManager.setBackend(backend, offlineLlmRuntime);
+    }
+
+    public String offlineStartChat(String requestId, String specJson, AiProviderHttpGateway.EventEmitter emitter) {
+        if (!AiProviderSecurity.isValidRequestId(requestId) || emitter == null) {
+            return errorJson("INVALID_REQUEST", "شناسه درخواست یا خروجی نامعتبر است.");
+        }
+        if (!offlineModelManager.isReady()) {
+            return errorJson("MODEL_NOT_DOWNLOADED", "مدل آفلاین هنوز دانلود و تأیید نشده است.");
+        }
+        JSONObject spec;
+        try {
+            spec = new JSONObject(specJson != null ? specJson : "{}");
+        } catch (Exception e) {
+            return errorJson("INVALID_REQUEST", "مشخصات درخواست آفلاین نامعتبر است.");
+        }
+        String systemPrompt = spec.optString("systemPrompt", "");
+        String userPrompt = spec.optString("userPrompt", "");
+        if (userPrompt.trim().isEmpty()) {
+            return errorJson("INVALID_REQUEST", "متن پیام برای اجرای آفلاین خالی است.");
+        }
+        String requestedBackend = spec.optString("backend", offlineModelManager.getBackend());
+        int maxPromptChars = spec.optInt("maxPromptChars", 2800);
+
+        offlineLlmRuntime.startChat(
+                requestId,
+                offlineModelManager.getModelFile(),
+                offlineModelManager.getCacheDir(),
+                requestedBackend,
+                systemPrompt,
+                userPrompt,
+                maxPromptChars,
+                new OfflineLlmRuntime.StreamListener() {
+                    @Override
+                    public void onChunk(String delta, String accumulated) {
+                        JSONObject evt = new JSONObject();
+                        try {
+                            evt.put("type", "chunk");
+                            evt.put("delta", delta);
+                            evt.put("accumulated", accumulated);
+                        } catch (Exception ignored) {
+                        }
+                        emitter.emit(evt.toString());
+                    }
+
+                    @Override
+                    public void onComplete(String fullText, String backendUsed, String fallbackNote) {
+                        JSONObject evt = new JSONObject();
+                        try {
+                            evt.put("type", "done");
+                            evt.put("ok", true);
+                            evt.put("text", fullText);
+                            evt.put("backendUsed", backendUsed);
+                            evt.put("fallbackNote", fallbackNote);
+                        } catch (Exception ignored) {
+                        }
+                        emitter.emit(evt.toString());
+                    }
+
+                    @Override
+                    public void onError(String code, String message) {
+                        emitter.emit(doneErrorJson(code, message));
+                    }
+                }
+        );
+        return "{\"ok\":true}";
+    }
+
+    public boolean offlineCancelChat(String requestId) {
+        if (!AiProviderSecurity.isValidRequestId(requestId)) {
+            return false;
+        }
+        offlineLlmRuntime.cancelActive(requestId);
+        return true;
+    }
+
+    private static String errorJson(String code, String error) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("ok", false);
+            obj.put("code", code != null ? code : "ERROR");
+            obj.put("error", error != null ? error : "");
+        } catch (Exception ignored) {
+        }
+        return obj.toString();
+    }
+
+    private static String doneErrorJson(String code, String error) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("type", "done");
+            obj.put("ok", false);
+            obj.put("code", code != null ? code : "INFERENCE_ERROR");
+            obj.put("error", error != null ? error : "");
+        } catch (Exception ignored) {
+        }
+        return obj.toString();
+    }
+
     public void shutdown() {
         httpGateway.shutdown();
+        offlineModelManager.shutdown();
+        offlineLlmRuntime.close();
     }
 }
+

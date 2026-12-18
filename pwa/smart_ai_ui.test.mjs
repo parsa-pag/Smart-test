@@ -11,6 +11,7 @@ const rootDir = path.resolve(__dirname, '..');
 
 const smartAiCoreMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_core.js'));
 const smartAiProvidersMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_providers.js'));
+const smartAiIntelMod = require(path.join(rootDir, 'app/src/main/assets/smart_ai_intelligence.js'));
 const smartAiUi = require(path.join(rootDir, 'app/src/main/assets/smart_ai_ui.js'));
 
 function makeTestHarness({ platform = 'pwa', fetchImpl = null, prefillStorage = null } = {}) {
@@ -438,3 +439,179 @@ test('theme-aware CSS, index.html hooks, service worker APP_SHELL, and PWA sync 
     assert.equal(pwaAsset, androidAsset, 'pwa/smart_ai_ui.js must stay synced with Android asset');
   }
 });
+
+test('Phase 4A UI: compact chat chrome & single-row teacher chips, next-week one-action apply/conflict/dedup/undo/jump, and offline card', async () => {
+  // 1) Compact CSS & single-row horizontal teacher chips
+  assert.ok(smartAiUi.AI_UI_CSS.includes('.sai-teacher-chips'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('overflow-x:auto'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('white-space:nowrap'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('.sai-offline-card'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('.sai-plan-card'));
+
+  // Next week days starting Saturday 2026-12-19..2026-12-25 for today 2026-12-17
+  let hostTasks = [
+    { id: 'existing_next', title: 'مرور موجود', date: '2026-12-19', from: '16:00', to: '17:00', catId: 1, done: false }
+  ];
+  let scheduledWeekOffset = null;
+  let seq = 1;
+  const planPayload = {
+    tasks: [
+      { title: 'تست ریاضی هفته آینده', date: '2026-12-19', from: '16:30', to: '17:30', catId: 1 },
+      { title: 'مرور فیزیک هفته آینده', date: '2026-12-20', from: '18:00', to: '19:00', catId: 2 }
+    ]
+  };
+  const env = {
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({
+        choices: [{
+          message: {
+            content: 'برنامه هفته آینده آماده شد:\n```json\n' + JSON.stringify(planPayload) + '\n```'
+          },
+          finish_reason: 'stop'
+        }]
+      })
+    })
+  };
+  const storage = smartAiCoreMod.createMemoryStorageAdapter();
+  const aiCore = smartAiCoreMod.createSmartAiCore({ storageAdapter: storage, env });
+  aiCore.bindHost({
+    readSnapshot: () => ({
+      tasks: hostTasks.map(x => ({ ...x })),
+      exams: [],
+      sessions: [],
+      categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }],
+      todayKey: '2026-12-17',
+      tomorrowKey: '2026-12-18'
+    }),
+    readCategoryIds: () => [1, 2],
+    applyTasks: (items) => {
+      const ids = [];
+      items.forEach((item) => {
+        const id = 'ai_t_' + (seq++);
+        hostTasks.push({ id, ...item });
+        ids.push(id);
+      });
+      return { ok: true, appliedTaskIds: ids, previousSnapshot: [] };
+    },
+    removeTasksByIds: (ids) => {
+      const set = new Set(ids);
+      hostTasks = hostTasks.filter(t => !set.has(t.id));
+      return { ok: true };
+    },
+    replaceTasksForDates: (dates, items) => {
+      const dateSet = new Set(dates);
+      const removed = hostTasks.filter(t => dateSet.has(t.date));
+      hostTasks = hostTasks.filter(t => !dateSet.has(t.date));
+      const ids = [];
+      items.forEach((item) => {
+        const id = 'ai_rep_' + (seq++);
+        hostTasks.push({ id, ...item });
+        ids.push(id);
+      });
+      return { ok: true, appliedTaskIds: ids, previousSnapshot: removed };
+    },
+    restoreTasksSnapshot: (prev, addedIds) => {
+      const aSet = new Set(addedIds || []);
+      hostTasks = hostTasks.filter(t => !aSet.has(t.id));
+      (prev || []).forEach(t => hostTasks.push(t));
+      return { ok: true };
+    },
+    openScheduledWeek: (offset) => {
+      scheduledWeekOffset = offset;
+    }
+  });
+  const providers = smartAiProvidersMod.createProviderEngine({
+    aiCore,
+    env,
+    sleepFn: async () => {}
+  });
+
+  const prevGlobals = {
+    SMART_AI: globalThis.SMART_AI,
+    SMART_AI_PROVIDERS: globalThis.SMART_AI_PROVIDERS,
+    SMART_AI_INTELLIGENCE: globalThis.SMART_AI_INTELLIGENCE
+  };
+  globalThis.SMART_AI = aiCore;
+  globalThis.SMART_AI_PROVIDERS = providers;
+  globalThis.SMART_AI_INTELLIGENCE = smartAiIntelMod;
+
+  try {
+    const ctrl = smartAiUi.init({
+      getIntelligenceInput: () => ({
+        today: '2026-12-17',
+        existingTasks: hostTasks.map(x => ({ ...x })),
+        events: [],
+        exams: [],
+        categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }],
+        dailyGoalHours: 3
+      }),
+      toast: () => {},
+      openScheduledWeek: (offset) => {
+        scheduledWeekOffset = offset;
+      }
+    });
+    await ctrl.init();
+    await ctrl.saveProviderForm({
+      id: 'openrouter',
+      preset: 'openrouter',
+      label: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'test-model'
+    }, 'sk-or-v1-testkey1234567890abcd');
+
+    // Render Providers on PWA -> shows unsupported offline badge
+    ctrl.setSubView('providers');
+    const pwaProvHtml = smartAiUi.render();
+    assert.ok(pwaProvHtml.includes('data-testid="sai_offline_model_card"'));
+    assert.ok(pwaProvHtml.includes('در این نسخه پشتیبانی نمی‌شود'));
+
+    // Send message returning next-week JSON plan
+    ctrl.setSubView('chat');
+    const sendRes = await ctrl.sendMessage('برنامه هفته آینده برایم بساز');
+    assert.equal(sendRes.ok, true);
+    const assistantMsg = ctrl.state.messages.find(m => m.role === 'assistant');
+    assert.ok(assistantMsg && assistantMsg.metadata && assistantMsg.metadata.proposedPlan);
+    assert.equal(assistantMsg.metadata.proposedPlan.valid, true);
+
+    const chatHtml = smartAiUi.render();
+    assert.ok(chatHtml.includes('افزودن به برنامه هفته آینده'));
+
+    // 2) First click detects conflict on 2026-12-19 and prompts merge/replace without mutating schedule
+    const msgKey = assistantMsg.id;
+    const conflictPrompt = await ctrl.applyChatPlanToNextWeek(msgKey);
+    assert.equal(conflictPrompt.ok, false);
+    assert.equal(conflictPrompt.code, 'CONFLICT_CONFIRM_REQUIRED');
+    assert.equal(hostTasks.length, 1);
+
+    // 3) Confirm merge adds the 2 next-week tasks, sets banner + duplicate lock
+    const applied = await ctrl.applyChatPlanToNextWeek(msgKey, 'add');
+    assert.equal(applied.ok, true);
+    assert.equal(hostTasks.length, 3);
+    assert.ok(ctrl.state.lastAppliedPlanBanner);
+    assert.equal(ctrl.state.lastAppliedPlanBanner.text, 'برنامه با موفقیت به هفته آینده اضافه شد.');
+
+    // 4) Duplicate click on same plan signature is blocked cleanly
+    const dup = await ctrl.applyChatPlanToNextWeek(msgKey);
+    assert.equal(dup.ok, false);
+    assert.equal(dup.code, 'ALREADY_APPLIED');
+    assert.equal(hostTasks.length, 3);
+
+    // 5) Jump to Week Schedule opens offset +1
+    ctrl.openNextWeekSchedule();
+    assert.equal(scheduledWeekOffset, 1);
+
+    // 6) Undo removes applied batch and restores pre-apply state
+    const undone = await ctrl.undoPlanBatch(applied.batchId, true);
+    assert.equal(undone.ok, true);
+    assert.equal(hostTasks.length, 1);
+    assert.equal(hostTasks[0].id, 'existing_next');
+  } finally {
+    globalThis.SMART_AI = prevGlobals.SMART_AI;
+    globalThis.SMART_AI_PROVIDERS = prevGlobals.SMART_AI_PROVIDERS;
+    globalThis.SMART_AI_INTELLIGENCE = prevGlobals.SMART_AI_INTELLIGENCE;
+  }
+});
+

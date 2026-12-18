@@ -820,6 +820,29 @@ body.no-theme-anim .bg-pattern-layer {
   background: var(--surface-2); border: 1px solid var(--border-soft);
   font-size: 11px; font-weight: 800; color: var(--text-2);
 }
+.today-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 0 2px;
+}
+.today-hdr-date {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1;
+}
+.konkur-pill {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  white-space: nowrap;
+}
+.konkur-pill.is-today {
+  background: var(--ok-soft);
+  border-color: var(--ok-text);
+  color: var(--ok-text);
+}
+.konkur-pill.is-past {
+  background: var(--warn-soft);
+  border-color: var(--warn-text);
+  color: var(--warn-text);
+}
 .rings-row { display: flex; gap: 8px; justify-content: center; margin-top: 12px; }
 .ring-card {
   flex: 1;
@@ -3211,6 +3234,24 @@ function addDays(k, n) {
   const delta = Math.trunc(Number(n) || 0);
   return formatUtcNoonDateKey(Date.UTC(a[0], a[1] - 1, a[2] + delta, 12, 0, 0, 0));
 }
+function calendarDaysBetween(fromKey, toKey) {
+  const aNorm = normalizeDateKeyStr(fromKey);
+  const bNorm = normalizeDateKeyStr(toKey);
+  if (!aNorm || !bNorm) return null;
+  const a = aNorm.split('-').map(Number);
+  const b = bNorm.split('-').map(Number);
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+}
+function getKonkurCountdownInfo(todayKeyOpt) {
+  const examDate = normalizeDateKeyStr(DB && DB.settings ? DB.settings.examDate : '');
+  if (!examDate) return { set: false, examDate: '', daysLeft: null, label: '', state: 'unset' };
+  const tk = normalizeDateKeyStr(todayKeyOpt) || dateKey();
+  const diff = calendarDaysBetween(tk, examDate);
+  if (diff === null) return { set: false, examDate: '', daysLeft: null, label: '', state: 'unset' };
+  if (diff > 0) return { set: true, examDate, daysLeft: diff, label: `${fa(diff)} روز تا کنکور`, state: 'upcoming' };
+  if (diff === 0) return { set: true, examDate, daysLeft: 0, label: 'امروز روز کنکور است', state: 'today' };
+  return { set: true, examDate, daysLeft: diff, label: 'تاریخ کنکور گذشته است', state: 'past' };
+}
 function weekStartKey(offset=0, nowTs=undefined) {
   const now = Number.isFinite(Number(nowTs)) && Number(nowTs) > 0 ? new Date(Number(nowTs)) : new Date();
   const y = now.getFullYear(), m = now.getMonth(), day = now.getDate();
@@ -3764,6 +3805,16 @@ function isFocusSessionInLedger(sessionId, completedMap, sessionsList) {
   return false;
 }
 
+function resolveSessionStudyDateKey(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const explicit = normalizeDateKeyStr(rec.studyDateKey);
+  if (explicit) return explicit;
+  const segs = sanitizeSegments(rec.segments);
+  const anchorTs = Number(rec.originStartedAt) || (segs[0] ? segs[0].startTs : 0) || Number(rec.startTs);
+  if (Number.isFinite(anchorTs) && anchorTs > 0) return dateKey(anchorTs);
+  return '';
+}
+
 function normalizeFocusState(rawFocus, completedMap, sessionsList) {
   if (!rawFocus || typeof rawFocus !== 'object') return null;
   const phase = (rawFocus.phase === 'work' || rawFocus.phase === 'break' || rawFocus.phase === 'breakDone') ? rawFocus.phase : 'work';
@@ -3791,6 +3842,13 @@ function normalizeFocusState(rawFocus, completedMap, sessionsList) {
     }
   }
 
+  const originStartedAt = Number(rawFocus.originStartedAt) > 0
+    ? Number(rawFocus.originStartedAt)
+    : (segments[0] ? segments[0].startTs : safeStartedAt);
+  const studyDateKey = phase === 'work'
+    ? (normalizeDateKeyStr(rawFocus.studyDateKey) || dateKey(originStartedAt))
+    : '';
+
   const state = (phase === 'work')
     ? (isPaused ? 'paused' : 'running')
     : 'idle';
@@ -3800,11 +3858,12 @@ function normalizeFocusState(rawFocus, completedMap, sessionsList) {
     phase,
     state,
     sessionId,
+    studyDateKey,
     taskId: normTaskId(rawFocus.taskId),
     catId: normTaskId(rawFocus.catId) || 0,
     isPom: !!rawFocus.isPom,
     startedAt: safeStartedAt,
-    originStartedAt: Number(rawFocus.originStartedAt) > 0 ? Number(rawFocus.originStartedAt) : (segments[0] ? segments[0].startTs : safeStartedAt),
+    originStartedAt,
     endAt: Number(rawFocus.endAt || 0) || 0,
     cycle: Math.max(0, Number(rawFocus.cycle) || 0),
     pausedElapsedSec,
@@ -5229,7 +5288,11 @@ function normalizeLoadedDB(p, def) {
   const safeSessionsInput = Array.isArray(safeP.sessions)
     ? safeP.sessions.filter(s => isPlainObject(s) && Number.isFinite(Number(s.durationSec)) && Number(s.durationSec) > 0)
     : [];
-  const normSessions = deduplicateSessions(safeSessionsInput, (isPlainObject(safeP.meta) && isPlainObject(safeP.meta.sessionDeletions)) ? safeP.meta.sessionDeletions : {});
+  const normSessions = deduplicateSessions(safeSessionsInput, (isPlainObject(safeP.meta) && isPlainObject(safeP.meta.sessionDeletions)) ? safeP.meta.sessionDeletions : [])
+    .map(s => {
+      const sKey = resolveSessionStudyDateKey(s);
+      return (sKey && s.studyDateKey !== sKey) ? { ...s, studyDateKey: sKey } : s;
+    });
   const normAdjustments = normalizeStudyAdjustments(safeP.studyAdjustments);
   const completedMap = {};
   if (isPlainObject(safeP.meta) && isPlainObject(safeP.meta.completedFocusSessions)) {
@@ -5596,11 +5659,12 @@ const NB = {
       const [hh, mm] = (cfg.time || defTime).split(':').map(Number);
       let msg = defMsg;
       if (id === 'exam') {
-        if (DB.settings.examDate) {
-          const days = Math.ceil((parseKey(DB.settings.examDate) - parseKey(dateKey())) / 86400000);
-          msg = days >= 0 ? `${fa(days)} روز تا ${DB.settings.examGoalName || 'آزمون اصلی'} باقی مانده ⏳` : 'زمان آزمون اصلی رسیده است!';
+        const cleanExamDate = normalizeDateKeyStr(DB.settings.examDate);
+        if (cleanExamDate) {
+          const days = calendarDaysBetween(dateKey(), cleanExamDate);
+          msg = days > 0 ? `${fa(days)} روز تا کنکور باقی مانده ⏳` : (days === 0 ? 'امروز روز کنکور است!' : 'تاریخ کنکور گذشته است.');
         } else {
-          msg = 'تاریخ آزمون اصلی را در تنظیمات وارد کن ⏳';
+          msg = 'تاریخ برگزاری کنکور را در تنظیمات وارد کن ⏳';
         }
       }
       abCall('scheduleDaily', id, hh || 9, mm || 0, DB.settings.name || 'PAG Smart Sheet', msg);
@@ -6987,30 +7051,12 @@ function allStudyEvents() {
     const dur = Number(s.durationSec);
     if (!Number.isFinite(dur) || dur <= 0 || dur > TIMER_MAX_SESSION_SEC) return;
     if (s.taskId) sessionTaskIds.add(String(normTaskId(s.taskId)));
+    const sDay = resolveSessionStudyDateKey(s);
+    if (!sDay) return;
     const segs = Array.isArray(s.segments) ? sanitizeSegments(s.segments).filter(x => x.endTs > x.startTs) : [];
-    if (segs.length > 0) {
-      let segTotalSec = 0;
-      const segParts = [];
-      segs.forEach(seg => {
-        const sDur = (seg.endTs - seg.startTs) / 1000;
-        if (sDur > 0 && sDur <= TIMER_MAX_SESSION_SEC) {
-          segTotalSec += sDur;
-          splitIntervalByLocalDay(seg.startTs, sDur).forEach(p => segParts.push(p));
-        }
-      });
-      if (segTotalSec > 0 && segParts.length > 0) {
-        const scale = Math.abs(segTotalSec - dur) > 2 ? (dur / segTotalSec) : 1;
-        segParts.forEach(p => {
-          const scaled = p.sec * scale;
-          if (scaled > 0) out.push({ d: p.d, sec: scaled, catId: s.catId || 0, hour: p.hour });
-        });
-        return;
-      }
-    }
-    const parts = splitIntervalByLocalDay(s.startTs, dur);
-    parts.forEach(p => {
-      out.push({ d: p.d, sec: p.sec, catId: s.catId || 0, hour: p.hour });
-    });
+    const anchorTs = Number(s.originStartedAt) || (segs[0] ? segs[0].startTs : 0) || Number(s.startTs) || 0;
+    const startHour = anchorTs > 0 ? new Date(anchorTs).getHours() : -1;
+    out.push({ d: sDay, sec: dur, catId: s.catId || 0, hour: startHour });
   });
   (Array.isArray(DB.tasks) ? DB.tasks : []).forEach(t => {
     if (!t || typeof t !== 'object') return;
@@ -7045,18 +7091,10 @@ function liveFocusSec(forDayKey = null, nowTs = undefined) {
   if (!f || f.phase !== 'work') return 0;
   if (f.taskId && isTaskTimeExcludedAnywhere(getTaskById(f.taskId))) return 0;
   const now = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
-  if (!forDayKey) return activeTaskElapsedSec(now);
-  const segs = getEffectiveFocusSegments(f, now);
-  if (segs.length === 0) return 0;
-  let daySec = 0;
-  segs.forEach(seg => {
-    const dur = Math.max(0, (seg.endTs - seg.startTs) / 1000);
-    if (dur <= 0) return;
-    splitIntervalByLocalDay(seg.startTs, dur).forEach(p => {
-      if (p.d === forDayKey) daySec += p.sec;
-    });
-  });
-  return Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, daySec));
+  const elapsed = activeTaskElapsedSec(now);
+  if (!forDayKey) return elapsed;
+  const focusDayKey = resolveSessionStudyDateKey(f);
+  return (focusDayKey && focusDayKey === forDayKey) ? elapsed : 0;
 }
 function totalStudyAdjustmentsSec() {
   return normalizeStudyAdjustments(DB.studyAdjustments).reduce((sum, a) => sum + a.deductedSec, 0);
@@ -7255,11 +7293,8 @@ function weekSummary(offset, nowTsOpt) {
   exams.forEach(ex => Object.values(ex.reasons || {}).forEach(v => { if (reasons[v] !== undefined) reasons[v]++; }));
   const forestCount = deduplicateSessions(DB.sessions, (DB.meta && DB.meta.sessionDeletions) || {}).filter(s => {
     if (!s || isSessionExcludedFromStats(s) || isSessionExcludedFromStudyTime(s) || Number(s.durationSec) < 900) return false;
-    const segs = Array.isArray(s.segments) ? sanitizeSegments(s.segments).filter(x => x.endTs > x.startTs) : [];
-    if (segs.length > 0) {
-      return segs.some(seg => splitIntervalByLocalDay(seg.startTs, (seg.endTs - seg.startTs) / 1000).some(p => set.has(p.d)));
-    }
-    return set.has(dateKey(s.startTs));
+    const sDay = resolveSessionStudyDateKey(s);
+    return !!(sDay && set.has(sDay));
   }).length;
   const totalSec = days.reduce((a, d) => a + d.sec, 0);
   return { ds, days, totalSec, tasks, doneCount, taskPct: calcCompletionPct(tasks), exams, avgPct, byCat, reasons, forestCount };
@@ -7536,9 +7571,12 @@ function reconcileTaskStudyDuration(task, targetSec, nowTs) {
       newest.updatedAt = now;
       delete newest.segments;
     } else if (delta > 0) {
+      const anchoredTs = computeAnchoredTaskSessionTs(task, now);
+      const anchoredDateKey = (task.kind === 'day' && isValidDateKeyStr(task.date)) ? task.date : dateKey(anchoredTs);
       DB.sessions.push({
         id: uniqueEntityId(),
-        startTs: computeAnchoredTaskSessionTs(task, now),
+        studyDateKey: anchoredDateKey,
+        startTs: anchoredTs,
         durationSec: delta,
         catId: task.catId || 0,
         taskId: task.id,
@@ -7614,10 +7652,13 @@ function logActiveFocusChunk(endTs, opts = {}) {
   if (elapsed >= TIMER_MIN_COMMIT_SEC) {
     const firstStart = closedSegs.length > 0 ? closedSegs[0].startTs : (Number(f.originStartedAt) || Number(f.startedAt) || now);
     const lastEnd = closedSegs.length > 0 ? closedSegs[closedSegs.length - 1].endTs : now;
+    const studyDateKey = normalizeDateKeyStr(f.studyDateKey) || dateKey(Number(f.originStartedAt) || firstStart || now);
     const resolvedTaskId = normTaskId(f.taskId);
     const newSession = {
       id: sid,
       focusSessionId: sid,
+      studyDateKey,
+      originStartedAt: Number(f.originStartedAt) || firstStart,
       startTs: firstStart,
       endTs: Math.max(firstStart, lastEnd),
       segments: closedSegs.length > 0 ? closedSegs : [{ startTs: firstStart, endTs: Math.max(firstStart, lastEnd) }],
@@ -7669,10 +7710,13 @@ function startFocusSession(taskId, opts = {}) {
     const prevCycle = (DB.focus && DB.focus.cycle) || 0;
     const sessionId = generateFocusSessionId(now);
 
+    const studyDateKey = dateKey(now);
+
     DB.focus = {
       phase: 'work',
       state: 'running',
       sessionId,
+      studyDateKey,
       taskId: tid,
       catId: task ? (Number(task.catId) || 0) : 0,
       isPom: isPom,
@@ -7722,6 +7766,9 @@ function toggleFocusPause(atTs, opts = {}) {
   _timerTransitionInFlight = true;
   const snap = cloneTimerStateSnapshot(f.taskId);
   try {
+    if (!normalizeDateKeyStr(f.studyDateKey)) {
+      f.studyDateKey = dateKey(Number(f.originStartedAt) || Number(f.startedAt) || now);
+    }
     const segs = sanitizeSegments(f.segments);
     if (!f.isPaused) {
       if (segs.length === 1 && !segs[0].endTs && Number(f.startedAt) > 0) {
@@ -7928,11 +7975,7 @@ function renderTodayTab() {
   const dueFc = getDueFlashcards();
   const forgotten = getForgottenSubjects();
 
-  let countdownBadge = '';
-  if (DB.settings.examDate) {
-    const diff = Math.ceil((parseKey(DB.settings.examDate) - parseKey(tk)) / 86400000);
-    countdownBadge = `<span class="pill-badge">📅 ${diff >= 0 ? `${fa(diff)} روز تا ${esc(DB.settings.examGoalName || 'آزمون')}` : 'روز آزمون رسیده!'}</span>`;
-  }
+  const konkur = getKonkurCountdownInfo(tk);
 
   // Focus card
   const f = DB.focus;
@@ -8041,8 +8084,11 @@ function renderTodayTab() {
 
   return `
     ${(window.ACCOUNT_UI && window.ACCOUNT_UI.renderIosInstallBanner) ? window.ACCOUNT_UI.renderIosInstallBanner() : ''}
-    <div class="row-between" style="margin-bottom:10px;padding:0 2px">
-      <span class="small sec-text" style="font-weight:800">📅 ${fmtJalali(tk, { weekday:'long', day:'numeric', month:'long' })}</span>
+    <div class="today-hdr">
+      <div class="today-hdr-date">
+        <span class="small sec-text" style="font-weight:800">📅 ${fmtJalali(tk, { weekday:'long', day:'numeric', month:'long' })}</span>
+        ${konkur.set ? `<span class="pill-badge konkur-pill ${konkur.state === 'today' ? 'is-today' : (konkur.state === 'past' ? 'is-past' : '')}" data-testid="konkur_countdown_badge">⏳ ${esc(konkur.label)}</span>` : ''}
+      </div>
       <button class="btn btn-xs btn-soft" onclick="APP.openDaySummary()">📊 گزارش پایان روز</button>
     </div>
 
@@ -8054,7 +8100,6 @@ function renderTodayTab() {
           <div class="hero-badges">
             <span class="pill-badge">🔥 ${fa(streak)} روز پیاپی</span>
             <span class="pill-badge">⭐ سطح ${fa(st.level)} • ${fa(st.xp)} XP</span>
-            ${countdownBadge}
           </div>
         </div>
       </div>
@@ -8765,13 +8810,10 @@ function renderStatsTab() {
   const hoursArr = Array(24).fill(0);
   evs.forEach(e => { if (e.hour >= 0 && e.hour < 24) hoursArr[e.hour] += e.sec; });
   if (DB.focus && DB.focus.phase === 'work') {
-    getEffectiveFocusSegments(DB.focus, nowTs).forEach(seg => {
-      const sDur = Math.max(0, (seg.endTs - seg.startTs) / 1000);
-      if (sDur <= 0) return;
-      splitIntervalByLocalDay(seg.startTs, sDur).forEach(p => {
-        if (p.hour >= 0 && p.hour < 24) hoursArr[p.hour] += p.sec;
-      });
-    });
+    const fAnchorTs = Number(DB.focus.originStartedAt) || Number(DB.focus.startedAt) || nowTs;
+    const fHour = new Date(fAnchorTs).getHours();
+    const fEl = activeTaskElapsedSec(nowTs);
+    if (fHour >= 0 && fHour < 24 && fEl > 0) hoursArr[fHour] += fEl;
   }
   const hMax = Math.max(1, ...hoursArr);
   const topHours = hoursArr.map((s, h) => [s, h]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => fa(x[1]) + ':۰۰').join('، ');
@@ -10313,8 +10355,13 @@ function renderSettingsView() {
           <input class="input" value="${esc(s.examGoalName || '')}" onchange="APP.setSetting('examGoalName', this.value)">
         </div>
         <div class="field">
-          <label>تاریخ آزمون اصلی</label>
-          <input type="date" class="input" value="${esc(s.examDate || '')}" onchange="APP.setSetting('examDate', this.value)">
+          <label>تاریخ برگزاری کنکور</label>
+          <input type="date" class="input" data-testid="settings_exam_date_input" value="${esc(normalizeDateKeyStr(s.examDate))}" onchange="APP.setSetting('examDate', this.value)">
+          ${normalizeDateKeyStr(s.examDate) ? `
+            <div class="row-between" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+              <span class="xs muted">${esc(fmtJalali(normalizeDateKeyStr(s.examDate), { year:'numeric', month:'long', day:'numeric' }))} • ${esc(getKonkurCountdownInfo().label)}</span>
+              <button type="button" class="btn btn-xs btn-soft" data-testid="clear_exam_date_btn" onclick="APP.setSetting('examDate', '')">✕ پاک کردن تاریخ</button>
+            </div>` : '<span class="xs muted" style="display:block;margin-top:4px">اختیاری — برای نمایش شمارش معکوس در صفحه خانه</span>'}
         </div>
       </div>
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-soft)">
@@ -12948,11 +12995,24 @@ window.APP = {
     } else if (k === 'breakPresets') {
       const arr = val.split(/[,،\s]+/).map(x => parseInt(x, 10)).filter(x => x > 0 && x <= 180);
       if (arr.length) DB.settings.breakPresets = arr.slice(0, 6);
-    } else if (k === 'examDate' || k === 'examGoalName') {
-      DB.settings[k] = String(v).trim();
+    } else if (k === 'examDate') {
+      const trimmed = String(v == null ? '' : v).trim();
+      if (!trimmed) {
+        DB.settings.examDate = '';
+      } else {
+        const cleanDate = normalizeDateKeyStr(trimmed);
+        if (!cleanDate) {
+          toast('تاریخ واردشده معتبر نیست.', 'warn');
+          return;
+        }
+        DB.settings.examDate = cleanDate;
+      }
+    } else if (k === 'examGoalName') {
+      DB.settings.examGoalName = String(v == null ? '' : v).trim();
     }
     saveDB();
     NB.applyReminders();
+    renderAll(true);
     toast('تنظیمات ذخیره شد ✓', 'ok');
   },
   setReminder(id, field, val) {
@@ -13795,6 +13855,7 @@ setTimeout(() => {
         return {
           today,
           weekDays: weekDays(0),
+          nextWeekDays: weekDays(1),
           totalSec: Math.max(0, Math.round(netTotalStudySec() || 0)),
           streakDays: Math.max(0, Math.round(calcStreak() || 0)),
           dailyGoalHours: Number((DB.settings && DB.settings.dailyGoalHours) || 0),
@@ -13807,6 +13868,10 @@ setTimeout(() => {
           dueFlashcards,
           upcomingExams
         };
+      },
+      openScheduledWeek: (offset = 1) => {
+        UI.weekOffset = Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 1;
+        APP.goTab('plan');
       },
       readCategories: () => Array.isArray(DB.categories) ? DB.categories.map(c => ({ id: Number(c.id), name: String(c.name || c.n || '') })) : [],
       readExistingCardFronts: () => (Array.isArray(DB.cards) ? DB.cards : []).map(c => String((c && c.front) || '')).filter(Boolean),

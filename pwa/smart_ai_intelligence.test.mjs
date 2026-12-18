@@ -339,3 +339,56 @@ test('cross-platform wiring and PWA sync parity for smart_ai_intelligence.js', (
   assert.ok(swJs.includes("const CACHE_NAME = 'pag-smart-sheet-pwa-v5.6.0';"));
   assert.ok(swJs.includes("'./smart_ai_intelligence.js'"));
 });
+
+test('Phase 4A: next-week Saturday calculation, plan generation targetWeek=next, strict validateNextWeekPlan, and plan signature', () => {
+  // Base today: Thursday 2026-12-17 -> current week Sat is 2026-12-12, NEXT week Sat..Fri is 2026-12-19..2026-12-25
+  const nextWeekDays = intel.getNextWeekDays('2026-12-17');
+  assert.equal(nextWeekDays.length, 7);
+  assert.equal(nextWeekDays[0], '2026-12-19');
+  assert.equal(nextWeekDays[6], '2026-12-25');
+
+  const plan = intel.buildIntelligentStudyPlan({
+    today: '2026-12-17',
+    existingTasks: [
+      { id: 1, title: 'ریاضی پایه', catId: 1, kind: 'day', date: '2026-12-19', from: '16:00', to: '17:00', spent: 0, done: false }
+    ],
+    events: [
+      { d: '2026-12-16', sec: 3600, catId: 1, hour: 10 }
+    ],
+    exams: [],
+    categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }],
+    dailyGoalHours: 3
+  }, {
+    targetWeek: 'next',
+    maxDailyHours: 2
+  });
+  assert.equal(plan.targetWeek, 'next');
+  assert.equal(plan.targetWeekStart, '2026-12-19');
+  assert.ok(plan.proposedTasks.length >= 3);
+  for (const t of plan.proposedTasks) {
+    assert.ok(nextWeekDays.includes(t.date), `Task date ${t.date} must be in next calendar week`);
+  }
+
+  // validateNextWeekPlan accepts valid next-week tasks
+  const validCheck = intel.validateNextWeekPlan(
+    { tasks: plan.proposedTasks },
+    { today: '2026-12-17', allowedCatIds: [1, 2] }
+  );
+  assert.equal(validCheck.ok, true);
+  assert.ok(validCheck.signature.length > 0);
+  assert.equal(intel.computePlanSignature(plan.proposedTasks), validCheck.signature);
+
+  // Rejects tasks outside next week (e.g. current week date 2026-12-17)
+  const wrongWeek = intel.validateNextWeekPlan({
+    tasks: [{ title: 'تست تاریخ غلط', date: '2026-12-17', from: '09:00', to: '10:00', catId: 1 }]
+  }, { today: '2026-12-17', allowedCatIds: [1] });
+  assert.equal(wrongWeek.ok, false);
+  assert.ok(wrongWeek.errors.length > 0);
+
+  // Rejects invalid time range (to <= from)
+  const badTime = intel.validateNextWeekPlan({
+    tasks: [{ title: 'بازه معکوس', date: '2026-12-20', from: '12:00', to: '11:00', catId: 1 }]
+  }, { today: '2026-12-17', allowedCatIds: [1] });
+  assert.equal(badTime.ok, false);
+});
+

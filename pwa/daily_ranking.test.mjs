@@ -336,7 +336,7 @@ test('Worker D1 daily_study_snapshots persists daily history and immediately red
   assert.equal(histAfterPriv.users[0].stats, undefined);
 });
 
-test('midnight-crossing study sessions split accurately across dates, prevent double counting, and deduplicate session IDs', () => {
+test('midnight-crossing study sessions attribute 100% to start date, prevent double counting, and deduplicate session IDs', () => {
   const day1 = new Date(2026, 11, 12, 23, 30, 0, 0); // Dec 12 23:30 local
   const day1Key = localKey(day1.getTime());
   const day2Key = localKey(new Date(2026, 11, 13, 0, 0, 0, 0).getTime());
@@ -352,7 +352,7 @@ test('midnight-crossing study sessions split accurately across dates, prevent do
         { id: 88, kind: 'day', date: day2Key, doneDay: day2Key, done: true, mode: 'live', catId: 1, excludeFromStats: true, excludeFromStudyTime: false }
       ],
       sessions: [
-        // 90-minute session crossing midnight: 30m on day1, 60m on day2
+        // 90-minute session crossing midnight: 100% attributed to start date (day1)
         { id: 's_cross', startTs: day1.getTime(), durationSec: 5400, catId: 1, taskId: 0, mode: 'free' },
         // Duplicate session ID -> ignored!
         { id: 's_cross', startTs: day1.getTime(), durationSec: 5400, catId: 1, taskId: 0, mode: 'free' },
@@ -367,15 +367,8 @@ test('midnight-crossing study sessions split accurately across dates, prevent do
     })
   });
 
-  const parts = h.api.splitIntervalByLocalDay(day1.getTime(), 5400);
-  assert.equal(parts.length, 2);
-  assert.equal(parts[0].d, day1Key);
-  assert.equal(Math.round(parts[0].sec), 1800);
-  assert.equal(parts[1].d, day2Key);
-  assert.equal(Math.round(parts[1].sec), 3600);
-
-  assert.equal(Math.round(h.api.dayStudySec(day1Key)), 1800);
-  assert.equal(Math.round(h.api.dayStudySec(day2Key)), 3600 + 2700);
+  assert.equal(Math.round(h.api.dayStudySec(day1Key)), 5400);
+  assert.equal(Math.round(h.api.dayStudySec(day2Key)), 2700);
 });
 
 test('Users tab defaults to daily ranking, renders gap-to-leader & live timer state, keeps offline cache, and preserves original midnight + new midnight-blue theme', () => {

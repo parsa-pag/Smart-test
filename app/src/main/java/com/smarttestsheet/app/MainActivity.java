@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
     static final String VIRTUAL_APP_URL = "https://" + VIRTUAL_APP_HOST + "/assets/index.html";
 
     private static final Pattern SAFE_KV_KEY = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
-    private static final Pattern SAFE_CALLBACK_ID = Pattern.compile("^[A-Za-z0-9_]{1,40}$");
+    private static final Pattern SAFE_CALLBACK_ID = Pattern.compile("^[A-Za-z0-9_]{1,80}$");
     private static final Pattern SAFE_HEX_COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final String PREF_SYSTEM_BARS = "sts_system_bars_prefs";
     private static final String KEY_BAR_HEX = "bar_hex";
@@ -737,6 +737,49 @@ public class MainActivity extends Activity {
         public boolean aiHttpCancel(String requestId) {
             return aiBridge != null && aiBridge.cancelAiHttpRequest(requestId);
         }
+
+        @JavascriptInterface
+        public String offlineAiGetStatus() {
+            return aiBridge != null ? aiBridge.offlineGetStatus() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiStartDownload() {
+            return aiBridge != null ? aiBridge.offlineStartDownload() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiPauseDownload() {
+            return aiBridge != null ? aiBridge.offlinePauseDownload() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiCancelDownload() {
+            return aiBridge != null ? aiBridge.offlineCancelDownload() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiDeleteModel() {
+            return aiBridge != null ? aiBridge.offlineDeleteModel() : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiSetBackend(String backend) {
+            return aiBridge != null ? aiBridge.offlineSetBackend(backend) : "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+        }
+
+        @JavascriptInterface
+        public String offlineAiChatStart(String requestId, String specJson, String callbackId) {
+            if (aiBridge == null || callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) {
+                return "{\"ok\":false,\"code\":\"UNAVAILABLE\"}";
+            }
+            return aiBridge.offlineStartChat(requestId, specJson, eventJson -> deliverAiCallback(callbackId, eventJson));
+        }
+
+        @JavascriptInterface
+        public boolean offlineAiChatCancel(String requestId) {
+            return aiBridge != null && aiBridge.offlineCancelChat(requestId);
+        }
     }
 
     private void runSafeUi(Runnable action) {
@@ -774,6 +817,18 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void deliverOfflineDownloadCallback(String statusJson) {
+        final String safeJson = statusJson != null ? statusJson : "{}";
+        runSafeUi(() -> {
+            if (web == null) return;
+            String encoded = JSONObject.quote(safeJson);
+            web.evaluateJavascript(
+                    "window.__smartAiOfflineDownloadCallback && window.__smartAiOfflineDownloadCallback(" + encoded + ")",
+                    null
+            );
+        });
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
@@ -781,6 +836,7 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         db = SmartTestDatabase.getInstance(this);
         aiBridge = new AiBridgeRouter(this, db);
+        aiBridge.setOfflineStatusListener(this::deliverOfflineDownloadCallback);
         mediaStore = new SmartMediaStore(this);
         imageExecutor = Executors.newSingleThreadExecutor();
         NotificationHelper.ensureChannels(this);

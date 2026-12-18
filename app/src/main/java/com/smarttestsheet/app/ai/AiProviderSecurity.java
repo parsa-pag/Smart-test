@@ -154,6 +154,64 @@ public final class AiProviderSecurity {
         return UrlCheckResult.ok(normalized, cleanHost);
     }
 
+    /**
+     * Validates HTTPS model download / CDN redirect URLs.
+     * Unlike base API endpoint URLs, download CDNs frequently append signed query tokens,
+     * so query strings are permitted while userinfo, fragments, non-HTTPS schemes, and
+     * private/loopback/link-local hosts or DNS resolutions remain strictly blocked.
+     */
+    public static UrlCheckResult validateDownloadUrl(String rawUrl, boolean resolveDns) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "آدرس دانلود مدل خالی است.");
+        }
+        String trimmed = rawUrl.trim();
+        URI uri;
+        try {
+            uri = new URI(trimmed);
+        } catch (Exception e) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "آدرس دانلود مدل نامعتبر است.");
+        }
+
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        if (!"https".equals(scheme)) {
+            return UrlCheckResult.fail("HTTPS_REQUIRED", "دانلود مدل فقط از مسیر امن HTTPS مجاز است.");
+        }
+        if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "وجود اطلاعات کاربری در آدرس دانلود مجاز نیست.");
+        }
+        if (uri.getRawFragment() != null) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "آدرس دانلود نباید دارای fragment باشد.");
+        }
+
+        String host = uri.getHost();
+        if (host == null || host.trim().isEmpty()) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "دامنه آدرس دانلود نامعتبر است.");
+        }
+        String cleanHost = normalizeHost(host);
+        if (cleanHost.isEmpty()) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "دامنه آدرس دانلود نامعتبر است.");
+        }
+
+        int port = uri.getPort();
+        if (port != -1 && (port < 1 || port > 65535)) {
+            return UrlCheckResult.fail("INVALID_ENDPOINT", "پورت آدرس دانلود نامعتبر است.");
+        }
+        if (isBlockedHostLiteral(cleanHost)) {
+            return UrlCheckResult.fail("PRIVATE_HOST_BLOCKED", "دانلود از شبکه داخلی یا آدرس خصوصی مسدود است.");
+        }
+
+        if (resolveDns) {
+            try {
+                resolveAndVerifyPublicAddress(cleanHost, InetAddress::getAllByName);
+            } catch (SecurityException se) {
+                return UrlCheckResult.fail("PRIVATE_HOST_BLOCKED", "آدرس دانلود به IP خصوصی یا مسدودشده ارجاع می‌دهد.");
+            } catch (Exception e) {
+                return UrlCheckResult.fail("NETWORK_UNAVAILABLE", "امکان برقراری ارتباط با سرور دانلود وجود ندارد.");
+            }
+        }
+        return UrlCheckResult.ok(trimmed, cleanHost);
+    }
+
     private static boolean isBlockedIpv4Octets(int o0, int o1) {
         if (o0 == 0 || o0 == 10 || o0 == 127) return true;
         if (o0 == 169 && o1 == 254) return true;

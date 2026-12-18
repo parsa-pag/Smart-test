@@ -71,6 +71,146 @@
     return Math.round((b.getTime() - a.getTime()) / DAY_MS);
   }
 
+  function getWeekStartKey(offset, todayKeyOpt) {
+    var base = SAFE_DATE_RE.test(todayKeyOpt || '') ? parseDateKeyLocal(todayKeyOpt) : new Date();
+    if (!base) base = new Date();
+    var daysFromSat = (base.getDay() + 1) % 7;
+    var off = Math.trunc(Number(offset) || 0);
+    var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - daysFromSat + off * 7);
+    return formatDateKeyLocal(d);
+  }
+
+  function getNextWeekDays(todayKeyOpt) {
+    var satKey = getWeekStartKey(1, todayKeyOpt);
+    return [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(satKey, i); });
+  }
+
+  function computePlanSignature(tasks) {
+    if (!Array.isArray(tasks) || !tasks.length) return '';
+    var normalized = tasks.map(function (t) {
+      if (!t || typeof t !== 'object') return '';
+      return [
+        cleanStr(t.date || '', 16),
+        cleanStr(t.from || '', 8),
+        cleanStr(t.to || '', 8),
+        cleanStr(t.actType || 'study', 16),
+        String(Number.isFinite(Number(t.catId)) ? Number(t.catId) : 0),
+        normalizeMatchText(t.title || '')
+      ].join('|');
+    }).filter(Boolean).sort();
+    var str = normalized.join('\n');
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'pln_' + (h >>> 0).toString(36) + '_' + normalized.length;
+  }
+
+  function validateNextWeekPlan(rawPlan, opts) {
+    var o = opts || {};
+    var todayKey = SAFE_DATE_RE.test(o.today || '') ? o.today : formatDateKeyLocal(new Date());
+    var nextDays = Array.isArray(o.nextWeekDays) && o.nextWeekDays.length === 7
+      ? o.nextWeekDays.filter(function (d) { return SAFE_DATE_RE.test(d); })
+      : getNextWeekDays(todayKey);
+    var nextDaySet = new Set(nextDays);
+    var allowedCatSet = Array.isArray(o.allowedCatIds) ? new Set(o.allowedCatIds.map(Number)) : null;
+    var allowCurrentDatesFallback = o.requireNextWeek === false;
+
+    var planObj = (rawPlan && typeof rawPlan === 'object') ? rawPlan : {};
+    var rawTasks = Array.isArray(planObj.tasks)
+      ? planObj.tasks
+      : (Array.isArray(planObj.proposedTasks) ? planObj.proposedTasks : []);
+    var title = cleanStr(planObj.title || planObj.planTitle || 'برنامه مطالعاتی هفته آینده', 120) || 'برنامه مطالعاتی هفته آینده';
+
+    if (!rawTasks.length) {
+      return {
+        ok: false,
+        code: 'EMPTY_PLAN',
+        title: title,
+        tasks: [],
+        conflicts: [],
+        errors: ['برنامه پیشنهادی هیچ جلسه معتبری ندارد.'],
+        signature: '',
+        targetWeekStart: nextDays[0] || '',
+        targetWeekEnd: nextDays[nextDays.length - 1] || '',
+        hasOutOfWeekDates: false
+      };
+    }
+
+    var validTasks = [];
+    var errors = [];
+    var hasOutOfWeekDates = false;
+    var allowedActs = { study: true, test: true, review: true, exam: true, sum: true };
+
+    for (var i = 0; i < Math.min(rawTasks.length, 40); i++) {
+      var t = rawTasks[i];
+      if (!t || typeof t !== 'object' || Array.isArray(t)) {
+        errors.push('ردیف ' + (i + 1) + ' ساختار معتبر ندارد.');
+        continue;
+      }
+      var taskTitle = cleanStr(t.title || '', 100);
+      if (!taskTitle || hasSecretLike(taskTitle)) {
+        errors.push('عنوان جلسه ' + (i + 1) + ' نامعتبر یا خالی است.');
+        continue;
+      }
+      var d = cleanStr(t.date || '', 16);
+      if (!SAFE_DATE_RE.test(d)) {
+        errors.push('تاریخ جلسه «' + taskTitle + '» معتبر نیست.');
+        continue;
+      }
+      if (!allowCurrentDatesFallback && nextDaySet.size && !nextDaySet.has(d)) {
+        hasOutOfWeekDates = true;
+        errors.push('تاریخ «' + d + '» در بازه هفته آینده (' + nextDays[0] + ' تا ' + nextDays[nextDays.length - 1] + ') قرار ندارد.');
+        continue;
+      }
+      var from = cleanStr(t.from || '', 8);
+      var to = cleanStr(t.to || '', 8);
+      var sm = timeToMin(from);
+      var em = timeToMin(to);
+      if (sm === null || em === null || em <= sm) {
+        errors.push('ساعت شروع/پایان جلسه «' + taskTitle + '» نامعتبر است.');
+        continue;
+      }
+      var actType = cleanStr(t.actType || 'study', 16).toLowerCase();
+      if (!allowedActs[actType]) actType = 'study';
+      var cid = Number(t.catId || 0);
+      if (!Number.isFinite(cid) || cid < 0) cid = 0;
+      if (allowedCatSet && cid !== 0 && !allowedCatSet.has(cid)) cid = 0;
+      var desc = cleanStr(t.desc || t.rationale || '', 300);
+      if (hasSecretLike(desc)) desc = '';
+      validTasks.push({
+        title: taskTitle,
+        desc: desc,
+        date: d,
+        from: from,
+        to: to,
+        actType: actType,
+        mode: t.mode === 'live' ? 'live' : 'time',
+        catId: cid,
+        testCount: Math.max(0, Math.min(2000, Math.round(Number(t.testCount) || 0))),
+        repeatWeekly: Boolean(t.repeatWeekly)
+      });
+    }
+
+    var existingTasks = Array.isArray(o.existingTasks) ? o.existingTasks : [];
+    var conflicts = validTasks.length ? findScheduleConflicts(validTasks, existingTasks) : [];
+    var ok = validTasks.length > 0 && errors.length === 0;
+    return {
+      ok: ok,
+      code: ok ? 'OK' : (hasOutOfWeekDates ? 'OUT_OF_NEXT_WEEK' : 'INVALID_PLAN'),
+      title: title,
+      tasks: validTasks,
+      conflicts: conflicts,
+      errors: errors,
+      signature: validTasks.length ? computePlanSignature(validTasks) : '',
+      targetWeekStart: nextDays[0] || '',
+      targetWeekEnd: nextDays[nextDays.length - 1] || '',
+      nextWeekDays: nextDays,
+      hasOutOfWeekDates: hasOutOfWeekDates
+    };
+  }
+
   function timeToMin(hhmm) {
     if (!SAFE_TIME_RE.test(String(hhmm || ''))) return null;
     var p = String(hhmm).split(':');
@@ -857,9 +997,14 @@
     var data = input || {};
     var o = opts || {};
     var todayKey = SAFE_DATE_RE.test(data.today || '') ? data.today : formatDateKeyLocal(new Date());
-    var weekDays = Array.isArray(data.weekDays) && data.weekDays.length
-      ? data.weekDays.filter(function (d) { return SAFE_DATE_RE.test(d); })
-      : [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(todayKey, i); });
+    var useNextWeek = o.targetWeek === 'next' || (!Array.isArray(data.weekDays) && Array.isArray(data.nextWeekDays));
+    var sourceDays = useNextWeek
+      ? (Array.isArray(data.nextWeekDays) && data.nextWeekDays.length ? data.nextWeekDays : getNextWeekDays(todayKey))
+      : (Array.isArray(data.weekDays) && data.weekDays.length ? data.weekDays : [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(todayKey, i); }));
+    var weekDays = sourceDays.filter(function (d) { return SAFE_DATE_RE.test(d); });
+    if (!weekDays.length) {
+      weekDays = getNextWeekDays(todayKey);
+    }
 
     var existingTasks = Array.isArray(data.existingTasks) ? data.existingTasks : [];
     var studyReport = data.studyReport || analyzeStudyPerformance({
@@ -1030,9 +1175,14 @@
 
     var conflicts = findScheduleConflicts(proposedTasks, existingTasks);
     return {
-      title: 'برنامه پیشنهادی هوشمند (' + weekDays.length + ' روز)',
+      title: (useNextWeek ? 'برنامه مطالعاتی هفته آینده (' : 'برنامه پیشنهادی هوشمند (') + weekDays.length + ' روز)',
+      targetWeek: useNextWeek ? 'next' : 'custom',
+      targetWeekStart: weekDays[0] || '',
+      targetWeekEnd: weekDays[weekDays.length - 1] || '',
+      weekDays: weekDays,
       proposedTasks: proposedTasks,
       conflicts: conflicts,
+      signature: computePlanSignature(proposedTasks),
       warnings: warnings,
       requiresApproval: true,
       dailyGoalHours: dailyGoalH,
@@ -1632,6 +1782,10 @@
       lines.push('برای تولید سوال، فقط آرایه JSON معتبر با فیلدهای question، options، correctIndex، explanation، topic و difficulty برگردان و صراحتاً یادآوری کن پاسخ‌ها تا تأیید مستقل تأییدنشده محسوب می‌شوند.');
     } else if (intent === 'flashcard_generation') {
       lines.push('برای تولید فلش‌کارت، فقط آرایه JSON معتبر با فیلدهای front، back، topic و difficulty برگردان.');
+    } else if (intent === 'study_plan') {
+      lines.push('برای پیشنهاد برنامه مطالعاتی، برنامه را دقیقاً برای هفته آینده (شروع از روز شنبه مطابق تقویم nextWeekDays در VERIFIED_FACTS_JSON) تنظیم کن و حتماً علاوه بر توضیح فارسی، یک بلوک ```json با ساختار زیر ارائه بده تا کاربر بتواند با یک دکمه آن را به برنامه هفته آینده اضافه کند:');
+      lines.push('{"assistantMessage":"توضیح خلاصه فارسی برنامه","planTitle":"برنامه مطالعاتی هفته آینده","proposedTasks":[{"title":"نام درس یا مبحث","desc":"توضیح کوتاه","date":"YYYY-MM-DD (حتماً از آرایه nextWeekDays)","from":"HH:MM","to":"HH:MM","actType":"study|test|review|exam|sum","catId":0}]}');
+      lines.push('فقط از تاریخ‌های مجاز nextWeekDays و شناسه‌های درس categories موجود استفاده کن و از تداخل با nextWeekExistingTasks تا حد امکان پرهیز کن.');
     }
     return lines.filter(Boolean).join('\n');
   }
@@ -1695,6 +1849,29 @@
           return { category: m.category, key: cleanStr(m.memoryKey || m.key || '', 60), content: cleanStr(m.content || '', 220) };
         });
       }
+      if (intent === 'study_plan') {
+        var todayKeyRef = (intel.studyReport && intel.studyReport.today) || (intel.raw && intel.raw.today) || formatDateKeyLocal(new Date());
+        var nextDays = (intel.raw && Array.isArray(intel.raw.nextWeekDays) && intel.raw.nextWeekDays.length === 7)
+          ? intel.raw.nextWeekDays.slice()
+          : getNextWeekDays(todayKeyRef);
+        var nextSet = new Set(nextDays);
+        var catsList = (intel.raw && Array.isArray(intel.raw.categories))
+          ? intel.raw.categories.slice(0, 20).map(function (c) { return { id: Number(c.id || 0), name: cleanStr(c.name || '', 50) }; })
+          : [];
+        var nextExisting = (intel.raw && Array.isArray(intel.raw.tasks))
+          ? intel.raw.tasks.filter(function (t) { return t && nextSet.has(t.date); }).slice(0, 35).map(function (t) {
+              return { date: t.date, from: t.from || '', to: t.to || '', title: cleanStr(t.title || '', 50), catId: Number(t.catId || 0) };
+            })
+          : [];
+        contextPayload.nextWeekCalendar = {
+          weekStartDay: 'شنبه',
+          targetWeekStart: nextDays[0] || '',
+          targetWeekEnd: nextDays[nextDays.length - 1] || '',
+          nextWeekDays: nextDays,
+          categories: catsList,
+          nextWeekExistingTasks: nextExisting
+        };
+      }
       // Enforce character budget cleanly
       var serialized = JSON.stringify(contextPayload);
       if (serialized.length > maxChars) {
@@ -1703,6 +1880,9 @@
         }
         if (contextPayload.verifiedExamSummary && Array.isArray(contextPayload.verifiedExamSummary.subjectComparisons)) {
           contextPayload.verifiedExamSummary.subjectComparisons = contextPayload.verifiedExamSummary.subjectComparisons.slice(0, 5);
+        }
+        if (contextPayload.nextWeekCalendar && Array.isArray(contextPayload.nextWeekCalendar.nextWeekExistingTasks)) {
+          contextPayload.nextWeekCalendar.nextWeekExistingTasks = contextPayload.nextWeekCalendar.nextWeekExistingTasks.slice(0, 15);
         }
         contextPayload.truncated = true;
       }
@@ -1764,6 +1944,10 @@
     buildSmartReviewPlan: buildSmartReviewPlan,
     findScheduleConflicts: findScheduleConflicts,
     buildIntelligentStudyPlan: buildIntelligentStudyPlan,
+    getWeekStartKey: getWeekStartKey,
+    getNextWeekDays: getNextWeekDays,
+    computePlanSignature: computePlanSignature,
+    validateNextWeekPlan: validateNextWeekPlan,
     normalizeMatchText: normalizeMatchText,
     normalizeQuestionType: normalizeQuestionType,
     validateGeneratedQuiz: validateGeneratedQuiz,

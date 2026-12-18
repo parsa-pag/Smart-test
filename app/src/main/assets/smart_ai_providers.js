@@ -110,8 +110,28 @@
       chatPath: '/chat/completions',
       modelsPath: '/models',
       extraHeaders: {}
+    }),
+    offline_local: Object.freeze({
+      id: 'offline_local',
+      kind: 'local',
+      label: 'مدل آفلاین دستگاه (Qwen3-0.6B)',
+      baseUrl: '',
+      defaultModel: 'qwen3-0.6b-litertlm',
+      requiresAuth: false,
+      supportsStreaming: true,
+      supportsModelDiscovery: false,
+      supportsJsonMode: false,
+      corsSupport: 'not_applicable',
+      chatPath: '',
+      modelsPath: '',
+      extraHeaders: {}
     })
   });
+
+  var OFFLINE_UNSUPPORTED_MSG = 'در این نسخه پشتیبانی نمی‌شود';
+  var OFFLINE_MODEL_ID = 'qwen3-0.6b-litertlm';
+  var OFFLINE_MODEL_NAME = 'Qwen3-0.6B (LiteRT-LM)';
+  var OFFLINE_MODEL_BYTES = 614236160;
 
   var RETRYABLE_CODES = {
     RATE_LIMIT: true,
@@ -391,7 +411,14 @@
     if (fenceMatch && fenceMatch[1]) {
       try {
         return JSON.parse(fenceMatch[1].trim());
-      } catch (e) { return null; }
+      } catch (e) {}
+    }
+    var firstBrace = trimmed.indexOf('{');
+    var lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+      } catch (e) {}
     }
     return null;
   }
@@ -414,9 +441,12 @@
 
     // Strict separation: executable proposals are isolated and NEVER auto-applied
     var proposedPlan = null;
-    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson) && Array.isArray(parsedJson.proposedTasks)) {
+    var candidateTasks = (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson))
+      ? (Array.isArray(parsedJson.proposedTasks) ? parsedJson.proposedTasks : (Array.isArray(parsedJson.tasks) ? parsedJson.tasks : null))
+      : null;
+    if (candidateTasks) {
       if (typeof validateTasksFn === 'function') {
-        var taskCheck = validateTasksFn(parsedJson.proposedTasks, allowedCatIds);
+        var taskCheck = validateTasksFn(candidateTasks, allowedCatIds);
         proposedPlan = {
           title: cleanStr(parsedJson.planTitle || parsedJson.title || 'برنامه پیشنهادی AI', 120),
           valid: Boolean(taskCheck.ok),
@@ -483,9 +513,10 @@
     var activeRequests = new Map();
     var androidCallbacks = new Map();
     var desktopUnsubMap = new Map();
+    var offlineDownloadListeners = new Set();
 
-    // Register Android native HTTP callback dispatcher once per engine instance when bridge exists
-    if (env && env.AndroidBridge && typeof env.AndroidBridge.aiHttpRequest === 'function') {
+    // Register Android native HTTP & Offline callbacks dispatcher once per engine instance when bridge exists
+    if (env && env.AndroidBridge && (typeof env.AndroidBridge.aiHttpRequest === 'function' || typeof env.AndroidBridge.offlineAiChatStart === 'function')) {
       var prevCb = env.__smartAiHttpCallback;
       env.__smartAiHttpCallback = function (callbackId, eventJson) {
         var handler = androidCallbacks.get(callbackId);
@@ -495,7 +526,103 @@
         }
         if (typeof prevCb === 'function') prevCb(callbackId, eventJson);
       };
+      var prevOfflineCb = env.__smartAiOfflineDownloadCallback;
+      env.__smartAiOfflineDownloadCallback = function (eventJson) {
+        var evt = safeParseJson(eventJson, null);
+        if (evt) {
+          offlineDownloadListeners.forEach(function (fn) {
+            try { fn(evt); } catch (e) {}
+          });
+        }
+        if (typeof prevOfflineCb === 'function') prevOfflineCb(eventJson);
+      };
     }
+
+    function hasAndroidOfflineBridge() {
+      return Boolean(
+        aiCore.platform.hasAndroidBridge() &&
+        env && env.AndroidBridge &&
+        typeof env.AndroidBridge.offlineAiGetStatus === 'function'
+      );
+    }
+
+    function getOfflineModelStatus() {
+      var platform = aiCore.platform.getPlatform();
+      if (!hasAndroidOfflineBridge()) {
+        return {
+          ok: true,
+          supported: false,
+          platform: platform,
+          modelId: OFFLINE_MODEL_ID,
+          modelName: OFFLINE_MODEL_NAME,
+          expectedBytes: OFFLINE_MODEL_BYTES,
+          state: 'unsupported',
+          downloadedBytes: 0,
+          progressPct: 0,
+          downloaded: false,
+          verified: false,
+          backend: 'cpu',
+          code: 'UNSUPPORTED_PLATFORM',
+          message: OFFLINE_UNSUPPORTED_MSG
+        };
+      }
+      var parsed = safeParseJson(env.AndroidBridge.offlineAiGetStatus(), null);
+      if (!parsed || typeof parsed !== 'object') {
+        return {
+          ok: false,
+          supported: true,
+          platform: 'android',
+          modelId: OFFLINE_MODEL_ID,
+          modelName: OFFLINE_MODEL_NAME,
+          expectedBytes: OFFLINE_MODEL_BYTES,
+          state: 'error',
+          downloaded: false,
+          verified: false,
+          code: 'STATUS_ERROR',
+          errorMessage: 'خطا در خواندن وضعیت مدل آفلاین.'
+        };
+      }
+      return Object.assign({ platform: 'android' }, parsed);
+    }
+
+    var offlineActions = {
+      getStatus: getOfflineModelStatus,
+      subscribe: function (listener) {
+        if (typeof listener !== 'function') return function () {};
+        offlineDownloadListeners.add(listener);
+        return function () { offlineDownloadListeners.delete(listener); };
+      },
+      startDownload: function () {
+        if (!hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiStartDownload !== 'function') {
+          return { ok: false, supported: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        return safeParseJson(env.AndroidBridge.offlineAiStartDownload(), { ok: false, code: 'BRIDGE_ERROR' });
+      },
+      pauseDownload: function () {
+        if (!hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiPauseDownload !== 'function') {
+          return { ok: false, supported: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        return safeParseJson(env.AndroidBridge.offlineAiPauseDownload(), { ok: false, code: 'BRIDGE_ERROR' });
+      },
+      cancelDownload: function () {
+        if (!hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiCancelDownload !== 'function') {
+          return { ok: false, supported: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        return safeParseJson(env.AndroidBridge.offlineAiCancelDownload(), { ok: false, code: 'BRIDGE_ERROR' });
+      },
+      deleteModel: function () {
+        if (!hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiDeleteModel !== 'function') {
+          return { ok: false, supported: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        return safeParseJson(env.AndroidBridge.offlineAiDeleteModel(), { ok: false, code: 'BRIDGE_ERROR' });
+      },
+      setBackend: function (backend) {
+        if (!hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiSetBackend !== 'function') {
+          return { ok: false, supported: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        return safeParseJson(env.AndroidBridge.offlineAiSetBackend(String(backend || 'cpu')), { ok: false, code: 'BRIDGE_ERROR' });
+      }
+    };
 
     /* -------- UNIFIED KEY MANAGER (NO RAW KEY GETTER EXPORTED) -------- */
     var keyManager = {
@@ -536,6 +663,17 @@
       async status(providerId) {
         var pid = cleanStr(providerId, 32).toLowerCase();
         if (!SAFE_PROVIDER_ID_RE.test(pid)) return { ok: false, code: 'INVALID_PROVIDER' };
+        if (pid === 'offline_local') {
+          var offSt = getOfflineModelStatus();
+          return {
+            ok: true,
+            providerId: 'offline_local',
+            hasKey: Boolean(offSt.supported && offSt.downloaded && offSt.verified),
+            keyHint: offSt.supported ? (offSt.downloaded && offSt.verified ? 'آفلاین آماده' : 'دانلود نشده') : OFFLINE_UNSUPPORTED_MSG,
+            securityLevel: 'local_app_files_dir',
+            updatedAt: 0
+          };
+        }
         if (aiCore.platform.hasAndroidBridge() || aiCore.platform.hasDesktopBridge()) {
           return await aiCore.security.getKeyStatus(pid);
         }
@@ -924,10 +1062,15 @@
       }
       var presetKey = PROVIDER_PRESETS[rawCfg.preset] ? rawCfg.preset : (PROVIDER_PRESETS[id] ? id : 'custom');
       var preset = PROVIDER_PRESETS[presetKey];
-      var baseUrlInput = cleanStr(rawCfg.baseUrl || preset.baseUrl, 256);
-      var urlCheck = validateHttpsEndpoint(baseUrlInput);
-      if (!urlCheck.ok) {
-        return { ok: false, code: urlCheck.code, error: urlCheck.error };
+      var isOffline = presetKey === 'offline_local' || id === 'offline_local';
+      var normalizedUrl = '';
+      if (!isOffline) {
+        var baseUrlInput = cleanStr(rawCfg.baseUrl || preset.baseUrl, 256);
+        var urlCheck = validateHttpsEndpoint(baseUrlInput);
+        if (!urlCheck.ok) {
+          return { ok: false, code: urlCheck.code, error: urlCheck.error };
+        }
+        normalizedUrl = urlCheck.normalized;
       }
       var model = cleanStr(rawCfg.model || preset.defaultModel || '', 128);
       if (model && !SAFE_MODEL_ID_RE.test(model)) {
@@ -935,25 +1078,29 @@
       }
       var rawHeaders = (rawCfg.extraHeaders && typeof rawCfg.extraHeaders === 'object') ? rawCfg.extraHeaders : preset.extraHeaders;
       var safeHeaders = {};
-      Object.keys(rawHeaders || {}).forEach(function (k) {
-        var lower = k.toLowerCase();
-        if (lower === 'http-referer' || lower === 'x-title' || lower === 'openai-organization' || lower === 'openai-project') {
-          var val = cleanStr(rawHeaders[k], 256);
-          if (val && !/[\r\n]/.test(val)) safeHeaders[k] = val;
-        }
-      });
+      if (!isOffline) {
+        Object.keys(rawHeaders || {}).forEach(function (k) {
+          var lower = k.toLowerCase();
+          if (lower === 'http-referer' || lower === 'x-title' || lower === 'openai-organization' || lower === 'openai-project') {
+            var val = cleanStr(rawHeaders[k], 256);
+            if (val && !/[\r\n]/.test(val)) safeHeaders[k] = val;
+          }
+        });
+      }
 
       var sanitized = {
         id: id,
         preset: presetKey,
+        kind: isOffline ? 'local' : 'external_api',
         label: cleanStr(rawCfg.label || preset.label || id, 80),
-        baseUrl: urlCheck.normalized,
-        model: model,
+        baseUrl: normalizedUrl,
+        model: isOffline ? OFFLINE_MODEL_ID : model,
         chatPath: preset.chatPath,
         modelsPath: preset.modelsPath,
+        requiresAuth: !isOffline,
         supportsStreaming: rawCfg.supportsStreaming !== undefined ? Boolean(rawCfg.supportsStreaming) : preset.supportsStreaming,
-        supportsModelDiscovery: rawCfg.supportsModelDiscovery !== undefined ? Boolean(rawCfg.supportsModelDiscovery) : preset.supportsModelDiscovery,
-        supportsJsonMode: rawCfg.supportsJsonMode !== undefined ? Boolean(rawCfg.supportsJsonMode) : preset.supportsJsonMode,
+        supportsModelDiscovery: isOffline ? false : (rawCfg.supportsModelDiscovery !== undefined ? Boolean(rawCfg.supportsModelDiscovery) : preset.supportsModelDiscovery),
+        supportsJsonMode: isOffline ? false : (rawCfg.supportsJsonMode !== undefined ? Boolean(rawCfg.supportsJsonMode) : preset.supportsJsonMode),
         corsSupport: preset.corsSupport || 'unknown',
         proxyDisclosureAccepted: Boolean(rawCfg.proxyDisclosureAccepted),
         extraHeaders: safeHeaders,
@@ -975,9 +1122,10 @@
 
     function registerInCoreRegistry(cfg) {
       if (!cfg || !cfg.enabled) return;
+      var isOffline = cfg.preset === 'offline_local' || cfg.id === 'offline_local' || cfg.kind === 'local';
       aiCore.providers.register({
         id: cfg.id,
-        kind: 'external_api',
+        kind: isOffline ? 'local' : 'external_api',
         label: cfg.label,
         capabilities: {
           streaming: cfg.supportsStreaming,
@@ -987,6 +1135,10 @@
           model: cfg.model
         },
         isAvailable: function () {
+          if (isOffline) {
+            var st = getOfflineModelStatus();
+            return Promise.resolve(Boolean(st.supported && st.downloaded && st.verified && cfg.enabled));
+          }
           return keyManager.status(cfg.id).then(function (s) { return Boolean(s && s.hasKey && cfg.enabled); });
         },
         sendMessage: function (reqOpts) {
@@ -1051,6 +1203,21 @@
         await aiCore.storage.setPreference(PREF_ACTIVE_KEY, '');
         return { ok: true, activeProviderId: '' };
       }
+      if (pid === 'offline_local') {
+        var offSt = getOfflineModelStatus();
+        if (!offSt.supported) {
+          return { ok: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG };
+        }
+        if (!offSt.downloaded || !offSt.verified) {
+          return { ok: false, code: 'MODEL_NOT_DOWNLOADED', error: 'مدل آفلاین هنوز دانلود یا تأیید نشده است.' };
+        }
+        var existingOff = await getConfig('offline_local');
+        if (!existingOff) {
+          await saveConfig({ id: 'offline_local', preset: 'offline_local', enabled: true });
+        }
+        await aiCore.storage.setPreference(PREF_ACTIVE_KEY, 'offline_local');
+        return { ok: true, activeProviderId: 'offline_local' };
+      }
       var cfg = await getConfig(pid);
       if (!cfg) return { ok: false, code: 'NOT_FOUND', error: 'Provider config not found' };
       await aiCore.storage.setPreference(PREF_ACTIVE_KEY, pid);
@@ -1089,20 +1256,30 @@
       var providerId = cleanStr(r.providerId || '', 32).toLowerCase();
       if (!providerId) providerId = await getActiveProviderId();
       var cfg = providerId ? await getConfig(providerId) : null;
+      if (!cfg && providerId === 'offline_local') {
+        var preCheckOff = getOfflineModelStatus();
+        if (!preCheckOff.supported) {
+          return { ok: false, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG, retryable: false };
+        }
+        cfg = validateConfig({ id: 'offline_local', preset: 'offline_local', enabled: true }).config;
+      }
       if (!cfg) {
         return { ok: false, code: 'INVALID_PROVIDER', error: 'No active or matching provider configuration found', retryable: false };
       }
       if (!cfg.enabled) {
         return { ok: false, code: 'INVALID_PROVIDER', error: 'Provider is disabled', retryable: false };
       }
+      var isOfflineProvider = cfg.preset === 'offline_local' || cfg.id === 'offline_local' || cfg.kind === 'local';
       var model = cleanStr(r.model || cfg.model || '', 128);
       if (!model || !SAFE_MODEL_ID_RE.test(model)) {
         return { ok: false, code: 'UNSUPPORTED_MODEL', error: 'A valid model identifier is required', retryable: false };
       }
-      var urlCheck = validateHttpsEndpoint(cfg.baseUrl);
-      if (!urlCheck.ok) return { ok: false, code: urlCheck.code, error: urlCheck.error, retryable: false };
-      if (isPwaDirectBrowserMode() && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
-        return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED', error: PWA_PROXY_DISCLOSURE_NOTICE, retryable: false };
+      if (!isOfflineProvider) {
+        var urlCheck = validateHttpsEndpoint(cfg.baseUrl);
+        if (!urlCheck.ok) return { ok: false, code: urlCheck.code, error: urlCheck.error, retryable: false };
+        if (isPwaDirectBrowserMode() && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
+          return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED', error: PWA_PROXY_DISCLOSURE_NOTICE, retryable: false };
+        }
       }
 
       var inputMessages = Array.isArray(r.messages) ? r.messages : [];
@@ -1123,6 +1300,10 @@
       }
       if (!finalMessages.length) {
         return { ok: false, code: 'INVALID_REQUEST', error: 'At least one message is required', retryable: false };
+      }
+
+      if (isOfflineProvider) {
+        return await executeOfflineChatCompletion(cfg, finalMessages, r);
       }
 
       var wantsStream = Boolean(r.stream && cfg.supportsStreaming && typeof r.onDelta === 'function');
@@ -1356,10 +1537,234 @@
       return { ok: true, supported: true, providerId: cfg.id, models: models };
     }
 
+    function buildOfflinePrompts(finalMessages) {
+      var sysParts = [];
+      var turns = [];
+      for (var i = 0; i < finalMessages.length; i++) {
+        var m = finalMessages[i];
+        if (!m || !m.content) continue;
+        if (m.role === 'system') {
+          sysParts.push(String(m.content).trim());
+        } else {
+          var prefix = m.role === 'assistant' ? 'دستیار: ' : 'دانش‌آموز: ';
+          turns.push(prefix + String(m.content).trim());
+        }
+      }
+      var systemText = sysParts.join('\n').slice(0, 1200);
+      var recentTurns = turns.slice(-4).join('\n');
+      if (recentTurns.length > 2800) {
+        recentTurns = recentTurns.slice(-2800);
+      }
+      return {
+        systemPrompt: systemText,
+        userPrompt: recentTurns
+      };
+    }
+
+    async function executeOfflineChatCompletion(cfg, finalMessages, r) {
+      var startedAt = Date.now();
+      var requestId = r.requestId || makeReqId('off');
+      var model = OFFLINE_MODEL_ID;
+      var offSt = getOfflineModelStatus();
+      if (!offSt.supported || !hasAndroidOfflineBridge() || typeof env.AndroidBridge.offlineAiChatStart !== 'function') {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: 'UNSUPPORTED_PLATFORM',
+          error: OFFLINE_UNSUPPORTED_MSG,
+          retryable: false,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+      if (!offSt.downloaded || !offSt.verified) {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: 'MODEL_NOT_DOWNLOADED',
+          error: 'مدل آفلاین هنوز دانلود یا تأیید نشده است.',
+          retryable: false,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+      if (r.signal && r.signal.aborted) {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: 'CANCELLED',
+          error: 'درخواست لغو شد.',
+          retryable: false,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+
+      var prompts = buildOfflinePrompts(finalMessages);
+      if (!prompts.userPrompt) {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: 'INVALID_REQUEST',
+          error: 'متن پیام برای اجرای آفلاین خالی است.',
+          retryable: false,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+
+      var rawRes = await new Promise(function (resolve) {
+        var cbId = 'aioff_' + requestId.replace(/[^A-Za-z0-9_]/g, '_');
+        var settled = false;
+        var streamedText = '';
+        var finish = function (res) {
+          if (settled) return;
+          settled = true;
+          androidCallbacks.delete(cbId);
+          activeRequests.delete(requestId);
+          if (r.signal && typeof r.signal.removeEventListener === 'function') {
+            r.signal.removeEventListener('abort', onAbort);
+          }
+          resolve(res);
+        };
+        var onAbort = function () {
+          try {
+            if (typeof env.AndroidBridge.offlineAiChatCancel === 'function') {
+              env.AndroidBridge.offlineAiChatCancel(requestId);
+            }
+          } catch (e) {}
+          finish({ ok: false, code: 'CANCELLED', error: 'تولید پاسخ آفلاین لغو شد.' });
+        };
+        activeRequests.set(requestId, onAbort);
+        if (r.signal) {
+          if (r.signal.aborted) { onAbort(); return; }
+          r.signal.addEventListener('abort', onAbort, { once: true });
+        }
+        androidCallbacks.set(cbId, function (evt) {
+          if (evt && evt.type === 'chunk') {
+            var delta = typeof evt.delta === 'string' ? evt.delta : '';
+            streamedText = typeof evt.accumulated === 'string' ? evt.accumulated : (streamedText + delta);
+            if (delta && typeof r.onDelta === 'function') {
+              r.onDelta(delta, streamedText);
+            }
+            return;
+          }
+          finish({
+            ok: Boolean(evt && evt.ok),
+            code: evt && evt.code ? evt.code : '',
+            error: evt && evt.error ? evt.error : '',
+            text: evt && typeof evt.text === 'string' ? evt.text : streamedText,
+            backendUsed: evt && evt.backendUsed ? evt.backendUsed : (offSt.backend || 'cpu'),
+            fallbackNote: evt && evt.fallbackNote ? evt.fallbackNote : ''
+          });
+        });
+
+        var startRaw = env.AndroidBridge.offlineAiChatStart(requestId, JSON.stringify({
+          systemPrompt: prompts.systemPrompt,
+          userPrompt: prompts.userPrompt,
+          backend: offSt.backend || 'cpu',
+          maxPromptChars: 2800
+        }), cbId);
+        var startParsed = safeParseJson(startRaw, { ok: false, code: 'INFERENCE_ERROR' });
+        if (!startParsed || !startParsed.ok) {
+          finish({
+            ok: false,
+            code: (startParsed && startParsed.code) || 'INFERENCE_ERROR',
+            error: (startParsed && startParsed.error) || 'امکان شروع اجرای مدل آفلاین وجود ندارد.'
+          });
+        }
+      });
+
+      if (!rawRes.ok) {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: rawRes.code || 'INFERENCE_ERROR',
+          error: rawRes.error || 'خطا در اجرای مدل آفلاین',
+          retryable: false,
+          offline: true,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+
+      var allowedCatIds = (r.allowedCatIds && Array.isArray(r.allowedCatIds)) ? r.allowedCatIds : null;
+      var validated = parseUntrustedAssistantOutput(rawRes.text || '', r.responseSchema, aiCore.plans.validateTasks, allowedCatIds);
+      if (r.responseSchema && validated.schemaValid === false) {
+        return {
+          ok: false,
+          requestId: requestId,
+          providerId: 'offline_local',
+          model: model,
+          code: 'SCHEMA_VALIDATION_FAILED',
+          error: validated.schemaErrors.join('; '),
+          schemaErrors: validated.schemaErrors,
+          assistantText: validated.assistantText,
+          offline: true,
+          latencyMs: Date.now() - startedAt
+        };
+      }
+      var finalAssistantText = validated.assistantText;
+      if (rawRes.fallbackNote && finalAssistantText.indexOf(rawRes.fallbackNote) === -1) {
+        finalAssistantText = finalAssistantText + '\n\n(' + rawRes.fallbackNote + ')';
+      }
+      return {
+        ok: true,
+        requestId: requestId,
+        providerId: 'offline_local',
+        model: model,
+        assistantText: finalAssistantText,
+        rawText: validated.rawText,
+        parsedJson: validated.parsedJson,
+        proposedPlan: validated.proposedPlan,
+        schemaValid: validated.schemaValid,
+        usage: null,
+        finishReason: 'stop',
+        streamed: true,
+        fellBackFromStream: false,
+        offline: true,
+        backendUsed: rawRes.backendUsed || 'cpu',
+        fallbackNote: rawRes.fallbackNote || '',
+        attempts: 1,
+        latencyMs: Date.now() - startedAt
+      };
+    }
+
     async function testConnection(providerId, optsIn) {
       var o = optsIn || {};
       var startedAt = Date.now();
       var pid = cleanStr(providerId || await getActiveProviderId(), 32).toLowerCase();
+      if (pid === 'offline_local') {
+        var offSt = getOfflineModelStatus();
+        if (!offSt.supported) {
+          return { ok: false, providerId: pid, code: 'UNSUPPORTED_PLATFORM', error: OFFLINE_UNSUPPORTED_MSG, latencyMs: 0 };
+        }
+        if (!offSt.downloaded || !offSt.verified) {
+          return { ok: false, providerId: pid, code: 'MODEL_NOT_DOWNLOADED', error: 'مدل آفلاین هنوز دانلود یا تأیید نشده است.', latencyMs: 0 };
+        }
+        var pingOffline = await sendChatCompletion({
+          providerId: 'offline_local',
+          model: OFFLINE_MODEL_ID,
+          messages: [{ role: 'user', content: 'فقط بنویس: آماده' }],
+          stream: false,
+          timeoutMs: o.timeoutMs || 25000,
+          signal: o.signal
+        });
+        return {
+          ok: pingOffline.ok,
+          providerId: pid,
+          method: 'offline_runtime_ping',
+          code: pingOffline.ok ? 'OK' : pingOffline.code,
+          error: pingOffline.ok ? '' : pingOffline.error,
+          backendUsed: pingOffline.backendUsed || offSt.backend || 'cpu',
+          latencyMs: Date.now() - startedAt
+        };
+      }
       var cfg = await getConfig(pid);
       if (!cfg) return { ok: false, code: 'INVALID_PROVIDER', error: 'Provider config not found', latencyMs: 0 };
       var keyStatus = await keyManager.status(pid);
@@ -1407,7 +1812,7 @@
     }
 
     return {
-      version: '2.0.0-provider-engine',
+      version: '2.1.0-provider-engine',
       presets: PROVIDER_PRESETS,
       pwaKeyNotice: PWA_VOLATILE_KEY_NOTICE,
       keys: keyManager,
@@ -1422,6 +1827,8 @@
         selectModel: selectModel,
         syncRegistry: syncRegistryFromStorage
       },
+      offline: offlineActions,
+      getOfflineModelStatus: getOfflineModelStatus,
       sendChatCompletion: sendChatCompletion,
       cancelRequest: cancelRequest,
       cancelAllRequests: cancelAllRequests,
