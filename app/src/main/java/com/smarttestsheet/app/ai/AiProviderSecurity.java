@@ -216,19 +216,29 @@ public final class AiProviderSecurity {
         return UrlCheckResult.ok(trimmed, cleanHost);
     }
 
-    private static boolean isBlockedIpv4Octets(int o0, int o1) {
-        if (o0 == 0 || o0 == 10 || o0 == 127) return true;
-        if (o0 == 169 && o1 == 254) return true;
-        if (o0 == 172 && o1 >= 16 && o1 <= 31) return true;
-        if (o0 == 192 && o1 == 168) return true;
-        if (o0 == 100 && o1 >= 64 && o1 <= 127) return true; // CGNAT
-        if (o0 >= 224) return true; // multicast / reserved
+    private static boolean isBlockedIpv4Octets(int o0, int o1, int o2, int o3) {
+        if (o0 == 0) return true; // 0.0.0.0/8 "This network" (RFC 1122/791)
+        if (o0 == 10) return true; // 10.0.0.0/8 Private-Use (RFC 1918)
+        if (o0 == 100 && o1 >= 64 && o1 <= 127) return true; // 100.64.0.0/10 Shared Address Space / CGNAT (RFC 6598)
+        if (o0 == 127) return true; // 127.0.0.0/8 Loopback (RFC 1122)
+        if (o0 == 169 && o1 == 254) return true; // 169.254.0.0/16 Link-Local (RFC 3927)
+        if (o0 == 172 && o1 >= 16 && o1 <= 31) return true; // 172.16.0.0/12 Private-Use (RFC 1918)
+        if (o0 == 192 && o1 == 0 && o2 == 0) return true; // 192.0.0.0/24 IETF Protocol Assignments (RFC 6890)
+        if (o0 == 192 && o1 == 0 && o2 == 2) return true; // 192.0.2.0/24 Documentation TEST-NET-1 (RFC 5737)
+        if (o0 == 192 && o1 == 88 && o2 == 99) return true; // 192.88.99.0/24 Deprecated 6to4 Relay Anycast (RFC 7526)
+        if (o0 == 192 && o1 == 168) return true; // 192.168.0.0/16 Private-Use (RFC 1918)
+        if (o0 == 198 && (o1 == 18 || o1 == 19)) return true; // 198.18.0.0/15 Benchmarking (RFC 2544)
+        if (o0 == 198 && o1 == 51 && o2 == 100) return true; // 198.51.100.0/24 Documentation TEST-NET-2 (RFC 5737)
+        if (o0 == 203 && o1 == 0 && o2 == 113) return true; // 203.0.113.0/24 Documentation TEST-NET-3 (RFC 5737)
+        if (o0 >= 224) return true; // 224.0.0.0/4 Multicast & 240.0.0.0/4 Reserved/Broadcast (RFC 5771 / RFC 1112)
         return false;
     }
 
     static boolean isBlockedHostLiteral(String hostRaw) {
         String hostLower = normalizeHost(hostRaw);
         if (hostLower.isEmpty()) return true;
+        // Reject IPv6 zone IDs (e.g. %eth0) and single-label/internal hostnames
+        if (hostLower.contains("%")) return true;
         if ("localhost".equals(hostLower)
                 || "0.0.0.0".equals(hostLower)
                 || "::".equals(hostLower)
@@ -239,11 +249,19 @@ public final class AiProviderSecurity {
                 || hostLower.endsWith(".internal")) {
             return true;
         }
-        // Fast literal IPv4 checks (avoid DNS lookup for raw numeric IPs)
-        if (hostLower.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+        // Reject single-integer or hex IPv4 literals (e.g. 2130706433 or 0x7f000001)
+        if (!hostLower.contains(":") && (hostLower.matches("^[0-9]+$") || hostLower.matches("^0x[0-9a-f]+$"))) {
+            return true;
+        }
+        // Fast literal IPv4 checks (avoid DNS lookup for raw numeric IPs and reject octal leading-zero octets)
+        if (hostLower.matches("^[0-9]{1,4}(\\.[0-9]{1,4}){3}$")) {
             String[] parts = hostLower.split("\\.");
             int[] o = new int[4];
             for (int i = 0; i < 4; i++) {
+                if (parts[i].length() > 1 && parts[i].startsWith("0")) {
+                    // Reject ambiguous octal-style IPv4 octets (e.g. 0177.0.0.1)
+                    return true;
+                }
                 try {
                     o[i] = Integer.parseInt(parts[i]);
                 } catch (NumberFormatException e) {
@@ -251,19 +269,14 @@ public final class AiProviderSecurity {
                 }
                 if (o[i] < 0 || o[i] > 255) return true;
             }
-            if (isBlockedIpv4Octets(o[0], o[1])) return true;
+            if (isBlockedIpv4Octets(o[0], o[1], o[2], o[3])) return true;
         }
-        if (hostLower.startsWith("::ffff:")) {
-            String mapped = hostLower.substring(7);
-            if (mapped.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
-                return isBlockedHostLiteral(mapped);
-            }
-            // Reject non-dotted mapped hex literals that could hide private IPv4 targets
-            if (mapped.contains(":") || mapped.matches("^[0-9a-f]{1,4}$")) {
-                return true;
-            }
+        // Reject any IPv4-mapped IPv6 host literals (::ffff:... or 0:0:0:0:0:ffff:...)
+        if (hostLower.startsWith("::ffff:") || hostLower.matches("^0{1,4}(:0{1,4}){4}:ffff:.*")) {
+            return true;
         }
         if (hostLower.startsWith("fe80:")
+                || hostLower.startsWith("fec0:")
                 || hostLower.startsWith("fc")
                 || hostLower.startsWith("fd")
                 || hostLower.startsWith("ff")) {
@@ -296,29 +309,55 @@ public final class AiProviderSecurity {
         if (addr instanceof Inet4Address && raw.length == 4) {
             int b0 = raw[0] & 0xFF;
             int b1 = raw[1] & 0xFF;
-            if (isBlockedIpv4Octets(b0, b1)) return true;
+            int b2 = raw[2] & 0xFF;
+            int b3 = raw[3] & 0xFF;
+            return isBlockedIpv4Octets(b0, b1, b2, b3);
         } else if (addr instanceof Inet6Address && raw.length == 16) {
-            int b0 = raw[0] & 0xFF;
-            int b1 = raw[1] & 0xFF;
-            // Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8
-            if ((b0 & 0xFE) == 0xFC) return true;
-            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return true;
-            if (b0 == 0xFF) return true;
-            // IPv4-mapped IPv6 ::ffff:a.b.c.d
-            boolean isMapped = true;
+            // 16-bit big-endian hextets
+            int w0 = ((raw[0] & 0xFF) << 8) | (raw[1] & 0xFF);
+            int w1 = ((raw[2] & 0xFF) << 8) | (raw[3] & 0xFF);
+            int w2 = ((raw[4] & 0xFF) << 8) | (raw[5] & 0xFF);
+
+            // Reject IPv4-mapped IPv6 (::ffff:0:0/96) and IPv4-compatible IPv6 (::/96) explicitly
+            boolean top10Zero = true;
             for (int i = 0; i < 10; i++) {
                 if (raw[i] != 0) {
-                    isMapped = false;
+                    top10Zero = false;
                     break;
                 }
             }
-            if (isMapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
-                int v0 = raw[12] & 0xFF;
-                int v1 = raw[13] & 0xFF;
-                if (isBlockedIpv4Octets(v0, v1)) return true;
+            if (top10Zero && ((raw[10] == 0 && raw[11] == 0) || ((raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF))) {
+                return true;
             }
+
+            // Only accept genuinely globally routable IPv6 Global Unicast Addresses (2000::/3).
+            // This inherently rejects 0000::/8 (::, ::1, ::/96, ::ffff:0:0/96, NAT64 64:ff9b::/96, 64:ff9b:1::/48,
+            // Discard-Only 100::/64), fc00::/7 (ULA), fe80::/10 (Link-Local), fec0::/10 (Site-Local),
+            // ff00::/8 (Multicast), SRv6 5f00::/16, and all other non-2000::/3 reserved/unassigned space.
+            if ((w0 & 0xE000) != 0x2000) {
+                return true;
+            }
+
+            // Reject special-purpose / non-global allocations inside 2000::/3:
+            if (w0 == 0x2001) {
+                if (w1 == 0x0000) return true; // 2001::/32 Teredo (RFC 4380)
+                if (w1 == 0x0002 && w2 == 0x0000) return true; // 2001:2::/48 Benchmarking (RFC 5180)
+                if (w1 == 0x0003) return true; // 2001:3::/32 AMT (RFC 7450)
+                if (w1 == 0x0004 && w2 == 0x0112) return true; // 2001:4:112::/48 AS112-v6 (RFC 7535)
+                if ((w1 & 0xFFF0) == 0x0010) return true; // 2001:10::/28 ORCHID deprecated (RFC 4843)
+                if ((w1 & 0xFFF0) == 0x0020) return true; // 2001:20::/28 ORCHIDv2 (RFC 7343)
+                if ((w1 & 0xFFF0) == 0x0030) return true; // 2001:30::/28 Drone Remote ID DETs (RFC 9374)
+                if (w1 == 0x0DB8) return true; // 2001:db8::/32 Documentation (RFC 3849)
+            }
+            if (w0 == 0x2002) {
+                return true; // 2002::/16 Deprecated 6to4 (RFC 3056 / RFC 7526)
+            }
+            if (w0 == 0x3FFF && (w1 & 0xF000) == 0x0000) {
+                return true; // 3fff::/20 Documentation (RFC 9637)
+            }
+            return false;
         }
-        return false;
+        return true;
     }
 
     /**

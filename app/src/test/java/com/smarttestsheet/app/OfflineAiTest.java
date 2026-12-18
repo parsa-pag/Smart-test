@@ -110,10 +110,18 @@ public class OfflineAiTest {
     private static OfflineModelManager.DownloadConnection mockResponse(
             int status, String locationHeader, byte[] body
     ) {
+        return mockResponse(status, locationHeader, null, body);
+    }
+
+    private static OfflineModelManager.DownloadConnection mockResponse(
+            int status, String locationHeader, String contentRangeHeader, byte[] body
+    ) {
         return new OfflineModelManager.DownloadConnection() {
             @Override public int getResponseCode() { return status; }
             @Override public String getHeaderField(String name) {
-                return "Location".equalsIgnoreCase(name) ? locationHeader : null;
+                if ("Location".equalsIgnoreCase(name)) return locationHeader;
+                if ("Content-Range".equalsIgnoreCase(name)) return contentRangeHeader;
+                return null;
             }
             @Override public long getContentLengthLong() { return body != null ? body.length : -1L; }
             @Override public InputStream getInputStream() {
@@ -168,7 +176,12 @@ public class OfflineAiTest {
                 );
             }
             byte[] tail = Arrays.copyOfRange(payload, (int) rangeStart, payload.length);
-            return mockResponse(206, null, tail);
+            return mockResponse(
+                    206,
+                    null,
+                    "bytes " + rangeStart + "-" + (payload.length - 1) + "/" + payload.length,
+                    tail
+            );
         };
 
         OfflineModelManager mgr = new OfflineModelManager(
@@ -1042,8 +1055,8 @@ public class OfflineAiTest {
         }
 
         // 2) Simulated TTL=0 DNS flip across redirect chain: each hop resolves ONCE and pins exact public IP
-        InetAddress hop1PublicIp = InetAddress.getByAddress("huggingface.co", new byte[]{(byte) 203, 0, 113, 10});
-        InetAddress hop2PublicIp = InetAddress.getByAddress("cdn-lfs.hf.co", new byte[]{(byte) 198, 51, 100, 20});
+        InetAddress hop1PublicIp = InetAddress.getByAddress("huggingface.co", new byte[]{(byte) 151, (byte) 101, 1, 69});
+        InetAddress hop2PublicIp = InetAddress.getByAddress("cdn-lfs.hf.co", new byte[]{104, 16, (byte) 132, (byte) 229});
         InetAddress rebindLoopback = InetAddress.getByName("127.0.0.1");
 
         AtomicInteger hop1Calls = new AtomicInteger(0);
@@ -1156,11 +1169,413 @@ public class OfflineAiTest {
             assertEquals("PRIVATE_HOST_BLOCKED", se.getMessage());
         }
 
-        // 5) Content-Range validation rejects spoofed/mismatched 206 ranges cleanly
+        // 5) Content-Range validation rejects spoofed/mismatched/overflow 206 ranges strictly
         assertTrue(OfflineModelManager.isValidContentRange("bytes 16-33/34", 16L, 34L));
-        assertTrue(OfflineModelManager.isValidContentRange("bytes 16-33/*", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 16-33/*", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 16-25/34", 16L, 34L));
         assertFalse(OfflineModelManager.isValidContentRange("bytes 0-33/34", 16L, 34L));
         assertFalse(OfflineModelManager.isValidContentRange("bytes 16-33/999", 16L, 34L));
         assertFalse(OfflineModelManager.isValidContentRange("bytes */34", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 0-9223372036854775807/9223372036854775807", 0L, Long.MAX_VALUE));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 16-9223372036854775808/34", 16L, 34L));
+    }
+
+    @Test
+    public void phase4c_strictHttp206ValidationRejectsMissingDuplicateMalformedContradictoryAndTruncated() throws Exception {
+        withJdkTlsProvider(() -> runStrictHttp206AndFramingTests());
+    }
+
+    private void runStrictHttp206AndFramingTests() throws Exception {
+        byte[] payload = "0123456789ABCDEF_REMAINING_MODEL_BYTES_FOR_206_TESTS".getBytes(StandardCharsets.UTF_8);
+        String expectedSha = sha256Hex(payload);
+        long resumeOffset = 16L;
+        byte[] validTail = Arrays.copyOfRange(payload, (int) resumeOffset, payload.length);
+
+        KeyStore ks = createTestPkcs12Keystore(new File(tempBaseDir, "http206.p12"), "cdn206-test.example.com");
+        SSLContext srvCtx = createSslContextFromKeystore(ks, null);
+        SSLContext cliCtx = createSslContextFromKeystore(null, ks);
+
+        // Helper to spin up single-shot real TLS response cases and assert failure
+        List<String[]> bad206Responses = Arrays.asList(
+                new String[]{
+                        "missing_content_range",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "duplicate_content_range",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "malformed_wildcard_total",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/*"
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "malformed_plus_sign",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes +" + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "wrong_total",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + (payload.length + 10)
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "wrong_start_boundary",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 15-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "wrong_end_subrange",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 2) + "/" + payload.length
+                                + "\r\nContent-Length: " + (validTail.length - 1) + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "out_of_bounds_end",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + payload.length + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "overflow_total",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/9223372036854775808"
+                                + "\r\nContent-Length: " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "contradictory_content_length",
+                        "SIZE_MISMATCH",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + (validTail.length - 4) + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "ambiguous_duplicate_content_length",
+                        "DOWNLOAD_FAILED",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nContent-Length: " + (validTail.length + 1) + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "ambiguous_te_and_cl",
+                        "DOWNLOAD_FAILED",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + validTail.length + "\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "ambiguous_header_whitespace_before_colon",
+                        "DOWNLOAD_FAILED",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length : " + validTail.length + "\r\nConnection: close\r\n\r\n"
+                },
+                new String[]{
+                        "unexpected_200_with_content_range",
+                        "RANGE_MISMATCH",
+                        "HTTP/1.1 200 OK\r\nContent-Range: bytes 0-" + (payload.length - 1) + "/" + payload.length
+                                + "\r\nContent-Length: " + payload.length + "\r\nConnection: close\r\n\r\n"
+                }
+        );
+
+        for (String[] testCase : bad206Responses) {
+            String label = testCase[0];
+            String expectedCode = testCase[1];
+            String rawHeaders = testCase[2];
+
+            File caseDir = new File(tempBaseDir, "case_" + label);
+            caseDir.mkdirs();
+            File part = new File(caseDir, "model.litertlm.part");
+            try (FileOutputStream fos = new FileOutputStream(part)) {
+                fos.write(Arrays.copyOfRange(payload, 0, (int) resumeOffset));
+            }
+
+            try (SSLServerSocket srv = (SSLServerSocket) srvCtx.getServerSocketFactory().createServerSocket()) {
+                srv.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+                int port = srv.getLocalPort();
+                Thread t = new Thread(() -> {
+                    try (SSLSocket s = (SSLSocket) srv.accept()) {
+                        BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                        String l;
+                        while ((l = r.readLine()) != null && !l.isEmpty()) {}
+                        OutputStream os = s.getOutputStream();
+                        os.write(rawHeaders.getBytes(StandardCharsets.ISO_8859_1));
+                        os.write(validTail);
+                        os.flush();
+                    } catch (Exception ignored) {}
+                });
+                t.setDaemon(true);
+                t.start();
+
+                OfflineModelManager mgr = new OfflineModelManager(
+                        caseDir,
+                        "https://cdn206-test.example.com:" + port + "/model.litertlm",
+                        payload.length,
+                        expectedSha,
+                        64L,
+                        true,
+                        new OfflineModelManager.DefaultDownloadConnectionFactory(
+                                cliCtx.getSocketFactory(),
+                                HttpsURLConnection.getDefaultHostnameVerifier(),
+                                true
+                        ),
+                        dir -> 1024L * 1024L * 1024L,
+                        Executors.newSingleThreadExecutor(),
+                        host -> new InetAddress[]{InetAddress.getByName("127.0.0.1")},
+                        true
+                );
+                CountDownLatch errLatch = new CountDownLatch(1);
+                AtomicReference<JSONObject> err = new AtomicReference<>();
+                mgr.setStatusListener(s -> {
+                    try {
+                        JSONObject o = new JSONObject(s);
+                        if ("error".equals(o.optString("state")) || "ready".equals(o.optString("state"))) {
+                            err.set(o);
+                            errLatch.countDown();
+                        }
+                    } catch (Exception ignored) {}
+                });
+                mgr.startDownload(null);
+                assertTrue("Timed out on " + label, errLatch.await(5, TimeUnit.SECONDS));
+                assertNotNull("Expected error object on " + label, err.get());
+                assertEquals("Wrong state for " + label + ": " + err.get(), "error", err.get().getString("state"));
+                assertEquals("Wrong error code for " + label, expectedCode, err.get().getString("code"));
+                assertFalse("Corrupt/rejected 206 must not become ready: " + label, mgr.isReady());
+                assertFalse("Model file must never be promoted on rejected response: " + label, mgr.getModelFile().exists());
+                if (!"DOWNLOAD_FAILED".equals(expectedCode)) {
+                    assertFalse(".part must be cleaned on invalid 206 metadata: " + label, part.exists());
+                }
+                mgr.shutdown();
+            }
+        }
+
+        // Truncated 206 body over real TLS socket (valid headers, stream cuts off early) MUST fail & never promote
+        File truncDir = new File(tempBaseDir, "case_truncated_206_body");
+        truncDir.mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(new File(truncDir, "model.litertlm.part"))) {
+            fos.write(Arrays.copyOfRange(payload, 0, (int) resumeOffset));
+        }
+        try (SSLServerSocket srv = (SSLServerSocket) srvCtx.getServerSocketFactory().createServerSocket()) {
+            srv.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+            int port = srv.getLocalPort();
+            Thread t = new Thread(() -> {
+                try (SSLSocket s = (SSLSocket) srv.accept()) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                    String l;
+                    while ((l = r.readLine()) != null && !l.isEmpty()) {}
+                    OutputStream os = s.getOutputStream();
+                    String hdr = "HTTP/1.1 206 Partial Content\r\n"
+                            + "Content-Range: bytes " + resumeOffset + "-" + (payload.length - 1) + "/" + payload.length + "\r\n"
+                            + "Content-Length: " + validTail.length + "\r\n"
+                            + "Connection: close\r\n\r\n";
+                    os.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+                    // Send only 6 bytes and close TLS socket prematurely
+                    os.write(Arrays.copyOfRange(validTail, 0, 6));
+                    os.flush();
+                } catch (Exception ignored) {}
+            });
+            t.setDaemon(true);
+            t.start();
+
+            OfflineModelManager mgr = new OfflineModelManager(
+                    truncDir,
+                    "https://cdn206-test.example.com:" + port + "/model.litertlm",
+                    payload.length,
+                    expectedSha,
+                    64L,
+                    true,
+                    new OfflineModelManager.DefaultDownloadConnectionFactory(
+                            cliCtx.getSocketFactory(),
+                            HttpsURLConnection.getDefaultHostnameVerifier(),
+                            true
+                    ),
+                    dir -> 1024L * 1024L * 1024L,
+                    Executors.newSingleThreadExecutor(),
+                    host -> new InetAddress[]{InetAddress.getByName("127.0.0.1")},
+                    true
+            );
+            CountDownLatch errLatch = new CountDownLatch(1);
+            AtomicReference<JSONObject> err = new AtomicReference<>();
+            mgr.setStatusListener(s -> {
+                try {
+                    JSONObject o = new JSONObject(s);
+                    if ("error".equals(o.optString("state")) || "ready".equals(o.optString("state"))) {
+                        err.set(o);
+                        errLatch.countDown();
+                    }
+                } catch (Exception ignored) {}
+            });
+            mgr.startDownload(null);
+            assertTrue(errLatch.await(5, TimeUnit.SECONDS));
+            assertEquals("error", err.get().getString("state"));
+            assertEquals("DOWNLOAD_FAILED", err.get().getString("code"));
+            assertFalse(mgr.isReady());
+            assertFalse(mgr.getModelFile().exists());
+            mgr.shutdown();
+        }
+    }
+
+    @Test
+    public void phase4c_comprehensivePublicIpValidationTableTest() throws Exception {
+        // Legitimate globally routable IPv4 CDN/DNS addresses MUST be allowed
+        String[] allowedIpv4 = new String[]{
+                "1.1.1.1",
+                "8.8.8.8",
+                "93.184.216.34",
+                "104.16.132.229",
+                "151.101.1.69",
+                "52.84.12.1",
+                "172.64.0.1",
+                "192.0.1.1",
+                "192.88.98.1",
+                "198.20.0.1"
+        };
+        for (String ip : allowedIpv4) {
+            InetAddress addr = InetAddress.getByName(ip);
+            assertFalse("Expected globally routable IPv4 to be allowed: " + ip, AiProviderSecurity.isBlockedAddress(addr));
+            assertTrue("Expected literal global IPv4 URL to be allowed: " + ip,
+                    AiProviderSecurity.validateDownloadUrl("https://" + ip + "/model.litertlm", false).ok);
+        }
+
+        // Legitimate globally routable IPv6 CDN addresses MUST be allowed
+        String[] allowedIpv6 = new String[]{
+                "2001:4860:4860::8888",
+                "2606:4700:4700::1111",
+                "2600:1f18:2000::1",
+                "2a04:4e42::644"
+        };
+        for (String ip : allowedIpv6) {
+            InetAddress addr = InetAddress.getByName(ip);
+            assertFalse("Expected globally routable IPv6 to be allowed: " + ip, AiProviderSecurity.isBlockedAddress(addr));
+            assertTrue("Expected literal global IPv6 URL to be allowed: " + ip,
+                    AiProviderSecurity.validateDownloadUrl("https://[" + ip + "]/model.litertlm", false).ok);
+        }
+
+        // Non-globally-routable IPv4 special-purpose/private/reserved/documentation/benchmarking ranges MUST be rejected
+        String[] blockedIpv4 = new String[]{
+                "0.0.0.0", "0.10.20.30",
+                "10.0.0.1", "10.255.255.254",
+                "100.64.0.1", "100.127.255.254",
+                "127.0.0.1", "127.0.0.2",
+                "169.254.0.1", "169.254.169.254",
+                "172.16.0.1", "172.31.255.254",
+                "192.0.0.1", "192.0.0.254",
+                "192.0.2.1", "192.0.2.254",
+                "192.88.99.1",
+                "192.168.0.1", "192.168.255.254",
+                "198.18.0.1", "198.19.255.254",
+                "198.51.100.1",
+                "203.0.113.10",
+                "224.0.0.1", "239.255.255.250",
+                "240.0.0.1", "255.255.255.255"
+        };
+        for (String ip : blockedIpv4) {
+            InetAddress addr = InetAddress.getByName(ip);
+            assertTrue("Expected special/non-global IPv4 to be blocked: " + ip, AiProviderSecurity.isBlockedAddress(addr));
+            assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateDownloadUrl("https://" + ip + "/m.litertlm", false).code);
+        }
+
+        // Non-globally-routable IPv6 ranges MUST be rejected
+        String[] blockedIpv6 = new String[]{
+                "::",
+                "::1",
+                "64:ff9b::9765:145",
+                "64:ff9b:1::1",
+                "100::1",
+                "2001::1",
+                "2001:2::1",
+                "2001:3::1",
+                "2001:4:112::1",
+                "2001:10::1",
+                "2001:20::1",
+                "2001:30::1",
+                "2001:db8::1",
+                "2002:7f00:1::1",
+                "2002:0101:0101::1",
+                "3fff::1",
+                "3fff:0fff:ffff::1",
+                "5f00::1",
+                "fc00::1",
+                "fd12:3456:789a::1",
+                "fe80::1",
+                "fec0::1",
+                "ff02::1",
+                "8000::1"
+        };
+        for (String ip : blockedIpv6) {
+            InetAddress addr = InetAddress.getByName(ip);
+            assertTrue("Expected non-global IPv6 to be blocked: " + ip, AiProviderSecurity.isBlockedAddress(addr));
+            assertEquals("PRIVATE_HOST_BLOCKED", AiProviderSecurity.validateDownloadUrl("https://[" + ip + "]/m.litertlm", false).code);
+        }
+
+        // Explicit 16-byte raw IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) checks:
+        // Note: JDK InetAddress.getByAddress unwraps 16-byte ::ffff:a.b.c.d into Inet4Address(a.b.c.d),
+        // while keeping ::/96 as Inet6Address. Both private/special mapped targets and all ::/96 are blocked,
+        // and ALL IPv4-mapped literals (even global IPs like [::ffff:1.1.1.1]) are blocked at literal validation.
+        InetAddress rawMappedPrivate = InetAddress.getByAddress("mapped-priv.test", new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, 127, 0, 0, 1
+        });
+        InetAddress rawMappedBenchmark = InetAddress.getByAddress("mapped-bench.test", new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, (byte) 198, 18, 0, 1
+        });
+        InetAddress rawMappedPublic = InetAddress.getByAddress("mapped-pub.test", new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, 1, 1, 1, 1
+        });
+        InetAddress rawCompatibleLoopback = InetAddress.getByAddress("compat.test", new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1
+        });
+        InetAddress rawCompatiblePublic = InetAddress.getByAddress("compat-pub.test", new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8
+        });
+        assertTrue(AiProviderSecurity.isBlockedAddress(rawMappedPrivate));
+        assertTrue(AiProviderSecurity.isBlockedAddress(rawMappedBenchmark));
+        assertTrue("JDK unwraps ::ffff:1.1.1.1 into Inet4Address(1.1.1.1)",
+                rawMappedPublic instanceof java.net.Inet4Address);
+        assertFalse(AiProviderSecurity.isBlockedAddress(rawMappedPublic));
+        assertTrue(AiProviderSecurity.isBlockedAddress(rawCompatibleLoopback));
+        assertTrue(AiProviderSecurity.isBlockedAddress(rawCompatiblePublic));
+
+        // Obfuscated literal hostnames (IPv4-mapped, zone IDs, octal/integer/hex IPv4) MUST be blocked
+        String[] blockedLiterals = new String[]{
+                "https://[::ffff:127.0.0.1]/model.litertlm",
+                "https://[::ffff:8.8.8.8]/model.litertlm",
+                "https://[0:0:0:0:0:ffff:7f00:1]/model.litertlm",
+                "https://[fe80::1%25eth0]/model.litertlm",
+                "https://0177.0.0.1/model.litertlm",
+                "https://2130706433/model.litertlm",
+                "https://0x7f000001/model.litertlm",
+                "https://localhost./model.litertlm",
+                "https://metadata.internal./model.litertlm"
+        };
+        for (String url : blockedLiterals) {
+            AiProviderSecurity.UrlCheckResult res = AiProviderSecurity.validateDownloadUrl(url, false);
+            assertFalse("Expected literal URL to be rejected: " + url, res.ok);
+        }
+
+        // resolveAndVerifyPublicAddresses accepts pure global IPv4+IPv6 pair and rejects any mixed pair
+        InetAddress cdn4 = InetAddress.getByName("151.101.1.69");
+        InetAddress cdn6 = InetAddress.getByName("2a04:4e42::644");
+        InetAddress[] okAddrs = AiProviderSecurity.resolveAndVerifyPublicAddresses(
+                "cdn.example.com",
+                h -> new InetAddress[]{cdn4, cdn6}
+        );
+        assertEquals(2, okAddrs.length);
+
+        for (String badMixedIp : Arrays.asList("198.18.0.1", "192.0.2.1", "2001:db8::1", "2002:0101:0101::1", "64:ff9b::101:101")) {
+            try {
+                AiProviderSecurity.resolveAndVerifyPublicAddresses(
+                        "mixed.example.com",
+                        h -> new InetAddress[]{cdn4, InetAddress.getByName(badMixedIp)}
+                );
+                fail("Mixed DNS answer with " + badMixedIp + " must throw SecurityException");
+            } catch (SecurityException se) {
+                assertEquals("PRIVATE_HOST_BLOCKED", se.getMessage());
+            }
+        }
     }
 }

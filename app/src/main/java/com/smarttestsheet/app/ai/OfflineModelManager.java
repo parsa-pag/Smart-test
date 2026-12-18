@@ -73,7 +73,7 @@ public final class OfflineModelManager {
     private static final long PROGRESS_EMIT_BYTES = 512L * 1024L;
     private static final long PROGRESS_EMIT_MS = 250L;
     private static final Pattern CONTENT_RANGE_206_PATTERN =
-            Pattern.compile("(?i)^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$");
+            Pattern.compile("(?i)^bytes ([0-9]+)-([0-9]+)/([0-9]+)$");
 
     public interface StatusListener {
         void onStatusChanged(String statusJson);
@@ -86,6 +86,11 @@ public final class OfflineModelManager {
         InputStream getInputStream() throws IOException;
         InputStream getErrorStream();
         void disconnect();
+
+        default List<String> getHeaderFields(String name) {
+            String single = getHeaderField(name);
+            return single != null ? Collections.singletonList(single) : Collections.emptyList();
+        }
 
         default InetAddress getConnectedAddress() {
             return null;
@@ -630,17 +635,17 @@ public final class OfflineModelManager {
                     || status == 307
                     || status == 308
                     || status == HttpURLConnection.HTTP_SEE_OTHER) {
-                String location = conn.getHeaderField("Location");
+                List<String> locations = conn.getHeaderFields("Location");
                 closeQuietly(conn);
                 activeConnection = null;
-                if (location == null || location.trim().isEmpty()) {
-                    throw new DownloadFailureException("REDIRECT_ERROR", "مسیر ریدایرکت سرور دانلود خالی است.");
+                if (locations == null || locations.size() != 1 || locations.get(0) == null || locations.get(0).trim().isEmpty()) {
+                    throw new DownloadFailureException("REDIRECT_ERROR", "مسیر ریدایرکت سرور دانلود نامعتبر یا تکراری است.");
                 }
                 if (redirectCount >= MAX_REDIRECT_HOPS) {
                     throw new DownloadFailureException("TOO_MANY_REDIRECTS", "تعداد تغییر مسیرهای دانلود بیش از حد مجاز است.");
                 }
                 redirectCount++;
-                URL resolved = new URL(new URL(currentUrl), location.trim());
+                URL resolved = new URL(new URL(currentUrl), locations.get(0).trim());
                 currentUrl = resolved.toString();
                 continue;
             }
@@ -656,6 +661,16 @@ public final class OfflineModelManager {
             }
 
             if (status == HttpURLConnection.HTTP_OK) {
+                List<String> unexpectedRanges = conn.getHeaderFields("Content-Range");
+                if (unexpectedRanges != null && !unexpectedRanges.isEmpty()) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    deleteQuietly(partFile);
+                    throw new DownloadFailureException(
+                            "RANGE_MISMATCH",
+                            "پاسخ 200 نباید دارای هدر Content-Range باشد."
+                    );
+                }
                 long contentLen = conn.getContentLengthLong();
                 if (contentLen >= 0L && contentLen != expectedBytes) {
                     closeQuietly(conn);
@@ -674,17 +689,26 @@ public final class OfflineModelManager {
             }
 
             if (status == HttpURLConnection.HTTP_PARTIAL) {
-                if (currentOffset <= 0L) {
+                if (currentOffset <= 0L || currentOffset >= expectedBytes) {
                     closeQuietly(conn);
                     activeConnection = null;
+                    deleteQuietly(partFile);
                     throw new DownloadFailureException(
                             "RANGE_MISMATCH",
-                            "سرور بدون درخواست ادامه دانلود پاسخ جزئی برگرداند."
+                            "سرور بدون درخواست معتبر ادامه دانلود پاسخ جزئی برگرداند."
                     );
                 }
-                String contentRange = conn.getHeaderField("Content-Range");
-                if (contentRange != null && !contentRange.trim().isEmpty()
-                        && !isValidContentRange(contentRange, currentOffset, expectedBytes)) {
+                List<String> contentRanges = conn.getHeaderFields("Content-Range");
+                if (contentRanges == null || contentRanges.size() != 1) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    deleteQuietly(partFile);
+                    throw new DownloadFailureException(
+                            "RANGE_MISMATCH",
+                            "هدر Content-Range در پاسخ 206 وجود ندارد یا تکراری است."
+                    );
+                }
+                if (!isValidContentRange(contentRanges.get(0), currentOffset, expectedBytes)) {
                     closeQuietly(conn);
                     activeConnection = null;
                     deleteQuietly(partFile);
@@ -693,8 +717,9 @@ public final class OfflineModelManager {
                             "بازه پاسخ سرور (Content-Range) با فایل نیمه‌تمام مطابقت ندارد."
                     );
                 }
+                long expectedRemaining = expectedBytes - currentOffset;
                 long contentLen = conn.getContentLengthLong();
-                if (contentLen >= 0L && (contentLen == 0L || currentOffset + contentLen != expectedBytes)) {
+                if (contentLen >= 0L && contentLen != expectedRemaining) {
                     closeQuietly(conn);
                     activeConnection = null;
                     deleteQuietly(partFile);
@@ -733,24 +758,26 @@ public final class OfflineModelManager {
     }
 
     static boolean isValidContentRange(String header, long expectedStart, long expectedTotal) {
-        if (header == null) return false;
+        if (header == null || expectedStart < 0L || expectedTotal <= 0L || expectedStart >= expectedTotal) {
+            return false;
+        }
         Matcher m = CONTENT_RANGE_206_PATTERN.matcher(header.trim());
-        if (!m.matches()) return false;
+        if (!m.matches()) {
+            return false;
+        }
         try {
             long start = Long.parseLong(m.group(1));
             long end = Long.parseLong(m.group(2));
-            if (start != expectedStart || end < start || end >= expectedTotal) {
+            long total = Long.parseLong(m.group(3));
+            if (total != expectedTotal) {
                 return false;
             }
-            String totalStr = m.group(3);
-            if (!"*".equals(totalStr)) {
-                long total = Long.parseLong(totalStr);
-                if (total != expectedTotal) {
-                    return false;
-                }
+            if (start != expectedStart || end < start || end != expectedTotal - 1L) {
+                return false;
             }
-            return true;
-        } catch (NumberFormatException e) {
+            long rangeLength = Math.addExact(end - start, 1L);
+            return rangeLength == (expectedTotal - expectedStart);
+        } catch (NumberFormatException | ArithmeticException e) {
             return false;
         }
     }
@@ -784,7 +811,7 @@ public final class OfflineModelManager {
                 if (pauseRequested.get()) {
                     throw new PauseStopException();
                 }
-                if (writtenTotal + read > expectedBytes) {
+                if (read > expectedBytes - writtenTotal) {
                     deleteQuietly(partFile);
                     throw new DownloadFailureException(
                             "SIZE_MISMATCH",
@@ -1315,11 +1342,18 @@ public final class OfflineModelManager {
                     if (headerCount > MAX_HEADER_COUNT) {
                         throw new IOException("Too many HTTP response headers");
                     }
+                    if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
+                        throw new IOException("Obsolete folded HTTP header rejected");
+                    }
                     int colon = line.indexOf(':');
                     if (colon <= 0) {
-                        continue;
+                        throw new IOException("Malformed HTTP response header");
                     }
-                    String key = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    String rawName = line.substring(0, colon);
+                    if (hasControlOrWhitespace(rawName)) {
+                        throw new IOException("Invalid HTTP header name");
+                    }
+                    String key = rawName.toLowerCase(Locale.ROOT);
                     String val = line.substring(colon + 1).trim();
                     headers.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
                 }
@@ -1391,6 +1425,9 @@ public final class OfflineModelManager {
                     String t = token.trim().toLowerCase(Locale.ROOT);
                     if (t.isEmpty() || "identity".equals(t)) continue;
                     if ("chunked".equals(t)) {
+                        if (chunked) {
+                            throw new IOException("Duplicate chunked Transfer-Encoding");
+                        }
                         chunked = true;
                     } else {
                         throw new IOException("Unsupported Transfer-Encoding: " + t);
@@ -1404,15 +1441,18 @@ public final class OfflineModelManager {
             if (values == null || values.isEmpty()) return -1L;
             long resolved = -1L;
             for (String v : values) {
-                if (v == null || v.trim().isEmpty()) continue;
-                long parsed;
-                try {
-                    parsed = Long.parseLong(v.trim());
-                } catch (NumberFormatException e) {
+                if (v == null) {
+                    throw new IOException("Invalid null Content-Length header");
+                }
+                String trimmed = v.trim();
+                if (!trimmed.matches("^[0-9]+$")) {
                     throw new IOException("Invalid Content-Length header");
                 }
-                if (parsed < 0L) {
-                    throw new IOException("Negative Content-Length header");
+                long parsed;
+                try {
+                    parsed = Long.parseLong(trimmed);
+                } catch (NumberFormatException e) {
+                    throw new IOException("Content-Length overflow", e);
                 }
                 if (resolved != -1L && resolved != parsed) {
                     throw new IOException("Conflicting Content-Length headers");
@@ -1470,6 +1510,14 @@ public final class OfflineModelManager {
                 List<String> vals = response.headers.get(name.toLowerCase(Locale.ROOT));
                 if (vals == null || vals.isEmpty()) return null;
                 return vals.get(vals.size() - 1);
+            }
+
+            @Override
+            public List<String> getHeaderFields(String name) {
+                if (name == null) return Collections.emptyList();
+                List<String> vals = response.headers.get(name.toLowerCase(Locale.ROOT));
+                if (vals == null || vals.isEmpty()) return Collections.emptyList();
+                return Collections.unmodifiableList(vals);
             }
 
             @Override
@@ -1561,11 +1609,14 @@ public final class OfflineModelManager {
                         }
                         int semi = line.indexOf(';');
                         String hex = (semi >= 0 ? line.substring(0, semi) : line).trim();
+                        if (!hex.matches("^[0-9a-fA-F]+$")) {
+                            throw new IOException("Malformed HTTP chunk size: " + hex);
+                        }
                         long size;
                         try {
                             size = Long.parseLong(hex, 16);
                         } catch (NumberFormatException nfe) {
-                            throw new IOException("Malformed HTTP chunk size: " + hex);
+                            throw new IOException("HTTP chunk size overflow: " + hex, nfe);
                         }
                         if (size < 0L) {
                             throw new IOException("Negative HTTP chunk size");
