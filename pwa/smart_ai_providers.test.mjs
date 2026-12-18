@@ -570,16 +570,19 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
   assert.equal(pwaRes.ok, false);
   assert.equal(pwaRes.code, 'UNSUPPORTED_PLATFORM');
   assert.equal(cloudFetchCalled, false);
+  assert.equal(pwaEngine.offline.getStatus().expectedBytes, 613722264);
+  assert.equal(pwaEngine.offline.getStatus().modelLicense, 'Apache-2.0');
 
-  // 2) Android bridge ready + streaming + abort
+  // 2) Android bridge ready + streaming + abort + captured compact Persian educational prompt
   let offState = {
     ok: true,
     supported: true,
     modelId: 'qwen3-0.6b-litertlm',
     modelName: 'Qwen3-0.6B (LiteRT-LM)',
     state: 'idle',
-    expectedBytes: 614236160,
+    expectedBytes: 613722264,
     downloadedBytes: 0,
+    speedBytesPerSec: 0,
     progressPct: 0,
     downloaded: false,
     verified: false,
@@ -590,6 +593,7 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
     isLowMemory: false
   };
   let cancelledReqId = '';
+  let capturedOfflineSpec = null;
   const androidEnv = {
     fetch: async () => { cloudFetchCalled = true; throw new Error('Offline mode must never hit cloud fetch'); },
     AndroidBridge: {
@@ -601,7 +605,7 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
       aiHttpCancel: () => false,
       offlineAiGetStatus: () => JSON.stringify(offState),
       offlineAiStartDownload: () => {
-        offState = { ...offState, state: 'ready', downloaded: true, verified: true, downloadedBytes: 614236160, progressPct: 100 };
+        offState = { ...offState, state: 'ready', downloaded: true, verified: true, downloadedBytes: 613722264, speedBytesPerSec: 0, progressPct: 100 };
         if (androidEnv.__smartAiOfflineDownloadCallback) {
           androidEnv.__smartAiOfflineDownloadCallback(JSON.stringify(offState));
         }
@@ -610,14 +614,15 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
       offlineAiPauseDownload: () => JSON.stringify({ ok: true, ...offState }),
       offlineAiCancelDownload: () => JSON.stringify({ ok: true, ...offState }),
       offlineAiDeleteModel: () => {
-        offState = { ...offState, state: 'idle', downloaded: false, verified: false, downloadedBytes: 0, progressPct: 0 };
+        offState = { ...offState, state: 'idle', downloaded: false, verified: false, downloadedBytes: 0, speedBytesPerSec: 0, progressPct: 0 };
         return JSON.stringify({ ok: true, ...offState });
       },
       offlineAiSetBackend: (b) => {
         offState = { ...offState, backend: b };
         return JSON.stringify({ ok: true, ...offState });
       },
-      offlineAiChatStart: (reqId, _specJson, cbId) => {
+      offlineAiChatStart: (reqId, specJson, cbId) => {
+        capturedOfflineSpec = JSON.parse(specJson);
         setTimeout(() => {
           androidEnv.__smartAiHttpCallback(cbId, JSON.stringify({ type: 'chunk', delta: 'پاسخ ', accumulated: 'پاسخ ' }));
           androidEnv.__smartAiHttpCallback(cbId, JSON.stringify({ type: 'done', ok: true, text: 'پاسخ آفلاین کامل', backendUsed: offState.backend, fallbackNote: '' }));
@@ -670,6 +675,8 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
   assert.equal(chatRes.assistantText, 'پاسخ آفلاین کامل');
   assert.equal(deltas[0], 'پاسخ ');
   assert.equal(cloudFetchCalled, false);
+  assert.ok(capturedOfflineSpec && capturedOfflineSpec.systemPrompt.includes('معلم و مشاور تحصیلی فارسی‌زبان'));
+  assert.ok(capturedOfflineSpec.userPrompt.includes('دانش‌آموز: برنامه فردا چطور باشد؟'));
 
   // Test abort cancels native inference cleanly
   androidEnv.AndroidBridge.offlineAiChatStart = () => '{"ok":true}';

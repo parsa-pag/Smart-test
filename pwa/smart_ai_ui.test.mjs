@@ -615,3 +615,193 @@ test('Phase 4A UI: compact chat chrome & single-row teacher chips, next-week one
   }
 });
 
+test('Phase 4B UI QA: mobile keyboard CSS, offline speed/license card, replace conflict, metadata preservation, and restart dedup', async () => {
+  // 1) Compact CSS keeps composer visible on short soft-keyboard viewports
+  assert.ok(smartAiUi.AI_UI_CSS.includes('min-height:240px'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('@media (max-height: 520px)'));
+  assert.ok(smartAiUi.AI_UI_CSS.includes('.sai-textarea{max-height:76px'));
+
+  let hostTasks = [
+    { id: 'old_sat', title: 'برنامه قبلی شنبه', date: '2026-12-19', from: '09:00', to: '10:00', catId: 1, done: false }
+  ];
+  let seq = 1;
+  const planPayload = {
+    tasks: [
+      { title: 'جمع‌بندی حسابان', date: '2026-12-19', from: '16:00', to: '17:30', catId: 1, actType: 'test', testCount: 25, desc: 'فصل مشتق', repeatWeekly: true },
+      { title: 'مرور حرکت', date: '2026-12-20', from: '18:00', to: '19:00', catId: 2, actType: 'review', desc: 'تست زمان‌دار' }
+    ]
+  };
+  let hasMockKey = false;
+  let env;
+  const androidBridgeMock = {
+    aiStoreStatus: () => '{}',
+    aiDbStatus: () => '{}',
+    aiKeyList: () => '{}',
+    aiKeySet: () => {
+      hasMockKey = true;
+      return JSON.stringify({ ok: true, hasKey: true, hint: '••••cdef' });
+    },
+    aiKeyStatus: () => JSON.stringify({ ok: true, hasKey: hasMockKey, hint: hasMockKey ? '••••cdef' : '' }),
+    aiHttpRequest: (reqId, _specJson, cbId) => {
+      queueMicrotask(() => {
+        env.__smartAiHttpCallback(cbId, JSON.stringify({
+          type: 'done',
+          requestId: reqId,
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            choices: [{ message: { content: '```json\n' + JSON.stringify(planPayload) + '\n```' }, finish_reason: 'stop' }]
+          })
+        }));
+      });
+      return JSON.stringify({ ok: true, started: true });
+    },
+    aiHttpCancel: () => true,
+    offlineAiGetStatus: () => JSON.stringify({
+      ok: true,
+      supported: true,
+      modelId: 'qwen3-0.6b-litertlm',
+      modelName: 'Qwen3-0.6B (LiteRT-LM)',
+      modelLicense: 'Apache-2.0',
+      state: 'downloading',
+      expectedBytes: 613722264,
+      downloadedBytes: 250 * 1024 * 1024,
+      speedBytesPerSec: 3.5 * 1024 * 1024,
+      progressPct: 43,
+      downloaded: false,
+      verified: false,
+      backend: 'cpu',
+      abiSupported: true,
+      hasEnoughSpace: true,
+      totalRamMb: 4096,
+      availRamMb: 2048
+    }),
+    offlineAiChatStart: () => '{"ok":true}',
+    offlineAiChatCancel: () => true
+  };
+  env = {
+    AndroidBridge: androidBridgeMock,
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({
+        choices: [{ message: { content: '```json\n' + JSON.stringify(planPayload) + '\n```' }, finish_reason: 'stop' }]
+      })
+    })
+  };
+  const storage = smartAiCoreMod.createMemoryStorageAdapter();
+  const bindHostFns = (core) => {
+    core.bindHost({
+      readSnapshot: () => ({
+        tasks: hostTasks.map(x => ({ ...x })),
+        exams: [],
+        sessions: [],
+        categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }],
+        todayKey: '2026-12-17',
+        tomorrowKey: '2026-12-18'
+      }),
+      readCategoryIds: () => [1, 2],
+      applyTasks: (items) => {
+        const ids = [];
+        items.forEach((item) => {
+          const id = 'ai_m_' + (seq++);
+          hostTasks.push({ id, ...item });
+          ids.push(id);
+        });
+        return { ok: true, appliedTaskIds: ids, previousSnapshot: [] };
+      },
+      replaceTasksForDates: (dates, items) => {
+        const dateSet = new Set(dates);
+        const removed = hostTasks.filter(t => dateSet.has(t.date));
+        hostTasks = hostTasks.filter(t => !dateSet.has(t.date));
+        const ids = [];
+        items.forEach((item) => {
+          const id = 'ai_r_' + (seq++);
+          hostTasks.push({ id, ...item });
+          ids.push(id);
+        });
+        return { ok: true, appliedTaskIds: ids, previousSnapshot: removed };
+      },
+      restoreTasksSnapshot: (prev, addedIds) => {
+        const aSet = new Set(addedIds || []);
+        hostTasks = hostTasks.filter(t => !aSet.has(t.id));
+        (prev || []).forEach(t => hostTasks.push(t));
+        return { ok: true };
+      }
+    });
+  };
+  const aiCore1 = smartAiCoreMod.createSmartAiCore({ storageAdapter: storage, platform: 'android', env });
+  bindHostFns(aiCore1);
+  const prov1 = smartAiProvidersMod.createProviderEngine({ aiCore: aiCore1, env, sleepFn: async () => {} });
+
+  const prevGlobals = {
+    SMART_AI: globalThis.SMART_AI,
+    SMART_AI_PROVIDERS: globalThis.SMART_AI_PROVIDERS,
+    SMART_AI_INTELLIGENCE: globalThis.SMART_AI_INTELLIGENCE
+  };
+  globalThis.SMART_AI = aiCore1;
+  globalThis.SMART_AI_PROVIDERS = prov1;
+  globalThis.SMART_AI_INTELLIGENCE = smartAiIntelMod;
+
+  try {
+    const ctrl1 = smartAiUi.init({
+      reset: true,
+      getIntelligenceInput: () => ({ today: '2026-12-17', existingTasks: hostTasks.map(x => ({ ...x })), events: [], exams: [], categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }] }),
+      toast: () => {}
+    });
+    await ctrl1.init();
+
+    // 2) Providers view renders downloading speed, required storage ~713 MB, Apache-2.0, and experimental GPU label
+    ctrl1.setSubView('providers');
+    const offHtml = smartAiUi.render();
+    assert.ok(offHtml.includes('مگابایت/ثانیه'));
+    assert.ok(offHtml.includes('Apache-2.0'));
+    assert.ok(offHtml.includes('GPU (آزمایشی'));
+
+    await ctrl1.saveProviderForm({ id: 'openai', preset: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' }, 'sk-test1234567890abcdef');
+    ctrl1.setSubView('chat');
+    const sendRes = await ctrl1.sendMessage('برنامه هفته بعد');
+    assert.equal(sendRes.ok, true);
+    const aMsg = ctrl1.state.messages.find(m => m.role === 'assistant');
+
+    // 3) Confirm 'replace' replaces conflicting 2026-12-19 task and preserves all metadata fields
+    const rep = await ctrl1.applyChatPlanToNextWeek(aMsg.id, 'replace');
+    assert.equal(rep.ok, true);
+    assert.equal(hostTasks.length, 2);
+    assert.equal(hostTasks[0].title, 'جمع‌بندی حسابان');
+    assert.equal(hostTasks[0].actType, 'test');
+    assert.equal(hostTasks[0].testCount, 25);
+    assert.equal(hostTasks[0].desc, 'فصل مشتق');
+    assert.equal(hostTasks[0].repeatWeekly, true);
+
+    // 4) Re-init controller on same persisted storage -> duplicate apply remains blocked!
+    const aiCore2 = smartAiCoreMod.createSmartAiCore({ storageAdapter: storage, platform: 'android', env });
+    bindHostFns(aiCore2);
+    const prov2 = smartAiProvidersMod.createProviderEngine({ aiCore: aiCore2, env, sleepFn: async () => {} });
+    globalThis.SMART_AI = aiCore2;
+    globalThis.SMART_AI_PROVIDERS = prov2;
+    const ctrl2 = smartAiUi.createAiUiController({
+      aiCore: aiCore2,
+      providers: prov2,
+      intelligence: smartAiIntelMod,
+      getIntelligenceInput: () => ({ today: '2026-12-17', existingTasks: hostTasks.map(x => ({ ...x })), events: [], exams: [], categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }] })
+    });
+    await ctrl2.init();
+    const dupAfterRestart = await ctrl2.applyChatPlanToNextWeek(aMsg.id, 'add');
+    assert.equal(dupAfterRestart.ok, false);
+    assert.equal(dupAfterRestart.code, 'ALREADY_APPLIED');
+    assert.equal(hostTasks.length, 2);
+
+    // 5) Undo restores the original pre-replace task
+    const undone = await ctrl2.undoPlanBatch(rep.batchId, true);
+    assert.equal(undone.ok, true);
+    assert.equal(hostTasks.length, 1);
+    assert.equal(hostTasks[0].id, 'old_sat');
+  } finally {
+    globalThis.SMART_AI = prevGlobals.SMART_AI;
+    globalThis.SMART_AI_PROVIDERS = prevGlobals.SMART_AI_PROVIDERS;
+    globalThis.SMART_AI_INTELLIGENCE = prevGlobals.SMART_AI_INTELLIGENCE;
+  }
+});
+

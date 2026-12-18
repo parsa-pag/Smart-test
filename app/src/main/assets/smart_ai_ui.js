@@ -2173,7 +2173,7 @@
 
   /* ==================== SCOPED THEME-AWARE CSS (COMPACT PHASE 4A) ==================== */
   var AI_UI_CSS = [
-    '.sai-shell{display:flex;flex-direction:column;height:calc(100dvh - var(--top-h,60px) - var(--nav-h,64px) - env(safe-area-inset-bottom,0px) - 10px);min-height:430px;max-width:1120px;margin:0 auto;color:var(--text);font-family:var(--font-main);direction:rtl;}',
+    '.sai-shell{display:flex;flex-direction:column;height:calc(100dvh - var(--top-h,60px) - var(--nav-h,64px) - env(safe-area-inset-bottom,0px) - 10px);min-height:240px;max-width:1120px;margin:0 auto;color:var(--text);font-family:var(--font-main);direction:rtl;}',
     '.sai-topbar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0 6px;border-bottom:1px solid var(--border-soft);flex-shrink:0;flex-wrap:wrap;}',
     '.sai-topbar-right,.sai-topbar-left{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}',
     '.sai-title{font-size:14.5px;font-weight:900;display:flex;align-items:center;gap:6px;line-height:1.2;}',
@@ -2282,6 +2282,13 @@
     '  .sai-sidebar.open{transform:translateX(0);}',
     '  .sai-drawer-bg.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:105;}',
     '  .sai-msg{max-width:97%;}',
+    '}',
+    '@media (max-height: 520px){',
+    '  .sai-shell{min-height:180px;}',
+    '  .sai-topbar{padding:2px 0 4px;}',
+    '  .sai-chat-head{padding:4px 8px;}',
+    '  .sai-composer{padding:4px 6px;gap:3px;}',
+    '  .sai-textarea{max-height:76px;padding:6px 8px;}',
     '}'
   ].join('\n');
 
@@ -2681,9 +2688,20 @@
     }
 
     var dlState = String(offSt.state || 'idle');
-    var expectedMb = Math.round((Number(offSt.expectedBytes) || 614236160) / (1024 * 1024));
+    var expectedBytesNum = Number(offSt.expectedBytes) || 613722264;
+    var expectedMb = Math.round(expectedBytesNum / (1024 * 1024));
+    var requiredWithHeadroomMb = Math.round((expectedBytesNum + 128 * 1024 * 1024) / (1024 * 1024));
     var downloadedMb = Math.round((Number(offSt.downloadedBytes) || 0) / (1024 * 1024));
     var pct = Math.max(0, Math.min(100, Number(offSt.progressPct) || 0));
+    var speedBps = Number(offSt.speedBytesPerSec) || 0;
+    var speedLabel = '';
+    if (dlState === 'downloading' && speedBps > 0) {
+      if (speedBps >= 1024 * 1024) {
+        speedLabel = toFa((speedBps / (1024 * 1024)).toFixed(1)) + ' مگابایت/ثانیه';
+      } else {
+        speedLabel = toFa(Math.max(1, Math.round(speedBps / 1024))) + ' کیلوبایت/ثانیه';
+      }
+    }
     var stateBadgeMap = {
       ready: { cls: 'ok', text: 'آماده و تأییدشده ✓' },
       downloading: { cls: 'warn', text: 'در حال دانلود… ' + toFa(pct) + '٪' },
@@ -2697,7 +2715,7 @@
     var progressHtml = (dlState === 'downloading' || dlState === 'paused' || dlState === 'verifying' || (downloadedMb > 0 && dlState !== 'ready'))
       ? '<div class="sai-field">' +
           '<div class="sai-progress"><div class="sai-progress-fill" style="width:' + pct + '%"></div></div>' +
-          '<div class="sai-between sai-muted"><span>' + toFa(downloadedMb) + ' از ' + toFa(expectedMb) + ' مگابایت</span><span>' + toFa(pct) + '٪</span></div>' +
+          '<div class="sai-between sai-muted"><span>' + toFa(downloadedMb) + ' از ' + toFa(expectedMb) + ' مگابایت' + (speedLabel ? ' • ' + escapeHtml(speedLabel) : '') + '</span><span>' + toFa(pct) + '٪</span></div>' +
         '</div>'
       : '';
 
@@ -2711,7 +2729,7 @@
     }
 
     var spaceNote = (offSt.hasEnoughSpace === false && dlState !== 'ready')
-      ? '<div class="sai-banner bad">فضای ذخیره‌سازی داخلی کافی نیست (فضای آزاد: ' + toFa(offSt.freeSpaceMb || 0) + ' مگابایت).</div>'
+      ? '<div class="sai-banner bad">فضای ذخیره‌سازی داخلی کافی نیست (نیاز: ~' + toFa(requiredWithHeadroomMb) + ' مگابایت • فضای آزاد: ' + toFa(offSt.freeSpaceMb || 0) + ' مگابایت).</div>'
       : '';
 
     var errBanner = (dlState === 'error' && offSt.errorMessage)
@@ -2724,7 +2742,7 @@
         '<label class="sai-label" for="saiOfflineBackend">پردازشگر اجرا (Backend)</label>' +
         '<select id="saiOfflineBackend" class="sai-select" data-testid="sai_offline_backend_select">' +
           '<option value="cpu" ' + (backendVal === 'cpu' ? 'selected' : '') + '>CPU (پایدارتر — پیش‌فرض)</option>' +
-          '<option value="gpu" ' + (backendVal === 'gpu' ? 'selected' : '') + '>GPU (در صورت پشتیبانی دستگاه، با بازگشت خودکار به CPU)</option>' +
+          '<option value="gpu" ' + (backendVal === 'gpu' ? 'selected' : '') + '>GPU (آزمایشی — در صورت پشتیبانی دستگاه، با بازگشت خودکار به CPU)</option>' +
         '</select>' +
       '</div>';
 
@@ -2761,7 +2779,7 @@
           '</div>' +
           '<span class="sai-muted" dir="ltr">Qwen3-0.6B (LiteRT-LM)</span>' +
         '</div>' +
-        '<div class="sai-muted">اجرای محلی بدون نیاز به اینترنت و بدون ارسال داده به سرور خارجی (ذخیره در فضای خصوصی اپلیکیشن • ' + toFa(expectedMb) + ' مگابایت).</div>' +
+        '<div class="sai-muted">اجرای محلی بدون نیاز به اینترنت و بدون ارسال داده به سرور خارجی (ذخیره در فضای خصوصی اپلیکیشن • ' + toFa(expectedMb) + ' مگابایت • نیاز به ~' + toFa(requiredWithHeadroomMb) + ' مگابایت فضای آزاد • مجوز ' + escapeHtml(offSt.modelLicense || 'Apache-2.0') + ').</div>' +
         ramNote +
         spaceNote +
         errBanner +
@@ -3187,7 +3205,20 @@
     );
   }
 
+  var streamDomTimer = null;
+  var streamPendingText = '';
+  var lastStreamDomAt = 0;
+
+  function flushStreamingDomTimer() {
+    if (streamDomTimer) {
+      clearTimeout(streamDomTimer);
+      streamDomTimer = null;
+    }
+    streamPendingText = '';
+  }
+
   function paintInPlace() {
+    flushStreamingDomTimer();
     var root = typeof document !== 'undefined' ? document.getElementById('saiRoot') : null;
     if (!root) return;
     var msgScroll = document.getElementById('saiMessages');
@@ -3218,13 +3249,42 @@
     }
   }
 
-  function updateStreamingBubbleInPlace(fullText) {
+  function applyStreamingBubbleDom(fullText) {
     var body = typeof document !== 'undefined' ? document.getElementById('saiStreamingBody') : null;
     var scroll = typeof document !== 'undefined' ? document.getElementById('saiMessages') : null;
     if (!body) return;
     var stick = scroll ? (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140) : false;
     body.innerHTML = renderSafeMarkdown(fullText);
     if (stick && scroll) scroll.scrollTop = scroll.scrollHeight;
+    lastStreamDomAt = Date.now();
+  }
+
+  function updateStreamingBubbleInPlace(fullText) {
+    if (typeof document === 'undefined') return;
+    streamPendingText = String(fullText || '');
+    var elapsed = Date.now() - lastStreamDomAt;
+    if (elapsed >= 40) {
+      if (streamDomTimer) {
+        clearTimeout(streamDomTimer);
+        streamDomTimer = null;
+      }
+      var nextTxt = streamPendingText;
+      streamPendingText = '';
+      applyStreamingBubbleDom(nextTxt);
+      return;
+    }
+    if (!streamDomTimer) {
+      streamDomTimer = setTimeout(function () {
+        streamDomTimer = null;
+        if (!controller || !controller.state || !controller.state.streaming) {
+          streamPendingText = '';
+          return;
+        }
+        var txt = streamPendingText;
+        streamPendingText = '';
+        applyStreamingBubbleDom(txt);
+      }, Math.max(8, 40 - elapsed));
+    }
   }
 
   function updateQuizTimerInPlace(elapsedSec) {
@@ -3538,6 +3598,9 @@
   }
 
   function init(deps) {
+    if (deps && deps.reset === true) {
+      controller = null;
+    }
     hostDeps = Object.assign({}, hostDeps, deps || {});
     ensureStylesInjected();
     if (!controller) {

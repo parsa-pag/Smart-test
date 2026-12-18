@@ -4,12 +4,15 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,8 +21,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -122,10 +127,10 @@ class OfflineLlmRuntime(private val context: Context) {
         }
 
         val mem = getDeviceMemoryStatus()
-        if (mem.isLowMemory || (mem.availRamMb in 1 until 350L)) {
+        if (mem.isLowMemory || (mem.availRamMb in 1 until 350L) || (mem.totalRamMb in 1 until 1500L)) {
             listener.onError(
                 "INSUFFICIENT_RAM",
-                "حافظه رم آزاد دستگاه کافی نیست (${mem.availRamMb} مگابایت آزاد). لطفاً چند برنامه پس‌زمینه را ببندید."
+                "حافظه رم آزاد دستگاه برای اجرای مدل کافی نیست (${mem.availRamMb} مگابایت آزاد). لطفاً چند برنامه پس‌زمینه را ببندید."
             )
             return
         }
@@ -155,16 +160,20 @@ class OfflineLlmRuntime(private val context: Context) {
                 }
 
                 val boundedSystem = clampText(systemPrompt, 1200)
-                val boundedUser = clampText(userPrompt, maxPromptChars.coerceIn(256, 3200))
+                val boundedUser = clampText(userPrompt, maxPromptChars.coerceIn(256, 3000))
 
+                val sampler = SamplerConfig(topK = 20, topP = 0.9, temperature = 0.55)
+                val noThinking = ThinkingConfig(enableThinking = false)
                 val convConfig = if (boundedSystem.isNotEmpty()) {
                     ConversationConfig(
                         systemInstruction = Contents.of(boundedSystem),
-                        samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = 0.65)
+                        samplerConfig = sampler,
+                        thinkingConfig = noThinking
                     )
                 } else {
                     ConversationConfig(
-                        samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = 0.65)
+                        samplerConfig = sampler,
+                        thinkingConfig = noThinking
                     )
                 }
 
@@ -191,7 +200,7 @@ class OfflineLlmRuntime(private val context: Context) {
                                     }
                                     throw CancellationException("User cancelled")
                                 }
-                                val piece = message.toString()
+                                val piece = extractTextFromMessage(message)
                                 if (piece.isNotEmpty()) {
                                     accumulated.append(piece)
                                     listener.onChunk(piece, accumulated.toString())
@@ -264,8 +273,31 @@ class OfflineLlmRuntime(private val context: Context) {
     fun unloadEngine() {
         cancelRequested.set(true)
         cancelActiveInternal()
-        executor.execute {
+        if (!executor.isShutdown) {
+            executor.execute {
+                closeEngineInternal()
+            }
+        }
+    }
+
+    fun unloadEngineBlocking(timeoutMs: Long = 2500L) {
+        cancelRequested.set(true)
+        cancelActiveInternal()
+        if (executor.isShutdown) {
             closeEngineInternal()
+            return
+        }
+        val latch = CountDownLatch(1)
+        try {
+            executor.execute {
+                try {
+                    closeEngineInternal()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await(timeoutMs.coerceIn(200L, 10_000L), TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
         }
     }
 
@@ -297,12 +329,15 @@ class OfflineLlmRuntime(private val context: Context) {
 
         var usedBackend = requestedBackend
         var fallbackNote = ""
+        val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val cpuBackend = Backend.CPU(threadCount = cpuThreads)
         val created: Engine = if (requestedBackend == "gpu") {
             try {
                 val gpuEngine = Engine(
                     EngineConfig(
                         modelPath = targetPath,
                         backend = Backend.GPU(),
+                        maxNumTokens = 2048,
                         cacheDir = cacheDir.absolutePath
                     )
                 )
@@ -314,7 +349,8 @@ class OfflineLlmRuntime(private val context: Context) {
                 val cpuEngine = Engine(
                     EngineConfig(
                         modelPath = targetPath,
-                        backend = Backend.CPU(),
+                        backend = cpuBackend,
+                        maxNumTokens = 2048,
                         cacheDir = cacheDir.absolutePath
                     )
                 )
@@ -325,7 +361,8 @@ class OfflineLlmRuntime(private val context: Context) {
             val cpuEngine = Engine(
                 EngineConfig(
                     modelPath = targetPath,
-                    backend = Backend.CPU(),
+                    backend = cpuBackend,
+                    maxNumTokens = 2048,
                     cacheDir = cacheDir.absolutePath
                 )
             )
@@ -362,6 +399,18 @@ class OfflineLlmRuntime(private val context: Context) {
             } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun extractTextFromMessage(message: Message): String {
+        val parts = message.contents.contents
+        if (parts.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (part in parts) {
+            if (part is Content.Text) {
+                sb.append(part.text)
+            }
+        }
+        return if (sb.isNotEmpty()) sb.toString() else message.toString()
     }
 
     private fun clampText(text: String, maxChars: Int): String {

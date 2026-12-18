@@ -41,9 +41,11 @@ public final class OfflineModelManager {
     public static final String MODEL_ID = "qwen3-0.6b-litertlm";
     public static final String MODEL_NAME = "Qwen3-0.6B (LiteRT-LM)";
     public static final String MODEL_URL = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm";
-    public static final long EXPECTED_BYTES = 614236160L;
-    public static final String EXPECTED_SHA256 = "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4";
+    public static final String MODEL_LICENSE = "Apache-2.0";
+    public static final long EXPECTED_BYTES = 613722264L;
+    public static final String EXPECTED_SHA256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108";
     public static final long REQUIRED_FREE_HEADROOM_BYTES = 128L * 1024L * 1024L;
+    public static final long MIN_TOTAL_RAM_MB = 1500L;
     public static final int MAX_REDIRECT_HOPS = 8;
 
     private static final long PROGRESS_EMIT_BYTES = 512L * 1024L;
@@ -94,6 +96,7 @@ public final class OfflineModelManager {
 
     private String state = "idle";
     private long downloadedBytes = 0L;
+    private long speedBytesPerSec = 0L;
     private boolean verified = false;
     private String backend = "cpu";
     private String errorMessage = "";
@@ -193,9 +196,11 @@ public final class OfflineModelManager {
                 obj.put("supported", true);
                 obj.put("modelId", MODEL_ID);
                 obj.put("modelName", MODEL_NAME);
+                obj.put("modelLicense", MODEL_LICENSE);
                 obj.put("state", state);
                 obj.put("expectedBytes", expectedBytes);
                 obj.put("downloadedBytes", downloadedBytes);
+                obj.put("speedBytesPerSec", "downloading".equals(state) ? speedBytesPerSec : 0L);
                 obj.put("progressPct", pct);
                 obj.put("downloaded", isReadyLocked());
                 obj.put("verified", verified);
@@ -236,11 +241,34 @@ public final class OfflineModelManager {
                 return buildActionResponse(true, "", "", runtime);
             }
 
+            if (runtime != null) {
+                if (!runtime.isAbiSupported()) {
+                    state = "error";
+                    errorCode = "UNSUPPORTED_ABI";
+                    errorMessage = "پردازنده این دستگاه ۶۴ بیتی (arm64-v8a / x86_64) نیست و اجرای مدل آفلاین را پشتیبانی نمی‌کند.";
+                    speedBytesPerSec = 0L;
+                    persistStateLocked();
+                    emitStatus(runtime);
+                    return buildActionResponse(false, errorCode, errorMessage, runtime);
+                }
+                OfflineLlmRuntime.DeviceMemoryStatus mem = runtime.getDeviceMemoryStatus();
+                if (mem.getTotalRamMb() > 0L && mem.getTotalRamMb() < MIN_TOTAL_RAM_MB) {
+                    state = "error";
+                    errorCode = "INSUFFICIENT_RAM";
+                    errorMessage = "رم کل این دستگاه (" + mem.getTotalRamMb() + " مگابایت) برای اجرای ایمن مدل آفلاین کافی نیست (حداقل ۱.۵ گیگابایت لازم است).";
+                    speedBytesPerSec = 0L;
+                    persistStateLocked();
+                    emitStatus(runtime);
+                    return buildActionResponse(false, errorCode, errorMessage, runtime);
+                }
+            }
+
             AiProviderSecurity.UrlCheckResult urlCheck = AiProviderSecurity.validateDownloadUrl(downloadUrl, false);
             if (!urlCheck.ok) {
                 state = "error";
                 errorCode = urlCheck.code;
                 errorMessage = urlCheck.message;
+                speedBytesPerSec = 0L;
                 persistStateLocked();
                 emitStatus(runtime);
                 return buildActionResponse(false, urlCheck.code, urlCheck.message, runtime);
@@ -260,6 +288,7 @@ public final class OfflineModelManager {
                 errorCode = "INSUFFICIENT_STORAGE";
                 errorMessage = "فضای ذخیره‌سازی کافی نیست (نیاز: " + needMb + " مگابایت، آزاد: " + availMb + " مگابایت).";
                 downloadedBytes = existingPartBytes;
+                speedBytesPerSec = 0L;
                 persistStateLocked();
                 emitStatus(runtime);
                 return buildActionResponse(false, errorCode, errorMessage, runtime);
@@ -270,6 +299,7 @@ public final class OfflineModelManager {
             downloadWorkerActive = true;
             state = "downloading";
             downloadedBytes = existingPartBytes;
+            speedBytesPerSec = 0L;
             errorCode = "";
             errorMessage = "";
             verified = false;
@@ -287,6 +317,7 @@ public final class OfflineModelManager {
                 pauseRequested.set(true);
                 closeActiveConnection();
                 state = "paused";
+                speedBytesPerSec = 0L;
                 if (partFile.exists()) {
                     downloadedBytes = partFile.length();
                 }
@@ -305,6 +336,7 @@ public final class OfflineModelManager {
             pauseRequested.set(false);
             closeActiveConnection();
             deleteQuietly(partFile);
+            speedBytesPerSec = 0L;
             if (!isReadyLocked()) {
                 deleteQuietly(modelFile);
                 state = "idle";
@@ -324,9 +356,10 @@ public final class OfflineModelManager {
             cancelRequested.set(true);
             pauseRequested.set(false);
             closeActiveConnection();
+            speedBytesPerSec = 0L;
         }
         if (runtime != null) {
-            runtime.unloadEngine();
+            runtime.unloadEngineBlocking(2500L);
         }
         synchronized (stateLock) {
             deleteQuietly(partFile);
@@ -335,6 +368,7 @@ public final class OfflineModelManager {
             ensureDirectories();
             state = "idle";
             downloadedBytes = 0L;
+            speedBytesPerSec = 0L;
             verified = false;
             errorCode = "";
             errorMessage = "";
@@ -534,6 +568,8 @@ public final class OfflineModelManager {
         byte[] buffer = new byte[64 * 1024];
         long lastEmitBytes = writtenTotal;
         long lastEmitTime = System.currentTimeMillis();
+        long streamStartTime = lastEmitTime;
+        long streamStartBytes = writtenTotal;
 
         try (InputStream rawIn = conn.getInputStream();
              BufferedInputStream in = new BufferedInputStream(rawIn, buffer.length);
@@ -561,9 +597,16 @@ public final class OfflineModelManager {
                 writtenTotal += read;
 
                 long now = System.currentTimeMillis();
-                if (writtenTotal - lastEmitBytes >= PROGRESS_EMIT_BYTES || now - lastEmitTime >= PROGRESS_EMIT_MS) {
+                long dt = now - lastEmitTime;
+                if (writtenTotal - lastEmitBytes >= PROGRESS_EMIT_BYTES || dt >= PROGRESS_EMIT_MS) {
+                    long windowBytes = writtenTotal - lastEmitBytes;
+                    long totalDt = Math.max(1L, now - streamStartTime);
+                    long instSpeed = dt >= 20L
+                            ? (windowBytes * 1000L) / dt
+                            : ((writtenTotal - streamStartBytes) * 1000L) / totalDt;
                     synchronized (stateLock) {
                         downloadedBytes = writtenTotal;
+                        speedBytesPerSec = Math.max(0L, instSpeed);
                         state = "downloading";
                         persistStateLocked();
                     }
@@ -577,6 +620,7 @@ public final class OfflineModelManager {
 
         synchronized (stateLock) {
             downloadedBytes = writtenTotal;
+            speedBytesPerSec = 0L;
             persistStateLocked();
         }
     }
@@ -584,6 +628,7 @@ public final class OfflineModelManager {
     private void verifyAndPromotePartFile(OfflineLlmRuntime runtime) throws DownloadFailureException {
         synchronized (stateLock) {
             state = "verifying";
+            speedBytesPerSec = 0L;
             downloadedBytes = partFile.exists() ? partFile.length() : 0L;
             persistStateLocked();
         }

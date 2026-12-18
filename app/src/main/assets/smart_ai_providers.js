@@ -131,7 +131,9 @@
   var OFFLINE_UNSUPPORTED_MSG = 'در این نسخه پشتیبانی نمی‌شود';
   var OFFLINE_MODEL_ID = 'qwen3-0.6b-litertlm';
   var OFFLINE_MODEL_NAME = 'Qwen3-0.6B (LiteRT-LM)';
-  var OFFLINE_MODEL_BYTES = 614236160;
+  var OFFLINE_MODEL_BYTES = 613722264;
+  var OFFLINE_MODEL_LICENSE = 'Apache-2.0';
+  var OFFLINE_MODEL_REPO = 'litert-community/Qwen3-0.6B';
 
   var RETRYABLE_CODES = {
     RATE_LIMIT: true,
@@ -555,9 +557,12 @@
           platform: platform,
           modelId: OFFLINE_MODEL_ID,
           modelName: OFFLINE_MODEL_NAME,
+          modelLicense: OFFLINE_MODEL_LICENSE,
+          modelRepo: OFFLINE_MODEL_REPO,
           expectedBytes: OFFLINE_MODEL_BYTES,
           state: 'unsupported',
           downloadedBytes: 0,
+          speedBytesPerSec: 0,
           progressPct: 0,
           downloaded: false,
           verified: false,
@@ -574,7 +579,10 @@
           platform: 'android',
           modelId: OFFLINE_MODEL_ID,
           modelName: OFFLINE_MODEL_NAME,
+          modelLicense: OFFLINE_MODEL_LICENSE,
+          modelRepo: OFFLINE_MODEL_REPO,
           expectedBytes: OFFLINE_MODEL_BYTES,
+          speedBytesPerSec: 0,
           state: 'error',
           downloaded: false,
           verified: false,
@@ -582,7 +590,12 @@
           errorMessage: 'خطا در خواندن وضعیت مدل آفلاین.'
         };
       }
-      return Object.assign({ platform: 'android' }, parsed);
+      return Object.assign({
+        platform: 'android',
+        modelLicense: OFFLINE_MODEL_LICENSE,
+        modelRepo: OFFLINE_MODEL_REPO,
+        speedBytesPerSec: 0
+      }, parsed);
     }
 
     var offlineActions = {
@@ -1547,13 +1560,21 @@
           sysParts.push(String(m.content).trim());
         } else {
           var prefix = m.role === 'assistant' ? 'دستیار: ' : 'دانش‌آموز: ';
-          turns.push(prefix + String(m.content).trim());
+          var turnTxt = String(m.content).trim();
+          if (turnTxt.length > 900 && i < finalMessages.length - 1) {
+            turnTxt = turnTxt.slice(0, 900) + '…';
+          }
+          turns.push(prefix + turnTxt);
         }
       }
-      var systemText = sysParts.join('\n').slice(0, 1200);
+      var compactPreamble = 'تو معلم و مشاور تحصیلی فارسی‌زبان هستی. مستقیم، دقیق و مختصر به فارسی روان پاسخ بده؛ در توضیح مفاهیم گام‌به‌گام بگو، اگر برای تحلیل یا برنامه‌ریزی داده کافی نداری صریح اعلام کن و اگر JSON خواسته شده فقط JSON معتبر بده.';
+      var combinedSys = sysParts.length
+        ? (compactPreamble + '\n' + sysParts.join('\n'))
+        : compactPreamble;
+      var systemText = combinedSys.slice(0, 1200);
       var recentTurns = turns.slice(-4).join('\n');
-      if (recentTurns.length > 2800) {
-        recentTurns = recentTurns.slice(-2800);
+      if (recentTurns.length > 2600) {
+        recentTurns = recentTurns.slice(-2600);
       }
       return {
         systemPrompt: systemText,

@@ -575,42 +575,26 @@ public final class GitHubCommunitySync {
         return Math.min(maxSec, Math.max(0L, Math.round(totalMs / 1000.0)));
     }
 
-    private static long computeFocusDayElapsedSec(JSONObject focus, long nowMs, String targetDayKey, long maxSec) {
+    static String resolveFocusStudyDateKey(JSONObject focus) {
+        if (focus == null) return "";
+        String explicit = focus.optString("studyDateKey", "").trim();
+        if (explicit.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return explicit;
+        }
+        long originMs = focus.optLong("originStartedAt", 0L);
+        if (originMs <= 0L) {
+            originMs = focus.optLong("startedAt", 0L);
+        }
+        if (originMs <= 0L) return "";
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(originMs));
+    }
+
+    static long computeFocusDayElapsedSec(JSONObject focus, long nowMs, String targetDayKey, long maxSec) {
         if (focus == null || targetDayKey == null || targetDayKey.isEmpty()) return 0L;
         if (!"work".equals(focus.optString("phase", ""))) return 0L;
-        boolean isPaused = focus.optBoolean("isPaused", false);
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-        double dayMs = 0.0;
-        JSONArray segs = focus.optJSONArray("segments");
-        if (segs != null && segs.length() > 0) {
-            for (int i = 0; i < segs.length(); i++) {
-                JSONObject seg = segs.optJSONObject(i);
-                if (seg == null) continue;
-                long st = seg.optLong("startTs", 0L);
-                long et = seg.optLong("endTs", 0L);
-                if (st <= 0L) continue;
-                long effEnd = et > 0L ? Math.max(st, et) : (isPaused ? st : Math.max(st, nowMs));
-                if (effEnd <= st) continue;
-                long cur = st;
-                while (cur < effEnd) {
-                    cal.setTimeInMillis(cur);
-                    String dk = fmt.format(cal.getTime());
-                    cal.set(java.util.Calendar.HOUR_OF_DAY, 23);
-                    cal.set(java.util.Calendar.MINUTE, 59);
-                    cal.set(java.util.Calendar.SECOND, 59);
-                    cal.set(java.util.Calendar.MILLISECOND, 999);
-                    long dayEnd = cal.getTimeInMillis() + 1L;
-                    long chunkEnd = Math.min(effEnd, dayEnd);
-                    if (targetDayKey.equals(dk)) {
-                        dayMs += Math.max(0L, chunkEnd - cur);
-                    }
-                    cur = chunkEnd > cur ? chunkEnd : effEnd;
-                }
-            }
-            return Math.min(maxSec, Math.max(0L, Math.round(dayMs / 1000.0)));
-        }
-        return computeFocusElapsedSec(focus, nowMs, maxSec);
+        String studyDateKey = resolveFocusStudyDateKey(focus);
+        if (studyDateKey.isEmpty()) return 0L;
+        return targetDayKey.equals(studyDateKey) ? computeFocusElapsedSec(focus, nowMs, maxSec) : 0L;
     }
 
     private static String normalizeTaskIdString(JSONObject obj, String key) {

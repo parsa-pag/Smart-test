@@ -56,6 +56,7 @@ function createAppHarness(initialStorage = {}, options = {}) {
       normalizeFocusState, normalizeLoadedDB, loadDB, readRawKV, saveDB, flushDB,
       startFocusSession, toggleFocusPause, stopFocusSession, startBreakSession, finishBreakSession,
       calcGamification, calcStreak, getKonkurCountdownInfo, calendarDaysBetween,
+      THEMES, THEME_ENGINE, applyTheme,
       renderTodayTab, renderPlanTab, renderStatsTab, renderSettingsView, buildWeeklyReportPaperHtml,
       openModal, closeModal, renderAll,
       replaceDB: (nextDb) => { DB = nextDb; },
@@ -125,7 +126,14 @@ function createAppHarness(initialStorage = {}, options = {}) {
       dataset: {},
       appendChild() {}
     },
-    documentElement: { style: { setProperty() {}, removeProperty() {} }, dataset: {}, lang: 'fa', dir: 'rtl' },
+    documentElement: {
+      style: {
+        _vars: {},
+        setProperty(k, v) { this._vars[k] = String(v); },
+        removeProperty(k) { delete this._vars[k]; }
+      },
+      dataset: {}, lang: 'fa', dir: 'rtl'
+    },
     visibilityState: 'visible',
     hidden: false,
     getElementById(id) { return els.get(id) || null; },
@@ -1824,4 +1832,43 @@ test('57. Konkur countdown computes exact integer calendar days across DST, rend
   h.api.APP.setSetting('examDate', '');
   assert.equal(h.api.getKonkurCountdownInfo().set, false);
   assert.ok(!h.api.renderTodayTab().includes('data-testid="konkur_countdown_badge"'));
+});
+
+test('58. Konkur countdown handles leap years, month boundaries, Persian digits/ZWNJ, and all 41 theme CSS definitions', () => {
+  const clock = createClockHarness(new Date(2024, 1, 28, 23, 50, 0, 0).getTime());
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+
+  // Leap year Feb 28 -> Mar 1 is exact 2 calendar days (includes Feb 29)
+  assert.equal(h.api.calendarDaysBetween('2024-02-28', '2024-03-01'), 2);
+  // Non-leap year Feb 28 -> Mar 1 is exact 1 calendar day
+  assert.equal(h.api.calendarDaysBetween('2026-02-28', '2026-03-01'), 1);
+
+  // Persian digits + ZWNJ + slash separators normalize cleanly across year boundary
+  db.settings.examDate = '۲۰۲۷/\u200C01/02';
+  const yrInfo = h.api.getKonkurCountdownInfo('2026-12-30');
+  assert.equal(yrInfo.set, true);
+  assert.equal(yrInfo.examDate, '2027-01-02');
+  assert.equal(yrInfo.daysLeft, 3);
+
+  // Verify all 41+ themes apply cleanly and define CSS tokens used by Konkur pill & AI UI
+  const themeIds = Object.keys(h.api.THEMES || {});
+  assert.ok(themeIds.length >= 41, `Expected at least 41 themes in THEME_REGISTRY, found ${themeIds.length}`);
+  const fullThemeCss = h.api.THEME_ENGINE.buildCSS();
+  for (const tid of themeIds) {
+    const spec = h.api.applyTheme(tid, { skipSave: true, skipStamp: true });
+    const vars = (spec && spec.vars) || {};
+    const clsKey = tid.replace(/[^a-zA-Z0-9_-]/g, '-');
+    assert.ok(h.doc.body.className.includes(`theme-${clsKey}`), `Body class missing theme-${clsKey}`);
+    assert.ok(fullThemeCss.includes(`body.theme-${clsKey}{`), `buildCSS missing rule for ${tid}`);
+    assert.ok(vars['--accent'], `Theme ${tid} must define --accent`);
+    assert.ok(vars['--accent-soft'], `Theme ${tid} must define --accent-soft`);
+    assert.ok(vars['--text'], `Theme ${tid} must define --text`);
+    assert.ok(vars['--ok-soft'] && vars['--ok-text'], `Theme ${tid} must define --ok-* tokens`);
+    assert.ok(vars['--warn-soft'] && vars['--warn-text'], `Theme ${tid} must define --warn-* tokens`);
+    assert.ok(vars['--surface'] && vars['--surface-2'], `Theme ${tid} must define --surface tokens`);
+  }
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'app/src/main/assets/index.html'), 'utf8');
+  const styleBlock = indexHtml.slice(indexHtml.indexOf('<style>'), indexHtml.indexOf('</style>'));
+  assert.ok(styleBlock.includes('.konkur-pill{') || styleBlock.includes('.konkur-pill {'));
 });

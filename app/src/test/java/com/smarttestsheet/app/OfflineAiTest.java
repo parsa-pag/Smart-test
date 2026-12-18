@@ -368,4 +368,79 @@ public class OfflineAiTest {
                     low.endsWith(".litertlm") || low.endsWith(".tflite") || low.endsWith(".task"));
         }
     }
+
+    @Test
+    public void phase4b_verifiedHuggingFaceMetadataSpeedReportingAndOvernightJavaSync() throws Exception {
+        // 1) Exact verified Hugging Face Qwen3-0.6B.litertlm metadata
+        assertEquals(613722264L, OfflineModelManager.EXPECTED_BYTES);
+        assertEquals("c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108", OfflineModelManager.EXPECTED_SHA256);
+        assertEquals("Apache-2.0", OfflineModelManager.MODEL_LICENSE);
+        assertEquals(1500L, OfflineModelManager.MIN_TOTAL_RAM_MB);
+
+        // 2) Live download emits speedBytesPerSec and resets to 0 on completion
+        byte[] chunk = new byte[128 * 1024];
+        Arrays.fill(chunk, (byte) 0x41);
+        String chunkHash = sha256Hex(chunk);
+        List<Long> observedSpeeds = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch doneLatch = new CountDownLatch(1);
+        OfflineModelManager spdMgr = new OfflineModelManager(
+                new File(tempBaseDir, "spd"),
+                OfflineModelManager.MODEL_URL,
+                chunk.length,
+                chunkHash,
+                64L,
+                false,
+                (u, r) -> mockResponse(200, null, chunk),
+                dir -> 1024L * 1024L * 1024L,
+                Executors.newSingleThreadExecutor()
+        );
+        spdMgr.setStatusListener(s -> {
+            try {
+                JSONObject o = new JSONObject(s);
+                if ("downloading".equals(o.optString("state")) && o.has("speedBytesPerSec")) {
+                    observedSpeeds.add(o.optLong("speedBytesPerSec", 0L));
+                } else if ("ready".equals(o.optString("state"))) {
+                    doneLatch.countDown();
+                }
+            } catch (Exception ignored) {}
+        });
+        assertTrue(new JSONObject(spdMgr.startDownload(null)).getBoolean("ok"));
+        assertTrue(doneLatch.await(5, TimeUnit.SECONDS));
+        assertFalse("Expected speedBytesPerSec updates while downloading", observedSpeeds.isEmpty());
+        assertEquals(0L, new JSONObject(spdMgr.getStatusJsonString()).optLong("speedBytesPerSec", -1L));
+        spdMgr.shutdown();
+
+        // 3) Android Java background sync attributes 100% of overnight focus session to start day without midnight splitting
+        Class<?> syncClass = Class.forName("com.smarttestsheet.app.GitHubCommunitySync");
+        Method resolveDate = syncClass.getDeclaredMethod("resolveFocusStudyDateKey", JSONObject.class);
+        resolveDate.setAccessible(true);
+        Method dayElapsed = syncClass.getDeclaredMethod("computeFocusDayElapsedSec", JSONObject.class, long.class, String.class, long.class);
+        dayElapsed.setAccessible(true);
+
+        long startMs = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .parse("2026-12-17 23:45:00").getTime();
+        long pauseMs = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .parse("2026-12-18 00:05:00").getTime(); // 20m active before pause
+        long resumeMs = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .parse("2026-12-18 00:15:00").getTime();
+        long checkMs = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .parse("2026-12-18 00:40:00").getTime(); // +25m = 45m total active
+
+        org.json.JSONArray segs = new org.json.JSONArray();
+        segs.put(new JSONObject().put("startTs", startMs).put("endTs", pauseMs));
+        segs.put(new JSONObject().put("startTs", resumeMs).put("endTs", 0L));
+        JSONObject overnightFocus = new JSONObject()
+                .put("phase", "work")
+                .put("isPaused", false)
+                .put("originStartedAt", startMs)
+                .put("startedAt", startMs)
+                .put("studyDateKey", "2026-12-17")
+                .put("segments", segs);
+
+        assertEquals("2026-12-17", resolveDate.invoke(null, overnightFocus));
+        long day1Sec = (Long) dayElapsed.invoke(null, overnightFocus, checkMs, "2026-12-17", 7L * 86400L);
+        long day2Sec = (Long) dayElapsed.invoke(null, overnightFocus, checkMs, "2026-12-18", 7L * 86400L);
+        assertEquals(45L * 60L, day1Sec);
+        assertEquals(0L, day2Sec);
+    }
 }
