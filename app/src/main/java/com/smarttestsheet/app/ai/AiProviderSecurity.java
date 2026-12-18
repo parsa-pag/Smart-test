@@ -72,7 +72,7 @@ public final class AiProviderSecurity {
         return cleanHost;
     }
 
-    static InetAddress resolveAndVerifyPublicAddress(String host, DnsResolver resolver) throws Exception {
+    public static InetAddress[] resolveAndVerifyPublicAddresses(String host, DnsResolver resolver) throws Exception {
         String cleanHost = normalizeHost(host);
         if (isBlockedHostLiteral(cleanHost)) {
             throw new SecurityException("PRIVATE_HOST_BLOCKED");
@@ -87,7 +87,11 @@ public final class AiProviderSecurity {
                 throw new SecurityException("PRIVATE_HOST_BLOCKED");
             }
         }
-        return addrs[0];
+        return addrs;
+    }
+
+    static InetAddress resolveAndVerifyPublicAddress(String host, DnsResolver resolver) throws Exception {
+        return resolveAndVerifyPublicAddresses(host, resolver)[0];
     }
 
     public static UrlCheckResult validateEndpointUrl(String rawBaseUrl, String rawPath, boolean resolveDns) {
@@ -264,6 +268,17 @@ public final class AiProviderSecurity {
                 || hostLower.startsWith("fd")
                 || hostLower.startsWith("ff")) {
             return true;
+        }
+        if (hostLower.contains(":")) {
+            try {
+                // Any string containing ':' is an IPv6 literal (never triggers DNS resolution)
+                InetAddress parsedIpv6 = InetAddress.getByName(hostLower);
+                if (isBlockedAddress(parsedIpv6)) {
+                    return true;
+                }
+            } catch (Exception e) {
+                return true;
+            }
         }
         return false;
     }

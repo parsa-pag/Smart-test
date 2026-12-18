@@ -15,13 +15,21 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,7 +41,24 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SNIMatcher;
+import javax.net.ssl.SNIServerName;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.StandardConstants;
+import javax.net.ssl.TrustManagerFactory;
 
 import static org.junit.Assert.*;
 
@@ -442,5 +467,700 @@ public class OfflineAiTest {
         long day2Sec = (Long) dayElapsed.invoke(null, overnightFocus, checkMs, "2026-12-18", 7L * 86400L);
         assertEquals(45L * 60L, day1Sec);
         assertEquals(0L, day2Sec);
+    }
+
+    private static KeyStore createTestPkcs12Keystore(File targetFile, String dnsHost) throws Exception {
+        if (targetFile.exists()) {
+            targetFile.delete();
+        }
+        String keytoolPath = System.getProperty("java.home") + File.separator + "bin" + File.separator + "keytool";
+        if (!new File(keytoolPath).exists()) {
+            keytoolPath = "keytool";
+        }
+        Process proc = new ProcessBuilder(
+                keytoolPath,
+                "-genkeypair",
+                "-alias", "testcert",
+                "-keyalg", "RSA",
+                "-keysize", "2048",
+                "-validity", "30",
+                "-storetype", "PKCS12",
+                "-keystore", targetFile.getAbsolutePath(),
+                "-storepass", "changeit",
+                "-keypass", "changeit",
+                "-dname", "CN=" + dnsHost + ", O=Test, C=US",
+                "-ext", "SAN=dns:" + dnsHost
+        ).redirectErrorStream(true).start();
+        String out = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int exit = proc.waitFor();
+        assertEquals("keytool failed: " + out, 0, exit);
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        try (FileInputStream fis = new FileInputStream(targetFile)) {
+            ks.load(fis, "changeit".toCharArray());
+        }
+        return ks;
+    }
+
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    private static void withJdkTlsProvider(ThrowingRunnable block) throws Exception {
+        java.security.Provider conscrypt = java.security.Security.getProvider("Conscrypt");
+        int origPos = -1;
+        if (conscrypt != null) {
+            java.security.Provider[] all = java.security.Security.getProviders();
+            for (int i = 0; i < all.length; i++) {
+                if (all[i] == conscrypt) {
+                    origPos = i + 1;
+                    break;
+                }
+            }
+            java.security.Security.removeProvider("Conscrypt");
+        }
+        try {
+            block.run();
+        } finally {
+            if (conscrypt != null && origPos > 0) {
+                java.security.Security.insertProviderAt(conscrypt, origPos);
+            }
+        }
+    }
+
+    private static SSLContext createSslContextFromKeystore(KeyStore serverKeyStore, KeyStore clientTrustStore) throws Exception {
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        if (serverKeyStore != null) {
+            kmf.init(serverKeyStore, "changeit".toCharArray());
+        }
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(clientTrustStore);
+        SSLContext ctx = java.security.Security.getProvider("SunJSSE") != null
+                ? SSLContext.getInstance("TLS", "SunJSSE")
+                : SSLContext.getInstance("TLS");
+        ctx.init(serverKeyStore != null ? kmf.getKeyManagers() : null, clientTrustStore != null ? tmf.getTrustManagers() : null, null);
+        return ctx;
+    }
+
+    @Test
+    public void phase4c_defaultFactoryPinsActualConnectedSocketIpPreservesSniAndEnforcesTlsVerification() throws Exception {
+        withJdkTlsProvider(() -> runDefaultFactoryPinnedSocketTest());
+    }
+
+    private void runDefaultFactoryPinnedSocketTest() throws Exception {
+        KeyStore validKs = createTestPkcs12Keystore(new File(tempBaseDir, "valid.p12"), "cdn-test.example.com");
+        KeyStore wrongKs = createTestPkcs12Keystore(new File(tempBaseDir, "wrong.p12"), "wrong-host.example.com");
+
+        SSLContext serverCtx = createSslContextFromKeystore(validKs, null);
+        SSLContext clientTrustedCtx = createSslContextFromKeystore(null, validKs);
+        SSLContext wrongServerCtx = createSslContextFromKeystore(wrongKs, null);
+        SSLContext trustBothCtx = KeyStore.getInstance("PKCS12") != null ? null : null;
+        KeyStore wrongTrustKs = KeyStore.getInstance("PKCS12");
+        wrongTrustKs.load(null, null);
+        wrongTrustKs.setCertificateEntry("wrong", wrongKs.getCertificate("testcert"));
+        trustBothCtx = createSslContextFromKeystore(null, wrongTrustKs);
+
+        byte[] payload = "PINNED-TLS-MODEL-BYTES-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".getBytes(StandardCharsets.UTF_8);
+        String expectedSha = sha256Hex(payload);
+
+        InetAddress ip1 = InetAddress.getByAddress("cdn-test.example.com", new byte[]{127, 0, 0, 1});
+        InetAddress ip2 = InetAddress.getByAddress("cdn-test.example.com", new byte[]{127, 0, 0, 2});
+
+        // Bind Server 1 on 127.0.0.1 and decoy Server 2 on 127.0.0.2 on the exact same port!
+        SSLServerSocket server1 = (SSLServerSocket) serverCtx.getServerSocketFactory().createServerSocket();
+        server1.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        int port = server1.getLocalPort();
+
+        SSLServerSocket decoyServer2 = (SSLServerSocket) serverCtx.getServerSocketFactory().createServerSocket();
+        boolean decoyBoundSamePort = false;
+        try {
+            decoyServer2.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.2"), port));
+            decoyBoundSamePort = true;
+        } catch (IOException e) {
+            decoyServer2.close();
+            decoyServer2 = (SSLServerSocket) serverCtx.getServerSocketFactory().createServerSocket();
+            decoyServer2.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        }
+        final SSLServerSocket finalDecoy = decoyServer2;
+
+        AtomicReference<String> observedSni = new AtomicReference<>("");
+        AtomicReference<String> observedHostHeader = new AtomicReference<>("");
+        AtomicReference<InetAddress> serverLocalAddr = new AtomicReference<>();
+        AtomicInteger decoyHits = new AtomicInteger(0);
+
+        Thread decoyThread = new Thread(() -> {
+            try (Socket s = finalDecoy.accept()) {
+                decoyHits.incrementAndGet();
+            } catch (IOException ignored) {
+            }
+        });
+        decoyThread.setDaemon(true);
+        decoyThread.start();
+
+        SSLParameters srvParams = server1.getSSLParameters();
+        srvParams.setSNIMatchers(Collections.singletonList(new SNIMatcher(StandardConstants.SNI_HOST_NAME) {
+            @Override
+            public boolean matches(SNIServerName serverName) {
+                if (serverName instanceof SNIHostName) {
+                    observedSni.set(((SNIHostName) serverName).getAsciiName());
+                }
+                return true;
+            }
+        }));
+        server1.setSSLParameters(srvParams);
+
+        AtomicReference<Throwable> srv1Err = new AtomicReference<>();
+        Thread srv1Thread = new Thread(() -> {
+            try (SSLSocket s = (SSLSocket) server1.accept()) {
+                s.startHandshake();
+                serverLocalAddr.set(s.getLocalAddress());
+                BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                String line;
+                while ((line = r.readLine()) != null && !line.isEmpty()) {
+                    if (line.toLowerCase(Locale.ROOT).startsWith("host:")) {
+                        observedHostHeader.set(line.substring(5).trim());
+                    }
+                }
+                OutputStream os = s.getOutputStream();
+                String hdr = "HTTP/1.1 200 OK\r\n"
+                        + "Content-Length: " + payload.length + "\r\n"
+                        + "Connection: close\r\n\r\n";
+                os.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+                os.write(payload);
+                os.flush();
+            } catch (Throwable t) {
+                srv1Err.set(t);
+            }
+        });
+        srv1Thread.setDaemon(true);
+        srv1Thread.start();
+
+        AtomicInteger dnsLookupCount = new AtomicInteger(0);
+        // Poisoned DNS resolver: 1st lookup returns 127.0.0.1; ANY 2nd lookup flips to 127.0.0.2!
+        AiProviderSecurity.DnsResolver poisonedResolver = host -> {
+            int n = dnsLookupCount.incrementAndGet();
+            return new InetAddress[]{n == 1 ? ip1 : ip2};
+        };
+
+        OfflineModelManager.DefaultDownloadConnectionFactory factory =
+                new OfflineModelManager.DefaultDownloadConnectionFactory(
+                        clientTrustedCtx.getSocketFactory(),
+                        HttpsURLConnection.getDefaultHostnameVerifier(),
+                        true
+                );
+
+        OfflineModelManager mgr = new OfflineModelManager(
+                new File(tempBaseDir, "real_tls"),
+                "https://cdn-test.example.com:" + port + "/qwen3/model.litertlm?Sig=1",
+                payload.length,
+                expectedSha,
+                64L,
+                true,
+                factory,
+                dir -> 1024L * 1024L * 1024L,
+                Executors.newSingleThreadExecutor(),
+                poisonedResolver,
+                true
+        );
+
+        try {
+            CountDownLatch readyLatch = new CountDownLatch(1);
+            AtomicReference<JSONObject> lastErr = new AtomicReference<>();
+            mgr.setStatusListener(s -> {
+                try {
+                    JSONObject o = new JSONObject(s);
+                    if ("ready".equals(o.optString("state"))) {
+                        readyLatch.countDown();
+                    } else if ("error".equals(o.optString("state"))) {
+                        lastErr.set(o);
+                        readyLatch.countDown();
+                    }
+                } catch (Exception ignored) {}
+            });
+            assertTrue(new JSONObject(mgr.startDownload(null)).getBoolean("ok"));
+            assertTrue(readyLatch.await(5, TimeUnit.SECONDS));
+            if (srv1Err.get() != null) {
+                throw new AssertionError("Server thread error", srv1Err.get());
+            }
+            assertNull("Unexpected download error: " + lastErr.get(), lastErr.get());
+            assertTrue(mgr.isReady());
+
+            // Proof: DNS resolved ONCE; socket connected to 127.0.0.1 (never flipped to 127.0.0.2 decoy)
+            assertEquals(1, dnsLookupCount.get());
+            if (decoyBoundSamePort) {
+                assertEquals(0, decoyHits.get());
+            }
+            assertEquals(InetAddress.getByName("127.0.0.1"), serverLocalAddr.get());
+            assertEquals("cdn-test.example.com", observedSni.get());
+            assertEquals("cdn-test.example.com:" + port, observedHostHeader.get());
+        } finally {
+            mgr.shutdown();
+            server1.close();
+            finalDecoy.close();
+        }
+
+        // Verify direct openPinned on a mismatched-hostname TLS cert MUST fail HostnameVerifier / HTTPS endpoint check
+        SSLServerSocket wrongSrv = (SSLServerSocket) wrongServerCtx.getServerSocketFactory().createServerSocket();
+        wrongSrv.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        int wrongPort = wrongSrv.getLocalPort();
+        Thread wrongThread = new Thread(() -> {
+            while (!wrongSrv.isClosed()) {
+                try (SSLSocket s = (SSLSocket) wrongSrv.accept()) {
+                    s.startHandshake();
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        wrongThread.setDaemon(true);
+        wrongThread.start();
+        try {
+            // Also verify direct getConnectedAddress() on a valid pinned connection
+            try (SSLServerSocket obsSrv = (SSLServerSocket) serverCtx.getServerSocketFactory().createServerSocket()) {
+                obsSrv.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+                int obsPort = obsSrv.getLocalPort();
+                Thread obsThread = new Thread(() -> {
+                    try {
+                        // Connection 1: valid 200 OK
+                        try (SSLSocket s = (SSLSocket) obsSrv.accept()) {
+                            BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                            String l;
+                            while ((l = r.readLine()) != null && !l.isEmpty()) {}
+                            s.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: " + payload.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                            s.getOutputStream().write(payload);
+                            s.getOutputStream().flush();
+                        }
+                        // Connection 2: declares Content-Length: 100 but truncates after 20 bytes
+                        try (SSLSocket s = (SSLSocket) obsSrv.accept()) {
+                            BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                            String l;
+                            while ((l = r.readLine()) != null && !l.isEmpty()) {}
+                            s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                            s.getOutputStream().write(Arrays.copyOfRange(payload, 0, 20));
+                            s.getOutputStream().flush();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                });
+                obsThread.setDaemon(true);
+                obsThread.start();
+
+                OfflineModelManager.DownloadConnection directConn = factory.openPinned(
+                        "https://cdn-test.example.com:" + obsPort + "/direct.litertlm",
+                        InetAddress.getByName("127.0.0.1"),
+                        0L
+                );
+                try {
+                    assertEquals(200, directConn.getResponseCode());
+                    assertEquals(InetAddress.getByName("127.0.0.1"), directConn.getConnectedAddress());
+                    assertEquals(payload.length, directConn.getInputStream().readAllBytes().length);
+                } finally {
+                    directConn.disconnect();
+                }
+
+                // Truncated Content-Length must throw EOFException/IOException instead of silent partial read
+                OfflineModelManager.DownloadConnection truncConn = factory.openPinned(
+                        "https://cdn-test.example.com:" + obsPort + "/trunc.litertlm",
+                        InetAddress.getByName("127.0.0.1"),
+                        0L
+                );
+                try {
+                    truncConn.getInputStream().readAllBytes();
+                    fail("Truncated Content-Length stream must throw IOException on premature EOF");
+                } catch (IOException expected) {
+                    // Expected ExactLengthInputStream EOFException
+                } finally {
+                    truncConn.disconnect();
+                }
+            }
+
+            OfflineModelManager.DefaultDownloadConnectionFactory trustedWrongCaFactory =
+                    new OfflineModelManager.DefaultDownloadConnectionFactory(
+                            trustBothCtx.getSocketFactory(),
+                            HttpsURLConnection.getDefaultHostnameVerifier(),
+                            true
+                    );
+            try {
+                trustedWrongCaFactory.openPinned(
+                        "https://cdn-test.example.com:" + wrongPort + "/model.litertlm",
+                        InetAddress.getByName("127.0.0.1"),
+                        0L
+                );
+                fail("Hostname mismatch certificate must be rejected even with pinned IP");
+            } catch (SSLPeerUnverifiedException | SSLHandshakeException expected) {
+                // Expected: strict hostname verification preserved when dialing pinned IP
+            }
+
+            // Default system TrustManager MUST reject untrusted cert
+            OfflineModelManager.DefaultDownloadConnectionFactory systemTrustFactory =
+                    new OfflineModelManager.DefaultDownloadConnectionFactory(
+                            (SSLSocketFactory) SSLSocketFactory.getDefault(),
+                            HttpsURLConnection.getDefaultHostnameVerifier(),
+                            true
+                    );
+            try {
+                systemTrustFactory.openPinned(
+                        "https://cdn-test.example.com:" + wrongPort + "/model.litertlm",
+                        InetAddress.getByName("127.0.0.1"),
+                        0L
+                );
+                fail("Untrusted server certificate must fail system TrustManager validation");
+            } catch (SSLHandshakeException expected) {
+                // Expected
+            }
+        } finally {
+            wrongSrv.close();
+        }
+    }
+
+    @Test
+    public void phase4c_realTlsServerRedirectAndHttp416ChunkedRecovery() throws Exception {
+        withJdkTlsProvider(() -> runRealTlsRedirectAnd416Test());
+    }
+
+    private void runRealTlsRedirectAnd416Test() throws Exception {
+        KeyStore ks1 = createTestPkcs12Keystore(new File(tempBaseDir, "hop1.p12"), "hf-origin.example.com");
+        KeyStore ks2 = createTestPkcs12Keystore(new File(tempBaseDir, "hop2.p12"), "cdn-edge.example.com");
+        KeyStore combinedTrust = KeyStore.getInstance("PKCS12");
+        combinedTrust.load(null, null);
+        combinedTrust.setCertificateEntry("h1", ks1.getCertificate("testcert"));
+        combinedTrust.setCertificateEntry("h2", ks2.getCertificate("testcert"));
+
+        SSLContext srvCtx1 = createSslContextFromKeystore(ks1, null);
+        SSLContext srvCtx2 = createSslContextFromKeystore(ks2, null);
+        SSLContext clientCtx = createSslContextFromKeystore(null, combinedTrust);
+
+        byte[] payload = "RECOVERED-AFTER-302-AND-416-WITH-CHUNKED-TRANSFER-OK".getBytes(StandardCharsets.UTF_8);
+        String expectedSha = sha256Hex(payload);
+
+        File partDir = new File(tempBaseDir, "http416_real");
+        partDir.mkdirs();
+        File partFile = new File(partDir, "model.litertlm.part");
+        try (FileOutputStream fos = new FileOutputStream(partFile)) {
+            fos.write("STALE-PART-DATA".getBytes(StandardCharsets.UTF_8));
+        }
+
+        SSLServerSocket srv1 = (SSLServerSocket) srvCtx1.getServerSocketFactory().createServerSocket();
+        srv1.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        int port1 = srv1.getLocalPort();
+
+        SSLServerSocket srv2 = (SSLServerSocket) srvCtx2.getServerSocketFactory().createServerSocket();
+        srv2.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        int port2 = srv2.getLocalPort();
+
+        AtomicBoolean sawRangeOn416 = new AtomicBoolean(false);
+        AtomicBoolean sawZeroRangeOnRetry = new AtomicBoolean(false);
+
+        AtomicReference<Throwable> t1Err = new AtomicReference<>();
+        Thread t1 = new Thread(() -> {
+            try (SSLSocket s = (SSLSocket) srv1.accept()) {
+                BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                String line;
+                while ((line = r.readLine()) != null && !line.isEmpty()) {}
+                String resp = "HTTP/1.1 302 Found\r\n"
+                        + "Location: https://cdn-edge.example.com:" + port2 + "/cdn/model.litertlm?X-Amz-Signature=ok\r\n"
+                        + "Content-Length: 0\r\n"
+                        + "Connection: close\r\n\r\n";
+                s.getOutputStream().write(resp.getBytes(StandardCharsets.ISO_8859_1));
+                s.getOutputStream().flush();
+            } catch (Throwable t) {
+                t1Err.set(t);
+            }
+        });
+        t1.setDaemon(true);
+        t1.start();
+
+        AtomicReference<Throwable> t2Err = new AtomicReference<>();
+        Thread t2 = new Thread(() -> {
+            try {
+                // First request hits CDN with stale Range -> returns 416
+                try (SSLSocket s = (SSLSocket) srv2.accept()) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                    String line;
+                    while ((line = r.readLine()) != null && !line.isEmpty()) {
+                        if (line.toLowerCase(Locale.ROOT).startsWith("range:")) {
+                            sawRangeOn416.set(true);
+                        }
+                    }
+                    String resp416 = "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                            + "Content-Range: bytes */" + payload.length + "\r\n"
+                            + "Content-Length: 0\r\n"
+                            + "Connection: close\r\n\r\n";
+                    s.getOutputStream().write(resp416.getBytes(StandardCharsets.ISO_8859_1));
+                    s.getOutputStream().flush();
+                }
+                // Second request is full GET retry (no Range) -> streams chunked 200 OK
+                try (SSLSocket s = (SSLSocket) srv2.accept()) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+                    boolean hasRange = false;
+                    String line;
+                    while ((line = r.readLine()) != null && !line.isEmpty()) {
+                        if (line.toLowerCase(Locale.ROOT).startsWith("range:")) {
+                            hasRange = true;
+                        }
+                    }
+                    sawZeroRangeOnRetry.set(!hasRange);
+                    OutputStream os = s.getOutputStream();
+                    String hdr = "HTTP/1.1 200 OK\r\n"
+                            + "Transfer-Encoding: chunked\r\n"
+                            + "Connection: close\r\n\r\n";
+                    os.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+                    int split = 18;
+                    byte[] c1 = Arrays.copyOfRange(payload, 0, split);
+                    byte[] c2 = Arrays.copyOfRange(payload, split, payload.length);
+                    os.write((Integer.toHexString(c1.length) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                    os.write(c1);
+                    os.write("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    os.write((Integer.toHexString(c2.length) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                    os.write(c2);
+                    os.write("\r\n0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    os.flush();
+                }
+            } catch (Throwable t) {
+                t2Err.set(t);
+            }
+        });
+        t2.setDaemon(true);
+        t2.start();
+
+        AtomicInteger hop1Lookups = new AtomicInteger(0);
+        AtomicInteger hop2Lookups = new AtomicInteger(0);
+        AiProviderSecurity.DnsResolver resolver = host -> {
+            if ("hf-origin.example.com".equals(host)) {
+                hop1Lookups.incrementAndGet();
+                return new InetAddress[]{InetAddress.getByName("127.0.0.1")};
+            }
+            hop2Lookups.incrementAndGet();
+            return new InetAddress[]{InetAddress.getByName("127.0.0.1")};
+        };
+
+        OfflineModelManager mgr = new OfflineModelManager(
+                partDir,
+                "https://hf-origin.example.com:" + port1 + "/resolve/main/model.litertlm",
+                payload.length,
+                expectedSha,
+                64L,
+                true,
+                new OfflineModelManager.DefaultDownloadConnectionFactory(
+                        clientCtx.getSocketFactory(),
+                        HttpsURLConnection.getDefaultHostnameVerifier(),
+                        true
+                ),
+                dir -> 1024L * 1024L * 1024L,
+                Executors.newSingleThreadExecutor(),
+                resolver,
+                true
+        );
+
+        try {
+            CountDownLatch readyLatch = new CountDownLatch(1);
+            AtomicReference<JSONObject> err = new AtomicReference<>();
+            mgr.setStatusListener(s -> {
+                try {
+                    JSONObject o = new JSONObject(s);
+                    if ("ready".equals(o.optString("state"))) {
+                        readyLatch.countDown();
+                    } else if ("error".equals(o.optString("state"))) {
+                        err.set(o);
+                        readyLatch.countDown();
+                    }
+                } catch (Exception ignored) {}
+            });
+            mgr.startDownload(null);
+            assertTrue(readyLatch.await(5, TimeUnit.SECONDS));
+            if (t1Err.get() != null) {
+                throw new AssertionError("Server t1 error", t1Err.get());
+            }
+            if (t2Err.get() != null) {
+                throw new AssertionError("Server t2 error", t2Err.get());
+            }
+            assertNull("Unexpected error: " + err.get(), err.get());
+            assertTrue(mgr.isReady());
+            assertTrue(sawRangeOn416.get());
+            assertTrue(sawZeroRangeOnRetry.get());
+            // hop2 was resolved twice: once for the initial 416 attempt, and once when re-entering validation on retry
+            assertEquals(1, hop1Lookups.get());
+            assertEquals(2, hop2Lookups.get());
+        } finally {
+            mgr.shutdown();
+            srv1.close();
+            srv2.close();
+        }
+    }
+
+    @Test
+    public void phase4c_strictProductionPolicyBlocksMixedDnsRebinding416BypassAndRangeMismatch() throws Exception {
+        byte[] payload = "STRICT-POLICY-PAYLOAD-BYTES-123456".getBytes(StandardCharsets.UTF_8);
+        String expectedSha = sha256Hex(payload);
+
+        // 1) Mixed public + private DNS records MUST be rejected before any socket connect
+        List<InetAddress[]> mixedRecords = Arrays.asList(
+                new InetAddress[]{InetAddress.getByAddress(new byte[]{(byte) 93, (byte) 184, (byte) 216, 34}), InetAddress.getByName("127.0.0.1")},
+                new InetAddress[]{InetAddress.getByAddress(new byte[]{(byte) 93, (byte) 184, (byte) 216, 34}), InetAddress.getByName("fe80::1")},
+                new InetAddress[]{InetAddress.getByAddress(new byte[]{(byte) 93, (byte) 184, (byte) 216, 34}), InetAddress.getByName("10.0.0.5")},
+                new InetAddress[]{InetAddress.getByAddress(new byte[]{(byte) 93, (byte) 184, (byte) 216, 34}), InetAddress.getByName("fc00::1")}
+        );
+        for (int i = 0; i < mixedRecords.size(); i++) {
+            final InetAddress[] addrs = mixedRecords.get(i);
+            CountDownLatch failLatch = new CountDownLatch(1);
+            AtomicReference<JSONObject> err = new AtomicReference<>();
+            OfflineModelManager mixedMgr = new OfflineModelManager(
+                    new File(tempBaseDir, "mixed_" + i),
+                    "https://public-cdn.example.com/model.litertlm",
+                    payload.length,
+                    expectedSha,
+                    64L,
+                    true,
+                    new OfflineModelManager.PinnedDownloadConnectionFactory() {
+                        @Override
+                        public OfflineModelManager.DownloadConnection openPinned(String u, InetAddress p, long r) {
+                            fail("openPinned must never be called when any DNS record is private/loopback");
+                            return null;
+                        }
+                        @Override
+                        public OfflineModelManager.DownloadConnection open(String u, long r) {
+                            fail("open must never be called when any DNS record is private/loopback");
+                            return null;
+                        }
+                    },
+                    dir -> 1024L * 1024L * 1024L,
+                    Executors.newSingleThreadExecutor(),
+                    host -> addrs,
+                    false
+            );
+            mixedMgr.setStatusListener(s -> {
+                try {
+                    JSONObject o = new JSONObject(s);
+                    if ("error".equals(o.optString("state"))) {
+                        err.set(o);
+                        failLatch.countDown();
+                    }
+                } catch (Exception ignored) {}
+            });
+            mixedMgr.startDownload(null);
+            assertTrue(failLatch.await(5, TimeUnit.SECONDS));
+            assertEquals("PRIVATE_HOST_BLOCKED", err.get().getString("code"));
+            mixedMgr.shutdown();
+        }
+
+        // 2) Simulated TTL=0 DNS flip across redirect chain: each hop resolves ONCE and pins exact public IP
+        InetAddress hop1PublicIp = InetAddress.getByAddress("huggingface.co", new byte[]{(byte) 203, 0, 113, 10});
+        InetAddress hop2PublicIp = InetAddress.getByAddress("cdn-lfs.hf.co", new byte[]{(byte) 198, 51, 100, 20});
+        InetAddress rebindLoopback = InetAddress.getByName("127.0.0.1");
+
+        AtomicInteger hop1Calls = new AtomicInteger(0);
+        AtomicInteger hop2Calls = new AtomicInteger(0);
+        List<InetAddress> openedPinnedIps = Collections.synchronizedList(new ArrayList<>());
+
+        OfflineModelManager.PinnedDownloadConnectionFactory pinnedRecorder = new OfflineModelManager.PinnedDownloadConnectionFactory() {
+            @Override
+            public OfflineModelManager.DownloadConnection openPinned(String u, InetAddress pinnedIp, long r) {
+                openedPinnedIps.add(pinnedIp);
+                assertFalse("Loopback IP must NEVER reach openPinned", pinnedIp.isLoopbackAddress());
+                if (u.contains("huggingface.co")) {
+                    return mockResponse(302, "https://cdn-lfs.hf.co/object.litertlm?Signature=abc", null);
+                }
+                return mockResponse(200, null, payload);
+            }
+            @Override
+            public OfflineModelManager.DownloadConnection open(String u, long r) {
+                fail("Unpinned open() must not be used when PinnedDownloadConnectionFactory is provided");
+                return null;
+            }
+        };
+
+        OfflineModelManager redirectMgr = new OfflineModelManager(
+                new File(tempBaseDir, "ttl0_redirect"),
+                OfflineModelManager.MODEL_URL,
+                payload.length,
+                expectedSha,
+                64L,
+                true,
+                pinnedRecorder,
+                dir -> 1024L * 1024L * 1024L,
+                Executors.newSingleThreadExecutor(),
+                host -> {
+                    if ("huggingface.co".equals(host)) {
+                        return new InetAddress[]{hop1Calls.incrementAndGet() == 1 ? hop1PublicIp : rebindLoopback};
+                    }
+                    return new InetAddress[]{hop2Calls.incrementAndGet() == 1 ? hop2PublicIp : rebindLoopback};
+                },
+                false
+        );
+        CountDownLatch redirLatch = new CountDownLatch(1);
+        redirectMgr.setStatusListener(s -> {
+            try {
+                if ("ready".equals(new JSONObject(s).optString("state"))) redirLatch.countDown();
+            } catch (Exception ignored) {}
+        });
+        redirectMgr.startDownload(null);
+        assertTrue(redirLatch.await(5, TimeUnit.SECONDS));
+        assertTrue(redirectMgr.isReady());
+        assertEquals(1, hop1Calls.get());
+        assertEquals(1, hop2Calls.get());
+        assertEquals(Arrays.asList(hop1PublicIp, hop2PublicIp), openedPinnedIps);
+        redirectMgr.shutdown();
+
+        // 3) HTTP 416 recovery MUST re-validate DNS and block if CDN rebinds to loopback after 416
+        File dir416 = new File(tempBaseDir, "rebind_on_416");
+        dir416.mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(new File(dir416, "model.litertlm.part"))) {
+            fos.write(Arrays.copyOfRange(payload, 0, 8));
+        }
+        AtomicInteger calls416 = new AtomicInteger(0);
+        AtomicInteger openPinnedAfter416 = new AtomicInteger(0);
+        OfflineModelManager rebind416Mgr = new OfflineModelManager(
+                dir416,
+                "https://cdn-lfs.hf.co/model.litertlm",
+                payload.length,
+                expectedSha,
+                64L,
+                true,
+                new OfflineModelManager.PinnedDownloadConnectionFactory() {
+                    @Override
+                    public OfflineModelManager.DownloadConnection openPinned(String u, InetAddress p, long r) {
+                        openPinnedAfter416.incrementAndGet();
+                        return mockResponse(416, null, null);
+                    }
+                    @Override
+                    public OfflineModelManager.DownloadConnection open(String u, long r) { return null; }
+                },
+                dir -> 1024L * 1024L * 1024L,
+                Executors.newSingleThreadExecutor(),
+                host -> new InetAddress[]{calls416.incrementAndGet() == 1 ? hop2PublicIp : rebindLoopback},
+                false
+        );
+        CountDownLatch latch416 = new CountDownLatch(1);
+        AtomicReference<JSONObject> err416 = new AtomicReference<>();
+        rebind416Mgr.setStatusListener(s -> {
+            try {
+                JSONObject o = new JSONObject(s);
+                if ("error".equals(o.optString("state"))) {
+                    err416.set(o);
+                    latch416.countDown();
+                }
+            } catch (Exception ignored) {}
+        });
+        rebind416Mgr.startDownload(null);
+        assertTrue(latch416.await(5, TimeUnit.SECONDS));
+        assertEquals("PRIVATE_HOST_BLOCKED", err416.get().getString("code"));
+        assertEquals(2, calls416.get());
+        assertEquals(1, openPinnedAfter416.get()); // Second call never opened a socket!
+        rebind416Mgr.shutdown();
+
+        // 4) Strict DefaultDownloadConnectionFactory directly rejects private/loopback pinned IPs even if invoked directly
+        OfflineModelManager.DefaultDownloadConnectionFactory strictFactory =
+                new OfflineModelManager.DefaultDownloadConnectionFactory();
+        try {
+            strictFactory.openPinned("https://cdn.example.com/model.litertlm", InetAddress.getByName("127.0.0.1"), 0L);
+            fail("Strict DefaultDownloadConnectionFactory must block 127.0.0.1");
+        } catch (SecurityException se) {
+            assertEquals("PRIVATE_HOST_BLOCKED", se.getMessage());
+        }
+
+        // 5) Content-Range validation rejects spoofed/mismatched 206 ranges cleanly
+        assertTrue(OfflineModelManager.isValidContentRange("bytes 16-33/34", 16L, 34L));
+        assertTrue(OfflineModelManager.isValidContentRange("bytes 16-33/*", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 0-33/34", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes 16-33/999", 16L, 34L));
+        assertFalse(OfflineModelManager.isValidContentRange("bytes */34", 16L, 34L));
     }
 }

@@ -6,22 +6,44 @@ import android.os.StatFs;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Manages the downloadable Qwen3-0.6B (.litertlm) offline AI model inside app-private filesDir:
@@ -50,6 +72,8 @@ public final class OfflineModelManager {
 
     private static final long PROGRESS_EMIT_BYTES = 512L * 1024L;
     private static final long PROGRESS_EMIT_MS = 250L;
+    private static final Pattern CONTENT_RANGE_206_PATTERN =
+            Pattern.compile("(?i)^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$");
 
     public interface StatusListener {
         void onStatusChanged(String statusJson);
@@ -62,10 +86,18 @@ public final class OfflineModelManager {
         InputStream getInputStream() throws IOException;
         InputStream getErrorStream();
         void disconnect();
+
+        default InetAddress getConnectedAddress() {
+            return null;
+        }
     }
 
     public interface DownloadConnectionFactory {
         DownloadConnection open(String url, long rangeStart) throws IOException;
+    }
+
+    public interface PinnedDownloadConnectionFactory extends DownloadConnectionFactory {
+        DownloadConnection openPinned(String url, InetAddress pinnedAddress, long rangeStart) throws IOException;
     }
 
     public interface StorageSpaceProvider {
@@ -85,6 +117,8 @@ public final class OfflineModelManager {
     private final DownloadConnectionFactory connectionFactory;
     private final StorageSpaceProvider storageSpaceProvider;
     private final ExecutorService downloadExecutor;
+    private final AiProviderSecurity.DnsResolver dnsResolver;
+    private final boolean bypassPublicIpCheckForLoopbackTest;
     private final Object stateLock = new Object();
 
     private final AtomicBoolean pauseRequested = new AtomicBoolean(false);
@@ -131,6 +165,34 @@ public final class OfflineModelManager {
             StorageSpaceProvider storageSpaceProvider,
             ExecutorService downloadExecutor
     ) {
+        this(
+                baseDir,
+                downloadUrl,
+                expectedBytes,
+                expectedSha256,
+                requiredHeadroomBytes,
+                resolveDns,
+                connectionFactory,
+                storageSpaceProvider,
+                downloadExecutor,
+                InetAddress::getAllByName,
+                false
+        );
+    }
+
+    OfflineModelManager(
+            File baseDir,
+            String downloadUrl,
+            long expectedBytes,
+            String expectedSha256,
+            long requiredHeadroomBytes,
+            boolean resolveDns,
+            DownloadConnectionFactory connectionFactory,
+            StorageSpaceProvider storageSpaceProvider,
+            ExecutorService downloadExecutor,
+            AiProviderSecurity.DnsResolver dnsResolver,
+            boolean bypassPublicIpCheckForLoopbackTest
+    ) {
         this.baseDir = baseDir;
         this.modelFile = new File(baseDir, "model.litertlm");
         this.partFile = new File(baseDir, "model.litertlm.part");
@@ -144,6 +206,8 @@ public final class OfflineModelManager {
         this.connectionFactory = connectionFactory != null ? connectionFactory : new DefaultDownloadConnectionFactory();
         this.storageSpaceProvider = storageSpaceProvider != null ? storageSpaceProvider : new DefaultStorageSpaceProvider();
         this.downloadExecutor = downloadExecutor;
+        this.dnsResolver = dnsResolver != null ? dnsResolver : InetAddress::getAllByName;
+        this.bypassPublicIpCheckForLoopbackTest = bypassPublicIpCheckForLoopbackTest;
         ensureDirectories();
         loadPersistedState();
     }
@@ -503,17 +567,63 @@ public final class OfflineModelManager {
             throws IOException, DownloadFailureException {
         String currentUrl = initialUrl;
         long currentOffset = rangeStart;
-        for (int hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+        boolean retried416 = false;
+        int redirectCount = 0;
+
+        while (true) {
             if (pauseRequested.get()) throw new PauseStopException();
             if (cancelRequested.get() || shutdownRequested.get()) throw new CancelStopException();
 
-            AiProviderSecurity.UrlCheckResult check = AiProviderSecurity.validateDownloadUrl(currentUrl, resolveDns);
+            AiProviderSecurity.UrlCheckResult check = AiProviderSecurity.validateDownloadUrl(currentUrl, false);
             if (!check.ok) {
                 throw new DownloadFailureException(check.code, check.message);
             }
 
-            DownloadConnection conn = connectionFactory.open(currentUrl, currentOffset);
-            int status = conn.getResponseCode();
+            DownloadConnection conn;
+            if (resolveDns) {
+                InetAddress pinnedIp;
+                try {
+                    pinnedIp = resolveVerifiedTargetAddress(check.host);
+                } catch (SecurityException se) {
+                    throw new DownloadFailureException(
+                            "PRIVATE_HOST_BLOCKED",
+                            "آدرس دانلود به IP خصوصی یا مسدودشده ارجاع می‌دهد."
+                    );
+                } catch (Exception e) {
+                    throw new DownloadFailureException(
+                            "NETWORK_UNAVAILABLE",
+                            "امکان برقراری ارتباط با سرور دانلود وجود ندارد."
+                    );
+                }
+
+                if (connectionFactory instanceof PinnedDownloadConnectionFactory) {
+                    conn = ((PinnedDownloadConnectionFactory) connectionFactory)
+                            .openPinned(check.normalizedUrl, pinnedIp, currentOffset);
+                } else {
+                    conn = connectionFactory.open(check.normalizedUrl, currentOffset);
+                }
+            } else {
+                conn = connectionFactory.open(check.normalizedUrl, currentOffset);
+            }
+
+            if (pauseRequested.get()) {
+                closeQuietly(conn);
+                throw new PauseStopException();
+            }
+            if (cancelRequested.get() || shutdownRequested.get()) {
+                closeQuietly(conn);
+                throw new CancelStopException();
+            }
+
+            activeConnection = conn;
+            int status;
+            try {
+                status = conn.getResponseCode();
+            } catch (IOException | RuntimeException e) {
+                closeQuietly(conn);
+                activeConnection = null;
+                throw e;
+            }
 
             if (status == HttpURLConnection.HTTP_MOVED_TEMP
                     || status == HttpURLConnection.HTTP_MOVED_PERM
@@ -521,40 +631,128 @@ public final class OfflineModelManager {
                     || status == 308
                     || status == HttpURLConnection.HTTP_SEE_OTHER) {
                 String location = conn.getHeaderField("Location");
-                conn.disconnect();
+                closeQuietly(conn);
+                activeConnection = null;
                 if (location == null || location.trim().isEmpty()) {
                     throw new DownloadFailureException("REDIRECT_ERROR", "مسیر ریدایرکت سرور دانلود خالی است.");
                 }
+                if (redirectCount >= MAX_REDIRECT_HOPS) {
+                    throw new DownloadFailureException("TOO_MANY_REDIRECTS", "تعداد تغییر مسیرهای دانلود بیش از حد مجاز است.");
+                }
+                redirectCount++;
                 URL resolved = new URL(new URL(currentUrl), location.trim());
                 currentUrl = resolved.toString();
                 continue;
             }
 
-            if (status == 416 && currentOffset > 0) {
-                conn.disconnect();
+            if (status == 416 && currentOffset > 0L && !retried416) {
+                closeQuietly(conn);
+                activeConnection = null;
                 deleteQuietly(partFile);
                 currentOffset = 0L;
-                conn = connectionFactory.open(currentUrl, 0L);
-                status = conn.getResponseCode();
+                retried416 = true;
+                // Re-enter the verified loop so retries re-run URL validation, DNS resolution/pinning, and redirects.
+                continue;
             }
 
             if (status == HttpURLConnection.HTTP_OK) {
-                if (currentOffset > 0) {
+                long contentLen = conn.getContentLengthLong();
+                if (contentLen >= 0L && contentLen != expectedBytes) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    deleteQuietly(partFile);
+                    throw new DownloadFailureException(
+                            "SIZE_MISMATCH",
+                            "حجم اعلام‌شده توسط سرور با اندازه مدل مطابقت ندارد."
+                    );
+                }
+                if (currentOffset > 0L) {
                     // Server ignored Range header and sent full entity from byte 0
                     deleteQuietly(partFile);
-                    currentOffset = 0L;
                 }
                 return new RedirectResult(conn, 0L);
             }
 
             if (status == HttpURLConnection.HTTP_PARTIAL) {
+                if (currentOffset <= 0L) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    throw new DownloadFailureException(
+                            "RANGE_MISMATCH",
+                            "سرور بدون درخواست ادامه دانلود پاسخ جزئی برگرداند."
+                    );
+                }
+                String contentRange = conn.getHeaderField("Content-Range");
+                if (contentRange != null && !contentRange.trim().isEmpty()
+                        && !isValidContentRange(contentRange, currentOffset, expectedBytes)) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    deleteQuietly(partFile);
+                    throw new DownloadFailureException(
+                            "RANGE_MISMATCH",
+                            "بازه پاسخ سرور (Content-Range) با فایل نیمه‌تمام مطابقت ندارد."
+                    );
+                }
+                long contentLen = conn.getContentLengthLong();
+                if (contentLen >= 0L && (contentLen == 0L || currentOffset + contentLen != expectedBytes)) {
+                    closeQuietly(conn);
+                    activeConnection = null;
+                    deleteQuietly(partFile);
+                    throw new DownloadFailureException(
+                            "SIZE_MISMATCH",
+                            "حجم ادامه فایل با اندازه کل مدل مطابقت ندارد."
+                    );
+                }
                 return new RedirectResult(conn, currentOffset);
             }
 
-            conn.disconnect();
+            closeQuietly(conn);
+            activeConnection = null;
             throw new DownloadFailureException("HTTP_" + status, "سرور دانلود کد خطای " + status + " برگرداند.");
         }
-        throw new DownloadFailureException("TOO_MANY_REDIRECTS", "تعداد تغییر مسیرهای دانلود بیش از حد مجاز است.");
+    }
+
+    private InetAddress resolveVerifiedTargetAddress(String host) throws Exception {
+        if (!bypassPublicIpCheckForLoopbackTest) {
+            return AiProviderSecurity.resolveAndVerifyPublicAddresses(host, dnsResolver)[0];
+        }
+        String cleanHost = AiProviderSecurity.normalizeHost(host);
+        if (AiProviderSecurity.isBlockedHostLiteral(cleanHost)) {
+            throw new SecurityException("PRIVATE_HOST_BLOCKED");
+        }
+        InetAddress[] addrs = dnsResolver.resolve(cleanHost);
+        if (addrs == null || addrs.length == 0) {
+            throw new java.net.UnknownHostException("Endpoint host could not be resolved");
+        }
+        for (InetAddress addr : addrs) {
+            if (AiProviderSecurity.isBlockedAddress(addr) && !addr.isLoopbackAddress()) {
+                throw new SecurityException("PRIVATE_HOST_BLOCKED");
+            }
+        }
+        return addrs[0];
+    }
+
+    static boolean isValidContentRange(String header, long expectedStart, long expectedTotal) {
+        if (header == null) return false;
+        Matcher m = CONTENT_RANGE_206_PATTERN.matcher(header.trim());
+        if (!m.matches()) return false;
+        try {
+            long start = Long.parseLong(m.group(1));
+            long end = Long.parseLong(m.group(2));
+            if (start != expectedStart || end < start || end >= expectedTotal) {
+                return false;
+            }
+            String totalStr = m.group(3);
+            if (!"*".equals(totalStr)) {
+                long total = Long.parseLong(totalStr);
+                if (total != expectedTotal) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private void streamToPartFile(DownloadConnection conn, long startOffset, OfflineLlmRuntime runtime)
@@ -881,51 +1079,555 @@ public final class OfflineModelManager {
         }
     }
 
-    public static final class DefaultDownloadConnectionFactory implements DownloadConnectionFactory {
+    /**
+     * Production HTTPS/1.1 download connection factory with genuine socket-level DNS pinning:
+     *  - Connects a raw TCP Socket directly to the already-verified InetSocketAddress(pinnedAddress, port),
+     *    completely eliminating HttpsURLConnection's second internal DNS lookup and TOCTOU rebinding window.
+     *  - Preserves TLS SNI (SNIHostName), HTTPS endpoint identification, system trust validation,
+     *    and strict HostnameVerifier checks against the original HTTPS URL host.
+     */
+    public static final class DefaultDownloadConnectionFactory implements PinnedDownloadConnectionFactory {
+        private static final int CONNECT_TIMEOUT_MS = 20_000;
+        private static final int READ_TIMEOUT_MS = 30_000;
+        private static final int MAX_HEADER_COUNT = 256;
+        private static final int MAX_HEADER_BYTES = 64 * 1024;
+
+        private final SSLSocketFactory sslSocketFactory;
+        private final HostnameVerifier hostnameVerifier;
+        private final boolean allowLoopbackForTest;
+
+        public DefaultDownloadConnectionFactory() {
+            this(
+                    (SSLSocketFactory) SSLSocketFactory.getDefault(),
+                    HttpsURLConnection.getDefaultHostnameVerifier(),
+                    false
+            );
+        }
+
+        DefaultDownloadConnectionFactory(
+                SSLSocketFactory sslSocketFactory,
+                HostnameVerifier hostnameVerifier,
+                boolean allowLoopbackForTest
+        ) {
+            this.sslSocketFactory = sslSocketFactory != null
+                    ? sslSocketFactory
+                    : (SSLSocketFactory) SSLSocketFactory.getDefault();
+            this.hostnameVerifier = hostnameVerifier != null
+                    ? hostnameVerifier
+                    : HttpsURLConnection.getDefaultHostnameVerifier();
+            this.allowLoopbackForTest = allowLoopbackForTest;
+        }
+
         @Override
         public DownloadConnection open(String urlStr, long rangeStart) throws IOException {
-            URL url = new URL(urlStr);
-            HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(20_000);
-            conn.setReadTimeout(30_000);
-            conn.setRequestMethod("GET");
-            conn.setRequestProperty("User-Agent", "PAGSmartSheet-OfflineAI/5.3");
-            if (rangeStart > 0) {
-                conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+            AiProviderSecurity.UrlCheckResult check = AiProviderSecurity.validateDownloadUrl(urlStr, false);
+            if (!check.ok) {
+                throw new IOException(check.code + ": " + check.message);
             }
-            conn.connect();
-            return new DownloadConnection() {
-                @Override
-                public int getResponseCode() throws IOException {
-                    return conn.getResponseCode();
+            InetAddress pinned;
+            try {
+                pinned = AiProviderSecurity.resolveAndVerifyPublicAddresses(check.host, null)[0];
+            } catch (IOException ioe) {
+                throw ioe;
+            } catch (Exception e) {
+                throw new IOException("DNS verification failed for " + check.host, e);
+            }
+            return openPinned(check.normalizedUrl, pinned, rangeStart);
+        }
+
+        @Override
+        public DownloadConnection openPinned(String urlStr, InetAddress pinnedAddress, long rangeStart) throws IOException {
+            if (pinnedAddress == null) {
+                throw new IllegalArgumentException("Pinned IP address is required");
+            }
+            URI uri;
+            try {
+                uri = new URI(urlStr);
+            } catch (Exception e) {
+                throw new IOException("Malformed download URL", e);
+            }
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            if (!"https".equals(scheme)) {
+                throw new SecurityException("HTTPS_REQUIRED");
+            }
+            String host = AiProviderSecurity.normalizeHost(uri.getHost());
+            if (host.isEmpty() || hasControlOrWhitespace(host)) {
+                throw new IOException("Invalid download host");
+            }
+            if (AiProviderSecurity.isBlockedHostLiteral(host)) {
+                throw new SecurityException("PRIVATE_HOST_BLOCKED");
+            }
+            if (AiProviderSecurity.isBlockedAddress(pinnedAddress)
+                    && !(allowLoopbackForTest && pinnedAddress.isLoopbackAddress())) {
+                throw new SecurityException("PRIVATE_HOST_BLOCKED");
+            }
+
+            int port = uri.getPort() != -1 ? uri.getPort() : 443;
+            if (port < 1 || port > 65535) {
+                throw new IOException("Invalid download port");
+            }
+
+            String rawPath = uri.getRawPath();
+            if (rawPath == null || rawPath.isEmpty()) {
+                rawPath = "/";
+            }
+            String rawQuery = uri.getRawQuery();
+            String requestTarget = (rawQuery != null && !rawQuery.isEmpty()) ? (rawPath + "?" + rawQuery) : rawPath;
+            if (hasControlOrWhitespace(requestTarget)) {
+                throw new IOException("Invalid download request target");
+            }
+
+            String hostFormatted = host.contains(":") ? ("[" + host + "]") : host;
+            String hostHeader = (port == 443) ? hostFormatted : (hostFormatted + ":" + port);
+
+            Socket rawSocket = new Socket();
+            SSLSocket sslSocket = null;
+            try {
+                // Connect raw TCP socket directly to the verified IP (never triggers hostname DNS lookup)
+                rawSocket.connect(new InetSocketAddress(pinnedAddress, port), CONNECT_TIMEOUT_MS);
+                rawSocket.setSoTimeout(READ_TIMEOUT_MS);
+
+                Socket wrapped = sslSocketFactory.createSocket(rawSocket, host, port, true);
+                if (!(wrapped instanceof SSLSocket)) {
+                    closeSocketQuietly(wrapped);
+                    throw new IOException("SSLSocketFactory did not return an SSLSocket");
+                }
+                sslSocket = (SSLSocket) wrapped;
+                sslSocket.setUseClientMode(true);
+                sslSocket.setSoTimeout(READ_TIMEOUT_MS);
+
+                SSLParameters sslParams = sslSocket.getSSLParameters();
+                if (!isIpLiteral(host)) {
+                    sslParams.setServerNames(Collections.singletonList(new SNIHostName(host)));
+                }
+                sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+                sslSocket.setSSLParameters(sslParams);
+
+                sslSocket.startHandshake();
+
+                if (!hostnameVerifier.verify(host, sslSocket.getSession())) {
+                    throw new SSLPeerUnverifiedException("Hostname verification failed for " + host);
                 }
 
-                @Override
-                public String getHeaderField(String name) {
-                    return conn.getHeaderField(name);
+                SocketAddress remoteAddr = sslSocket.getRemoteSocketAddress();
+                InetAddress actualIp = (remoteAddr instanceof InetSocketAddress)
+                        ? ((InetSocketAddress) remoteAddr).getAddress()
+                        : null;
+                if (actualIp == null || !pinnedAddress.equals(actualIp)) {
+                    throw new SecurityException("Connected socket IP mismatch");
                 }
 
-                @Override
-                public long getContentLengthLong() {
-                    return conn.getContentLengthLong();
+                OutputStream out = sslSocket.getOutputStream();
+                StringBuilder req = new StringBuilder(512);
+                req.append("GET ").append(requestTarget).append(" HTTP/1.1\r\n");
+                req.append("Host: ").append(hostHeader).append("\r\n");
+                req.append("User-Agent: PAGSmartSheet-OfflineAI/5.3\r\n");
+                req.append("Accept: application/octet-stream, */*\r\n");
+                req.append("Accept-Encoding: identity\r\n");
+                req.append("Connection: close\r\n");
+                if (rangeStart > 0L) {
+                    req.append("Range: bytes=").append(rangeStart).append("-\r\n");
+                }
+                req.append("\r\n");
+                out.write(req.toString().getBytes(StandardCharsets.ISO_8859_1));
+                out.flush();
+
+                BufferedInputStream bufferedIn = new BufferedInputStream(sslSocket.getInputStream(), 16 * 1024);
+                ParsedHttpResponse parsed = parseHttpResponse(bufferedIn);
+                return new PinnedHttpDownloadConnection(sslSocket, rawSocket, actualIp, parsed);
+            } catch (IOException ioe) {
+                closeSocketQuietly(sslSocket);
+                closeSocketQuietly(rawSocket);
+                throw ioe;
+            } catch (RuntimeException re) {
+                closeSocketQuietly(sslSocket);
+                closeSocketQuietly(rawSocket);
+                throw re;
+            } catch (Exception e) {
+                closeSocketQuietly(sslSocket);
+                closeSocketQuietly(rawSocket);
+                throw new IOException("Pinned HTTPS connection error", e);
+            }
+        }
+
+        private static boolean hasControlOrWhitespace(String s) {
+            if (s == null) return true;
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c <= 0x20 || c == 0x7F) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static boolean isIpLiteral(String host) {
+            if (host == null) return false;
+            return host.contains(":") || host.matches("^\\d{1,3}(\\.\\d{1,3}){3}$");
+        }
+
+        private static void closeSocketQuietly(Socket socket) {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        private static ParsedHttpResponse parseHttpResponse(BufferedInputStream in) throws IOException {
+            int[] totalHeaderBytes = new int[]{0};
+            while (true) {
+                String statusLine = readAsciiLine(in, 8192, totalHeaderBytes);
+                if (statusLine == null) {
+                    throw new EOFException("Empty HTTP response from server");
+                }
+                if (!statusLine.regionMatches(true, 0, "HTTP/", 0, 5)) {
+                    throw new IOException("Invalid HTTP status line");
+                }
+                int sp1 = statusLine.indexOf(' ');
+                if (sp1 <= 0) {
+                    throw new IOException("Malformed HTTP status line");
+                }
+                int sp2 = statusLine.indexOf(' ', sp1 + 1);
+                String codeStr = sp2 > sp1 ? statusLine.substring(sp1 + 1, sp2) : statusLine.substring(sp1 + 1);
+                int statusCode;
+                try {
+                    statusCode = Integer.parseInt(codeStr.trim());
+                } catch (NumberFormatException nfe) {
+                    throw new IOException("Invalid HTTP status code");
+                }
+                if (statusCode < 100 || statusCode > 599) {
+                    throw new IOException("Out-of-range HTTP status code: " + statusCode);
                 }
 
-                @Override
-                public InputStream getInputStream() throws IOException {
-                    return conn.getInputStream();
+                Map<String, List<String>> headers = new LinkedHashMap<>();
+                int headerCount = 0;
+                while (true) {
+                    String line = readAsciiLine(in, 16384, totalHeaderBytes);
+                    if (line == null) {
+                        throw new EOFException("Unexpected EOF while reading HTTP headers");
+                    }
+                    if (line.isEmpty()) {
+                        break;
+                    }
+                    headerCount++;
+                    if (headerCount > MAX_HEADER_COUNT) {
+                        throw new IOException("Too many HTTP response headers");
+                    }
+                    int colon = line.indexOf(':');
+                    if (colon <= 0) {
+                        continue;
+                    }
+                    String key = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    String val = line.substring(colon + 1).trim();
+                    headers.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
                 }
 
-                @Override
-                public InputStream getErrorStream() {
-                    return conn.getErrorStream();
+                // Skip 1xx interim informational responses (e.g., 100 Continue) cleanly
+                if (statusCode >= 100 && statusCode < 200) {
+                    continue;
                 }
 
-                @Override
-                public void disconnect() {
-                    conn.disconnect();
+                boolean isChunked = hasChunkedTransferEncoding(headers.get("transfer-encoding"));
+                long contentLength = parseSingleContentLength(headers.get("content-length"));
+                if (isChunked && contentLength >= 0L) {
+                    throw new IOException("Conflicting Transfer-Encoding and Content-Length headers");
                 }
-            };
+
+                InputStream bodyStream;
+                if (statusCode == 204 || statusCode == 304) {
+                    bodyStream = new ByteArrayInputStream(new byte[0]);
+                } else if (isChunked) {
+                    bodyStream = new ChunkedBodyInputStream(in);
+                    contentLength = -1L;
+                } else if (contentLength >= 0L) {
+                    bodyStream = new ExactLengthInputStream(in, contentLength);
+                } else {
+                    bodyStream = in;
+                }
+                return new ParsedHttpResponse(statusCode, headers, contentLength, bodyStream);
+            }
+        }
+
+        private static String readAsciiLine(BufferedInputStream in, int maxLineLen, int[] totalBytes) throws IOException {
+            byte[] buf = new byte[256];
+            int pos = 0;
+            boolean sawAny = false;
+            while (true) {
+                int b = in.read();
+                if (b == -1) {
+                    return sawAny ? new String(buf, 0, pos, StandardCharsets.ISO_8859_1) : null;
+                }
+                sawAny = true;
+                totalBytes[0]++;
+                if (totalBytes[0] > MAX_HEADER_BYTES) {
+                    throw new IOException("HTTP response headers exceeded size limit");
+                }
+                if (b == '\n') {
+                    if (pos > 0 && buf[pos - 1] == '\r') {
+                        pos--;
+                    }
+                    return new String(buf, 0, pos, StandardCharsets.ISO_8859_1);
+                }
+                if (pos >= maxLineLen) {
+                    throw new IOException("HTTP header line too long");
+                }
+                if (pos == buf.length) {
+                    byte[] next = new byte[Math.min(maxLineLen, buf.length * 2)];
+                    System.arraycopy(buf, 0, next, 0, pos);
+                    buf = next;
+                }
+                buf[pos++] = (byte) b;
+            }
+        }
+
+        private static boolean hasChunkedTransferEncoding(List<String> values) throws IOException {
+            if (values == null || values.isEmpty()) return false;
+            boolean chunked = false;
+            for (String v : values) {
+                if (v == null) continue;
+                for (String token : v.split(",")) {
+                    String t = token.trim().toLowerCase(Locale.ROOT);
+                    if (t.isEmpty() || "identity".equals(t)) continue;
+                    if ("chunked".equals(t)) {
+                        chunked = true;
+                    } else {
+                        throw new IOException("Unsupported Transfer-Encoding: " + t);
+                    }
+                }
+            }
+            return chunked;
+        }
+
+        private static long parseSingleContentLength(List<String> values) throws IOException {
+            if (values == null || values.isEmpty()) return -1L;
+            long resolved = -1L;
+            for (String v : values) {
+                if (v == null || v.trim().isEmpty()) continue;
+                long parsed;
+                try {
+                    parsed = Long.parseLong(v.trim());
+                } catch (NumberFormatException e) {
+                    throw new IOException("Invalid Content-Length header");
+                }
+                if (parsed < 0L) {
+                    throw new IOException("Negative Content-Length header");
+                }
+                if (resolved != -1L && resolved != parsed) {
+                    throw new IOException("Conflicting Content-Length headers");
+                }
+                resolved = parsed;
+            }
+            return resolved;
+        }
+
+        private static final class ParsedHttpResponse {
+            final int statusCode;
+            final Map<String, List<String>> headers;
+            final long contentLength;
+            final InputStream bodyStream;
+
+            ParsedHttpResponse(
+                    int statusCode,
+                    Map<String, List<String>> headers,
+                    long contentLength,
+                    InputStream bodyStream
+            ) {
+                this.statusCode = statusCode;
+                this.headers = headers;
+                this.contentLength = contentLength;
+                this.bodyStream = bodyStream;
+            }
+        }
+
+        private static final class PinnedHttpDownloadConnection implements DownloadConnection {
+            private final SSLSocket sslSocket;
+            private final Socket rawSocket;
+            private final InetAddress connectedAddress;
+            private final ParsedHttpResponse response;
+
+            PinnedHttpDownloadConnection(
+                    SSLSocket sslSocket,
+                    Socket rawSocket,
+                    InetAddress connectedAddress,
+                    ParsedHttpResponse response
+            ) {
+                this.sslSocket = sslSocket;
+                this.rawSocket = rawSocket;
+                this.connectedAddress = connectedAddress;
+                this.response = response;
+            }
+
+            @Override
+            public int getResponseCode() {
+                return response.statusCode;
+            }
+
+            @Override
+            public String getHeaderField(String name) {
+                if (name == null) return null;
+                List<String> vals = response.headers.get(name.toLowerCase(Locale.ROOT));
+                if (vals == null || vals.isEmpty()) return null;
+                return vals.get(vals.size() - 1);
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return response.contentLength;
+            }
+
+            @Override
+            public InputStream getInputStream() {
+                return response.bodyStream;
+            }
+
+            @Override
+            public InputStream getErrorStream() {
+                return response.statusCode >= 400 ? response.bodyStream : null;
+            }
+
+            @Override
+            public InetAddress getConnectedAddress() {
+                return connectedAddress;
+            }
+
+            @Override
+            public void disconnect() {
+                closeSocketQuietly(sslSocket);
+                closeSocketQuietly(rawSocket);
+            }
+        }
+
+        private static final class ExactLengthInputStream extends FilterInputStream {
+            private long remaining;
+
+            ExactLengthInputStream(InputStream in, long expectedLength) {
+                super(in);
+                this.remaining = expectedLength;
+            }
+
+            @Override
+            public int read() throws IOException {
+                if (remaining <= 0L) return -1;
+                int b = in.read();
+                if (b == -1) {
+                    throw new EOFException("Truncated HTTP response stream (" + remaining + " bytes remaining)");
+                }
+                remaining--;
+                return b;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                if (len == 0) return 0;
+                if (remaining <= 0L) return -1;
+                int toRead = (int) Math.min(len, remaining);
+                int n = in.read(b, off, toRead);
+                if (n == -1) {
+                    throw new EOFException("Truncated HTTP response stream (" + remaining + " bytes remaining)");
+                }
+                remaining -= n;
+                return n;
+            }
+        }
+
+        private static final class ChunkedBodyInputStream extends InputStream {
+            private final BufferedInputStream in;
+            private long chunkRemaining = 0L;
+            private boolean needChunkHeader = true;
+            private boolean eof = false;
+
+            ChunkedBodyInputStream(BufferedInputStream in) {
+                this.in = in;
+            }
+
+            @Override
+            public int read() throws IOException {
+                byte[] single = new byte[1];
+                int n = read(single, 0, 1);
+                return n == -1 ? -1 : (single[0] & 0xFF);
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                if (eof) return -1;
+                if (len == 0) return 0;
+                while (true) {
+                    if (needChunkHeader) {
+                        String line = readChunkLine();
+                        if (line == null) {
+                            throw new EOFException("Unexpected EOF waiting for HTTP chunk size");
+                        }
+                        int semi = line.indexOf(';');
+                        String hex = (semi >= 0 ? line.substring(0, semi) : line).trim();
+                        long size;
+                        try {
+                            size = Long.parseLong(hex, 16);
+                        } catch (NumberFormatException nfe) {
+                            throw new IOException("Malformed HTTP chunk size: " + hex);
+                        }
+                        if (size < 0L) {
+                            throw new IOException("Negative HTTP chunk size");
+                        }
+                        if (size == 0L) {
+                            // Consume optional trailer lines through blank line
+                            while (true) {
+                                String trailer = readChunkLine();
+                                if (trailer == null || trailer.isEmpty()) break;
+                            }
+                            eof = true;
+                            return -1;
+                        }
+                        chunkRemaining = size;
+                        needChunkHeader = false;
+                    }
+                    int toRead = (int) Math.min(len, chunkRemaining);
+                    int n = in.read(b, off, toRead);
+                    if (n == -1) {
+                        throw new EOFException("Truncated HTTP chunk payload");
+                    }
+                    chunkRemaining -= n;
+                    if (chunkRemaining == 0L) {
+                        expectCrlf();
+                        needChunkHeader = true;
+                    }
+                    return n;
+                }
+            }
+
+            private String readChunkLine() throws IOException {
+                StringBuilder sb = new StringBuilder(32);
+                boolean any = false;
+                while (true) {
+                    int c = in.read();
+                    if (c == -1) {
+                        return any ? sb.toString() : null;
+                    }
+                    any = true;
+                    if (c == '\n') {
+                        int len = sb.length();
+                        if (len > 0 && sb.charAt(len - 1) == '\r') {
+                            sb.setLength(len - 1);
+                        }
+                        return sb.toString();
+                    }
+                    if (sb.length() >= 4096) {
+                        throw new IOException("Chunk header line too long");
+                    }
+                    sb.append((char) c);
+                }
+            }
+
+            private void expectCrlf() throws IOException {
+                int c1 = in.read();
+                if (c1 == '\r') {
+                    int c2 = in.read();
+                    if (c2 != '\n') throw new IOException("Invalid chunk terminator");
+                } else if (c1 != '\n') {
+                    throw new IOException("Invalid chunk terminator");
+                }
+            }
         }
     }
 
