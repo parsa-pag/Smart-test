@@ -321,7 +321,10 @@
     var tB = itemEpoch(b);
     var base = tB > tA ? Object.assign({}, a, b) : Object.assign({}, b, a);
     base.done = Boolean(a.done || b.done);
-    base.doneDay = base.done ? (b.doneDay || a.doneDay || base.date || '') : null;
+    var mergedTaskDate = normTaskDateKey(base.date);
+    base.doneDay = base.done
+      ? ((base.kind === 'day' && mergedTaskDate) ? mergedTaskDate : (b.doneDay || a.doneDay || mergedTaskDate || ''))
+      : null;
     var suA = Number(a.spentUpdatedAt || 0);
     var suB = Number(b.spentUpdatedAt || 0);
     if (suA || suB) {
@@ -601,7 +604,13 @@
       var aid = String(item.id).trim().slice(0, 80);
       var sec = Math.round(Number(item.deductedSec || 0));
       if (!aid || !Number.isFinite(sec) || sec <= 0 || sec > 50000 * 3600) return;
-      if (!adjMap[aid]) {
+      if (item.scope === 'day') {
+        var adjDay = normTaskDateKey(item.dateKey);
+        if (!adjDay) return;
+        if (!adjMap[aid]) {
+          adjMap[aid] = Object.assign({}, item, { id: aid, scope: 'day', dateKey: adjDay, deductedSec: sec });
+        }
+      } else if (!adjMap[aid]) {
         adjMap[aid] = Object.assign({}, item, { id: aid, deductedSec: sec });
       }
     });

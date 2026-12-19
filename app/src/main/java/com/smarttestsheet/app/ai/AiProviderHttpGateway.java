@@ -238,7 +238,8 @@ public final class AiProviderHttpGateway {
         public final String method;
         public final String url;
         public final String bodyJson;
-        public final String authHeader; // Native-only; never emit or log
+        public final String authHeaderName; // Native-only; never emit or log
+        public final String authHeader;     // Native-only; never emit or log
         public final Map<String, String> extraHeaders;
         public final int timeoutMs;
         public final boolean stream;
@@ -254,11 +255,27 @@ public final class AiProviderHttpGateway {
                 int timeoutMs,
                 boolean stream
         ) {
+            this(requestId, providerId, method, url, bodyJson, "Authorization", authHeader, extraHeaders, timeoutMs, stream);
+        }
+
+        public Request(
+                String requestId,
+                String providerId,
+                String method,
+                String url,
+                String bodyJson,
+                String authHeaderName,
+                String authHeader,
+                Map<String, String> extraHeaders,
+                int timeoutMs,
+                boolean stream
+        ) {
             this.requestId = requestId;
             this.providerId = providerId;
             this.method = method;
             this.url = url;
             this.bodyJson = bodyJson;
+            this.authHeaderName = (authHeaderName != null && !authHeaderName.isEmpty()) ? authHeaderName : "Authorization";
             this.authHeader = authHeader;
             this.extraHeaders = extraHeaders;
             this.timeoutMs = timeoutMs;
@@ -374,6 +391,11 @@ public final class AiProviderHttpGateway {
             return errJson(requestId, "INVALID_REQUEST", "Request payload exceeds limit", 0, "");
         }
         boolean requireAuth = spec.optBoolean("requireAuth", true);
+        String authScheme = spec.optString("authScheme", "bearer").trim().toLowerCase(Locale.ROOT);
+        if (authScheme.isEmpty()) authScheme = "bearer";
+        if (!"bearer".equals(authScheme) && !"x-goog-api-key".equals(authScheme)) {
+            return errJson(requestId, "INVALID_REQUEST", "Unsupported auth scheme", 0, "");
+        }
 
         // Synchronous syntax & literal host validation only; DNS runs asynchronously inside executor
         // so WebView bridge threads never block on slow/unreachable DNS lookups.
@@ -386,7 +408,11 @@ public final class AiProviderHttpGateway {
         if (requireAuth && (rawKey == null || rawKey.isEmpty())) {
             return errJson(requestId, "KEY_NOT_CONFIGURED", "API key is not configured for provider", 0, "");
         }
-        String authHeader = (rawKey != null && !rawKey.isEmpty()) ? ("Bearer " + rawKey) : "";
+        String authHeaderName = "x-goog-api-key".equals(authScheme) ? "x-goog-api-key" : "Authorization";
+        String authHeader = "";
+        if (rawKey != null && !rawKey.isEmpty()) {
+            authHeader = "x-goog-api-key".equals(authScheme) ? rawKey : ("Bearer " + rawKey);
+        }
 
         Map<String, String> extraHeaders = new ConcurrentHashMap<>();
         JSONObject hdrObj = spec.optJSONObject("headers");
@@ -415,6 +441,7 @@ public final class AiProviderHttpGateway {
                 method,
                 urlCheck.normalizedUrl,
                 bodyJson,
+                authHeaderName,
                 authHeader,
                 extraHeaders,
                 timeoutMs,
@@ -518,7 +545,7 @@ public final class AiProviderHttpGateway {
             conn.setUseCaches(false);
             conn.setRequestProperty("Accept", req.stream ? "text/event-stream, application/json" : "application/json");
             if (req.authHeader != null && !req.authHeader.isEmpty()) {
-                conn.setRequestProperty("Authorization", req.authHeader);
+                conn.setRequestProperty(req.authHeaderName, req.authHeader);
             }
             for (Map.Entry<String, String> entry : req.extraHeaders.entrySet()) {
                 conn.setRequestProperty(entry.getKey(), entry.getValue());

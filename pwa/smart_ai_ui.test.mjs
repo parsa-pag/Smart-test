@@ -577,7 +577,7 @@ test('Phase 4A UI: compact chat chrome & single-row teacher chips, next-week one
     assert.equal(assistantMsg.metadata.proposedPlan.valid, true);
 
     const chatHtml = smartAiUi.render();
-    assert.ok(chatHtml.includes('افزودن به برنامه هفته آینده'));
+    assert.ok(chatHtml.includes('وارد کردن برنامه به برنامه‌های درسی'));
 
     // 2) First click detects conflict on 2026-12-19 and prompts merge/replace without mutating schedule
     const msgKey = assistantMsg.id;
@@ -804,4 +804,162 @@ test('Phase 4B UI QA: mobile keyboard CSS, offline speed/license card, replace c
     globalThis.SMART_AI_INTELLIGENCE = prevGlobals.SMART_AI_INTELLIGENCE;
   }
 });
+
+test('Gemini preset UI, tool calling in sendMessage, generalized multi-date import with topic/priority, dedup, and Undo', async () => {
+  let hostTasks = [
+    { id: 'ex_today', title: 'مرور ریاضی', date: '2026-12-17', from: '15:00', to: '16:00', catId: 1, actType: 'review', done: false }
+  ];
+  let seq = 1;
+  let scheduledWeekOffset = null;
+  let callNum = 0;
+
+  const env = {
+    fetch: async (url, opts) => {
+      callNum++;
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      if (callNum === 1) {
+        assert.equal(opts.headers['x-goog-api-key'], 'AIzaSyTestUiFlowKey1234567890');
+        assert.equal(opts.headers.Authorization, undefined);
+        return {
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            id: 'int_ui_1',
+            status: 'requires_action',
+            outputs: [{ type: 'function_call', id: 'fc_ui_1', name: 'get_free_busy_slots', arguments: { startDate: '2026-12-17', endDate: '2026-12-17' } }]
+          })
+        };
+      }
+      assert.equal(body.previous_interaction_id, 'int_ui_1');
+      assert.equal(body.input[0].type, 'function_result');
+      const freeResult = JSON.parse(body.input[0].result);
+      assert.equal(freeResult.ok, true);
+      assert.ok(Array.isArray(freeResult.days) && freeResult.days.length === 1);
+      assert.ok(Array.isArray(freeResult.days[0].busySlots) && freeResult.days[0].busySlots.length === 1);
+
+      const payload = {
+        planTitle: 'برنامه فردا و پس‌فردا',
+        proposedTasks: [
+          { title: 'مرور ریاضی', date: '2026-12-17', from: '15:00', to: '16:00', catName: 'ریاضی', actType: 'review' }, // exact duplicate
+          { title: 'تست الکتریسیته', topic: 'مدار تک‌حلقه', date: '2026-12-18', from: '17:00', to: '18:30', catName: 'فیزیک', actType: 'تست', priority: 'high', testCount: 20, desc: 'سوالات علامت‌دار' },
+          { title: 'تاریخ نامعتبر', date: '2026-02-31', from: '09:00', to: '10:00' } // partial invalid
+        ]
+      };
+      return {
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          id: 'int_ui_2',
+          status: 'completed',
+          outputs: [{ type: 'text', text: 'برنامه بر اساس زمان‌های خالی شما آماده شد:\n```json\n' + JSON.stringify(payload) + '\n```' }]
+        })
+      };
+    }
+  };
+
+  const storage = smartAiCoreMod.createMemoryStorageAdapter();
+  const aiCore = smartAiCoreMod.createSmartAiCore({ storageAdapter: storage, platform: 'pwa', env });
+  aiCore.bindHost({
+    readSnapshot: () => ({ tasks: hostTasks.map(x => ({ ...x })), categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }], todayKey: '2026-12-17', tomorrowKey: '2026-12-18' }),
+    readCategoryIds: () => [1, 2],
+    applyTasks: (items) => {
+      const ids = [];
+      items.forEach(item => { const id = 'ai_g_' + (seq++); hostTasks.push({ id, ...item }); ids.push(id); });
+      return { ok: true, appliedTaskIds: ids, previousSnapshot: [] };
+    },
+    replaceTasksForDates: (dates, items) => {
+      const dSet = new Set(dates);
+      const removed = hostTasks.filter(t => dSet.has(t.date));
+      hostTasks = hostTasks.filter(t => !dSet.has(t.date));
+      const ids = [];
+      items.forEach(item => { const id = 'ai_gr_' + (seq++); hostTasks.push({ id, ...item }); ids.push(id); });
+      return { ok: true, appliedTaskIds: ids, previousSnapshot: removed };
+    },
+    restoreTasksSnapshot: (prev, addedIds) => {
+      const aSet = new Set(addedIds || []);
+      hostTasks = hostTasks.filter(t => !aSet.has(t.id));
+      (prev || []).forEach(t => hostTasks.push(t));
+      return { ok: true };
+    },
+    removeTasksByIds: (ids) => {
+      const rSet = new Set(ids || []);
+      hostTasks = hostTasks.filter(t => !rSet.has(t.id));
+      return { ok: true };
+    },
+    openScheduledWeek: (off) => { scheduledWeekOffset = off; }
+  });
+  const providers = smartAiProvidersMod.createProviderEngine({ aiCore, env, sleepFn: async () => {} });
+  const prevGlobals = { SMART_AI: globalThis.SMART_AI, SMART_AI_PROVIDERS: globalThis.SMART_AI_PROVIDERS, SMART_AI_INTELLIGENCE: globalThis.SMART_AI_INTELLIGENCE };
+  globalThis.SMART_AI = aiCore;
+  globalThis.SMART_AI_PROVIDERS = providers;
+  globalThis.SMART_AI_INTELLIGENCE = smartAiIntelMod;
+
+  try {
+    const ctrl = smartAiUi.init({
+      reset: true,
+      getIntelligenceInput: () => ({
+        today: '2026-12-17',
+        tomorrowKey: '2026-12-18',
+        existingTasks: hostTasks.map(x => ({ ...x })),
+        categories: [{ id: 1, name: 'ریاضی' }, { id: 2, name: 'فیزیک' }],
+        dailyGoalHours: 3
+      }),
+      toast: () => {},
+      openScheduledWeek: (off) => { scheduledWeekOffset = off; }
+    });
+    await ctrl.init();
+
+    // Open Gemini preset -> defaults to gemini-2.5-flash & x-goog-api-key
+    ctrl.openProviderForm('gemini');
+    assert.equal(ctrl.state.providerForm.model, 'gemini-2.5-flash');
+    assert.equal(ctrl.state.providerForm.authScheme, 'x-goog-api-key');
+
+    await ctrl.saveProviderForm({}, 'AIzaSyTestUiFlowKey1234567890');
+    ctrl.setSubView('providers');
+    const provHtml = smartAiUi.render();
+    assert.ok(provHtml.includes('Gemini Native'));
+    assert.ok(provHtml.includes('gemini-2.5-flash'));
+
+    // Send chat message triggering tool call + current-week date plan (2026-12-18 = Friday of current week -> offset 0!)
+    ctrl.setSubView('chat');
+    const sRes = await ctrl.sendMessage('برای فردا برنامه‌ریزی کن');
+    assert.equal(sRes.ok, true);
+    assert.equal(sRes.toolsUsed.length, 1);
+    assert.ok(sRes.proposedPlan && sRes.proposedPlan.valid);
+    assert.equal(sRes.proposedPlan.tasks.length, 1); // duplicate filtered
+    assert.equal(sRes.proposedPlan.duplicateCount, 1);
+    assert.equal(sRes.proposedPlan.skippedInvalid.length, 1);
+    assert.equal(sRes.proposedPlan.targetWeekOffset, 0);
+
+    const chatHtml = smartAiUi.render();
+    assert.ok(chatHtml.includes('وارد کردن برنامه به برنامه‌های درسی'));
+    assert.ok(chatHtml.includes('مدار تک‌حلقه'));
+    assert.ok(chatHtml.includes('اولویت بالا'));
+
+    // Apply generalized plan -> adds 1 non-duplicate task to host, reports skipped counts & jumps to week offset 0
+    const aMsg = ctrl.state.messages.find(m => m.role === 'assistant');
+    const impRes = await ctrl.applyChatPlan(aMsg.id);
+    assert.equal(impRes.ok, true);
+    assert.equal(impRes.appliedCount, 1);
+    assert.equal(impRes.duplicateSkipped, 1);
+    assert.equal(impRes.invalidSkipped, 1);
+    assert.equal(impRes.targetWeekOffset, 0);
+    assert.equal(hostTasks.length, 2);
+    assert.equal(hostTasks[1].topic, 'مدار تک‌حلقه');
+    assert.equal(hostTasks[1].priority, 'high');
+
+    ctrl.openNextWeekSchedule();
+    assert.equal(scheduledWeekOffset, 0);
+
+    // Undo restores exact prior state
+    const uRes = await ctrl.undoPlanBatch(impRes.batchId, true);
+    assert.equal(uRes.ok, true);
+    assert.equal(hostTasks.length, 1);
+  } finally {
+    globalThis.SMART_AI = prevGlobals.SMART_AI;
+    globalThis.SMART_AI_PROVIDERS = prevGlobals.SMART_AI_PROVIDERS;
+    globalThis.SMART_AI_INTELLIGENCE = prevGlobals.SMART_AI_INTELLIGENCE;
+  }
+});
+
 

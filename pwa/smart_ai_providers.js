@@ -19,7 +19,7 @@
   var PREF_ACTIVE_KEY = 'active_provider_id_v1';
   var SAFE_PROVIDER_ID_RE = /^[a-z0-9_-]{2,32}$/;
   var SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/+-]{1,128}$/;
-  var SECRET_REDACT_RE = /(sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*)/gi;
+  var SECRET_REDACT_RE = /(sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*|x-goog-api-key\s*[:=]\s*[A-Za-z0-9._~+/-]{8,})/gi;
 
   var DEFAULT_TIMEOUT_MS = 30000;
   var MIN_TIMEOUT_MS = 3000;
@@ -28,19 +28,39 @@
   var MAX_ALLOWED_RETRIES = 3;
   var MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
   var MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+  var MAX_TOOL_ROUNDS = 4;
   var PWA_VOLATILE_KEY_NOTICE = 'کلید API در نسخه وب/PWA فقط در حافظه موقت جلسه نگهداری می‌شود و با تازه‌سازی یا بستن صفحه پاک خواهد شد.';
   var PWA_CORS_NOTICE = 'در نسخه وب/PWA به دلیل محدودیت CORS مرورگر، برخی ارائه‌دهندگان (مثل OpenAI، Groq، Together و DeepSeek) ممکن است درخواست مستقیم را مسدود کنند؛ برای اتصال پایدار در مرورگر از Android/Desktop یا یک درگاه HTTPS مورد اعتماد خودتان استفاده کنید.';
   var PWA_PROXY_DISCLOSURE_NOTICE = 'در نسخه وب/PWA هنگام استفاده از نشانی سفارشی یا Proxy، تمام پیام‌ها و کلید API جلسه به سرور HTTPS انتخاب‌شده توسط شما ارسال می‌شوند و آن سرور می‌تواند محتوای درخواست را مشاهده کند. پیش از ادامه باید این مورد را صراحتاً تأیید کنید.';
 
   var PROVIDER_PRESETS = Object.freeze({
+    gemini: Object.freeze({
+      id: 'gemini',
+      label: 'Google Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      defaultModel: 'gemini-2.5-flash',
+      authScheme: 'x-goog-api-key',
+      apiFormat: 'gemini_interactions',
+      supportsStreaming: true,
+      supportsModelDiscovery: true,
+      supportsJsonMode: true,
+      supportsTools: true,
+      corsSupport: 'direct_often_supported',
+      chatPath: '/interactions',
+      modelsPath: '/models',
+      extraHeaders: {}
+    }),
     openai: Object.freeze({
       id: 'openai',
       label: 'OpenAI',
       baseUrl: 'https://api.openai.com/v1',
       defaultModel: '',
+      authScheme: 'bearer',
+      apiFormat: 'openai_chat',
       supportsStreaming: true,
       supportsModelDiscovery: true,
       supportsJsonMode: true,
+      supportsTools: true,
       corsSupport: 'proxy_recommended',
       chatPath: '/chat/completions',
       modelsPath: '/models',
@@ -476,16 +496,20 @@
 
   /* ==================== SSE CHUNK PARSER ==================== */
   function parseSseDelta(rawData) {
-    if (!rawData || typeof rawData !== 'string') return { done: false, delta: '', model: '', usage: null, finishReason: '' };
+    if (!rawData || typeof rawData !== 'string') return { done: false, delta: '', model: '', usage: null, finishReason: '', toolCallDeltas: null };
     var t = rawData.trim();
-    if (t === '[DONE]') return { done: true, delta: '', model: '', usage: null, finishReason: 'stop' };
+    if (t === '[DONE]') return { done: true, delta: '', model: '', usage: null, finishReason: 'stop', toolCallDeltas: null };
     var obj = safeParseJson(t, null);
-    if (!obj || typeof obj !== 'object') return { done: false, malformed: true, delta: '', model: '', usage: null, finishReason: '' };
-    if (obj.error) return { done: true, errorObj: obj.error, delta: '', model: '', usage: null, finishReason: '' };
+    if (!obj || typeof obj !== 'object') return { done: false, malformed: true, delta: '', model: '', usage: null, finishReason: '', toolCallDeltas: null };
+    if (obj.error) return { done: true, errorObj: obj.error, delta: '', model: '', usage: null, finishReason: '', toolCallDeltas: null };
     var choice = Array.isArray(obj.choices) && obj.choices[0] ? obj.choices[0] : null;
     var delta = '';
-    if (choice && choice.delta && typeof choice.delta.content === 'string') {
-      delta = choice.delta.content;
+    var toolCallDeltas = null;
+    if (choice && choice.delta) {
+      if (typeof choice.delta.content === 'string') delta = choice.delta.content;
+      if (Array.isArray(choice.delta.tool_calls) && choice.delta.tool_calls.length) {
+        toolCallDeltas = choice.delta.tool_calls;
+      }
     } else if (choice && choice.message && typeof choice.message.content === 'string') {
       delta = choice.message.content;
     }
@@ -494,7 +518,135 @@
       delta: delta,
       model: typeof obj.model === 'string' ? obj.model : '',
       usage: (obj.usage && typeof obj.usage === 'object') ? obj.usage : null,
-      finishReason: choice && typeof choice.finish_reason === 'string' ? choice.finish_reason : ''
+      finishReason: choice && typeof choice.finish_reason === 'string' ? choice.finish_reason : '',
+      toolCallDeltas: toolCallDeltas
+    };
+  }
+
+  function normalizeFunctionArguments(rawArgs) {
+    if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) return rawArgs;
+    if (typeof rawArgs === 'string' && rawArgs.trim()) {
+      var parsed = safeParseJson(rawArgs, null);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    }
+    return {};
+  }
+
+  function extractGeminiInteractionResult(rawObj, fallbackModel) {
+    if (!rawObj || typeof rawObj !== 'object') return null;
+    var obj = (rawObj.interaction && typeof rawObj.interaction === 'object') ? rawObj.interaction : rawObj;
+    var interactionId = typeof obj.id === 'string' ? obj.id : '';
+    var status = typeof obj.status === 'string' ? obj.status : '';
+    var outputs = Array.isArray(obj.outputs) ? obj.outputs : [];
+    var steps = Array.isArray(obj.steps) ? obj.steps : [];
+
+    var textParts = [];
+    var functionCalls = [];
+    var seenCallKeys = new Set();
+
+    var collectItems = function (list, collectText) {
+      list.forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (collectText && (item.type === 'text' || (!item.type && typeof item.text === 'string')) && typeof item.text === 'string') {
+          textParts.push(item.text);
+        }
+        if (item.type === 'function_call' && item.name) {
+          var callId = String(item.id || item.call_id || ('fc_' + functionCalls.length));
+          var dedupKey = callId + ':' + item.name;
+          if (!seenCallKeys.has(dedupKey)) {
+            seenCallKeys.add(dedupKey);
+            functionCalls.push({
+              id: callId,
+              name: String(item.name),
+              arguments: normalizeFunctionArguments(item.arguments),
+              rawArguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments || {})
+            });
+          }
+        }
+      });
+    };
+
+    collectItems(outputs, true);
+    collectItems(steps, textParts.length === 0);
+
+    return {
+      interactionId: interactionId,
+      status: status,
+      text: textParts.join(''),
+      functionCalls: functionCalls,
+      model: typeof obj.model === 'string' ? obj.model : (fallbackModel || ''),
+      usage: (obj.usage && typeof obj.usage === 'object') ? obj.usage : null
+    };
+  }
+
+  function parseGeminiInteractionsSseEvent(rawData) {
+    if (!rawData || typeof rawData !== 'string') {
+      return { done: false, delta: '', model: '', usage: null, status: '', interactionId: '', functionCallStart: null, functionCallDelta: null, interaction: null };
+    }
+    var t = rawData.trim();
+    if (t === '[DONE]') {
+      return { done: true, delta: '', model: '', usage: null, status: 'completed', interactionId: '', functionCallStart: null, functionCallDelta: null, interaction: null };
+    }
+    var obj = safeParseJson(t, null);
+    if (!obj || typeof obj !== 'object') {
+      return { done: false, malformed: true, delta: '', model: '', usage: null, status: '', interactionId: '', functionCallStart: null, functionCallDelta: null, interaction: null };
+    }
+    if (obj.error) {
+      return { done: true, errorObj: obj.error, delta: '', model: '', usage: null, status: 'failed', interactionId: '', functionCallStart: null, functionCallDelta: null, interaction: null };
+    }
+
+    var evType = String(obj.event_type || obj.type || '');
+    var idx = Number.isFinite(Number(obj.index)) ? Math.trunc(Number(obj.index)) : 0;
+    var deltaText = '';
+    var functionCallStart = null;
+    var functionCallDelta = null;
+    var interactionInfo = null;
+
+    if (evType === 'content.start' || evType === 'step.start') {
+      var item = obj.content || obj.step || null;
+      if (item && typeof item === 'object' && item.type === 'function_call') {
+        functionCallStart = {
+          index: idx,
+          id: String(item.id || item.call_id || ('fc_' + idx)),
+          name: String(item.name || ''),
+          arguments: item.arguments
+        };
+      }
+    } else if (evType === 'content.delta' || evType === 'step.delta' || (!evType && obj.delta && typeof obj.delta === 'object')) {
+      var d = obj.delta || {};
+      if (d.type === 'text' && typeof d.text === 'string') {
+        deltaText = d.text;
+      } else if (d.type === 'function_call') {
+        functionCallDelta = {
+          index: idx,
+          id: d.id ? String(d.id) : '',
+          name: d.name ? String(d.name) : '',
+          arguments: d.arguments,
+          partialArguments: typeof d.partial_arguments === 'string' ? d.partial_arguments : ''
+        };
+      } else if ((d.type === 'arguments' || d.type === 'arguments_delta') && typeof d.partial_arguments === 'string') {
+        functionCallDelta = {
+          index: idx,
+          id: '',
+          name: '',
+          partialArguments: d.partial_arguments
+        };
+      }
+    } else if (evType === 'interaction.complete' || evType === 'interaction.completed' || obj.interaction) {
+      interactionInfo = extractGeminiInteractionResult(obj, '');
+    }
+
+    return {
+      done: evType === 'interaction.complete' || evType === 'interaction.completed',
+      eventType: evType,
+      delta: deltaText,
+      model: interactionInfo && interactionInfo.model ? interactionInfo.model : (typeof obj.model === 'string' ? obj.model : ''),
+      usage: interactionInfo && interactionInfo.usage ? interactionInfo.usage : ((obj.usage && typeof obj.usage === 'object') ? obj.usage : null),
+      status: interactionInfo ? interactionInfo.status : '',
+      interactionId: interactionInfo ? interactionInfo.interactionId : '',
+      functionCallStart: functionCallStart,
+      functionCallDelta: functionCallDelta,
+      interaction: interactionInfo
     };
   }
 
@@ -772,6 +924,7 @@
             method: spec.method,
             bodyJson: spec.bodyJson || '',
             headers: spec.headers || {},
+            authScheme: spec.authScheme || 'bearer',
             timeoutMs: timeoutMs,
             stream: Boolean(spec.stream),
             requireAuth: spec.requireAuth !== false
@@ -832,6 +985,7 @@
             method: spec.method,
             bodyJson: spec.bodyJson || '',
             headers: spec.headers || {},
+            authScheme: spec.authScheme || 'bearer',
             timeoutMs: timeoutMs,
             stream: Boolean(spec.stream),
             requireAuth: spec.requireAuth !== false
@@ -888,7 +1042,13 @@
 
         try {
           var headers = { Accept: spec.stream ? 'text/event-stream, application/json' : 'application/json' };
-          if (rawKey) headers.Authorization = 'Bearer ' + rawKey;
+          if (rawKey) {
+            if (spec.authScheme === 'x-goog-api-key') {
+              headers['x-goog-api-key'] = rawKey;
+            } else {
+              headers.Authorization = 'Bearer ' + rawKey;
+            }
+          }
           if (spec.method === 'POST' && spec.bodyJson) {
             headers['Content-Type'] = 'application/json; charset=utf-8';
           }
@@ -1101,6 +1261,8 @@
         });
       }
 
+      var authScheme = (rawCfg.authScheme === 'x-goog-api-key' || preset.authScheme === 'x-goog-api-key') ? 'x-goog-api-key' : 'bearer';
+      var apiFormat = (rawCfg.apiFormat === 'gemini_interactions' || preset.apiFormat === 'gemini_interactions') ? 'gemini_interactions' : 'openai_chat';
       var sanitized = {
         id: id,
         preset: presetKey,
@@ -1110,10 +1272,13 @@
         model: isOffline ? OFFLINE_MODEL_ID : model,
         chatPath: preset.chatPath,
         modelsPath: preset.modelsPath,
+        authScheme: isOffline ? 'none' : authScheme,
+        apiFormat: isOffline ? 'offline_local' : apiFormat,
         requiresAuth: !isOffline,
         supportsStreaming: rawCfg.supportsStreaming !== undefined ? Boolean(rawCfg.supportsStreaming) : preset.supportsStreaming,
         supportsModelDiscovery: isOffline ? false : (rawCfg.supportsModelDiscovery !== undefined ? Boolean(rawCfg.supportsModelDiscovery) : preset.supportsModelDiscovery),
         supportsJsonMode: isOffline ? false : (rawCfg.supportsJsonMode !== undefined ? Boolean(rawCfg.supportsJsonMode) : preset.supportsJsonMode),
+        supportsTools: isOffline ? false : (rawCfg.supportsTools !== undefined ? Boolean(rawCfg.supportsTools) : Boolean(preset.supportsTools !== false)),
         corsSupport: preset.corsSupport || 'unknown',
         proxyDisclosureAccepted: Boolean(rawCfg.proxyDisclosureAccepted),
         extraHeaders: safeHeaders,
@@ -1319,50 +1484,178 @@
         return await executeOfflineChatCompletion(cfg, finalMessages, r);
       }
 
+      var isGeminiFormat = cfg.apiFormat === 'gemini_interactions' || cfg.preset === 'gemini' || cfg.id === 'gemini';
+      var authScheme = cfg.authScheme || (isGeminiFormat ? 'x-goog-api-key' : 'bearer');
       var wantsStream = Boolean(r.stream && cfg.supportsStreaming && typeof r.onDelta === 'function');
       var maxRetries = Math.max(0, Math.min(MAX_ALLOWED_RETRIES, Number.isFinite(Number(r.maxRetries)) ? Math.trunc(Number(r.maxRetries)) : DEFAULT_MAX_RETRIES));
       var timeoutMs = Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Number(r.timeoutMs) || DEFAULT_TIMEOUT_MS));
       var requestId = r.requestId || makeReqId('air');
       var startedAt = Date.now();
+      var declaredTools = Array.isArray(r.tools) ? r.tools.filter(function (t) { return t && typeof t.name === 'string' && t.name; }) : [];
+      var canUseTools = Boolean(declaredTools.length > 0 && typeof r.toolExecutor === 'function' && cfg.supportsTools !== false);
 
-      var buildPayload = function (useStream) {
+      // Separate system instructions and conversation messages for provider formatters
+      var sysInstructions = [];
+      var dialogMessages = [];
+      for (var fi = 0; fi < finalMessages.length; fi++) {
+        var fm = finalMessages[fi];
+        if (fm.role === 'system') sysInstructions.push(fm.content);
+        else dialogMessages.push({ role: fm.role, content: fm.content });
+      }
+      if (!dialogMessages.length) {
+        dialogMessages.push({ role: 'user', content: sysInstructions.join('\n') || 'سلام' });
+      }
+
+      var openAiMessages = finalMessages.slice();
+      var geminiInputTurns = dialogMessages.map(function (dm) {
+        return { role: dm.role === 'assistant' ? 'model' : 'user', content: [{ type: 'text', text: dm.content }] };
+      });
+      var geminiPrevInteractionId = '';
+      var geminiPendingToolResults = null;
+
+      var buildPayload = function (useStream, allowToolsThisRound) {
+        var activeTools = (allowToolsThisRound && canUseTools) ? declaredTools : [];
+        if (isGeminiFormat) {
+          var gBody = {
+            model: model,
+            stream: Boolean(useStream)
+          };
+          var sysJoined = sysInstructions.join('\n\n').trim();
+          if (sysJoined) gBody.system_instruction = sysJoined;
+          if (geminiPrevInteractionId && geminiPendingToolResults) {
+            gBody.previous_interaction_id = geminiPrevInteractionId;
+            gBody.input = geminiPendingToolResults;
+          } else {
+            gBody.input = geminiInputTurns;
+          }
+          if (activeTools.length > 0) {
+            gBody.tools = activeTools.map(function (t) {
+              return {
+                type: 'function',
+                name: t.name,
+                description: t.description || '',
+                parameters: t.parameters || { type: 'object', properties: {} }
+              };
+            });
+          }
+          var genConfig = {};
+          if (Number.isFinite(Number(r.temperature))) {
+            genConfig.temperature = Math.max(0, Math.min(2, Number(r.temperature)));
+          }
+          if (Number.isFinite(Number(r.maxTokens)) && Number(r.maxTokens) > 0) {
+            genConfig.max_output_tokens = Math.min(32768, Math.round(Number(r.maxTokens)));
+          }
+          if (r.responseSchema && cfg.supportsJsonMode && !useStream && activeTools.length === 0) {
+            genConfig.response_mime_type = 'application/json';
+          }
+          if (Object.keys(genConfig).length > 0) {
+            gBody.generation_config = genConfig;
+          }
+          return JSON.stringify(gBody);
+        }
+
         var body = {
           model: model,
-          messages: finalMessages,
+          messages: openAiMessages,
           stream: Boolean(useStream)
         };
+        if (activeTools.length > 0) {
+          body.tools = activeTools.map(function (t) {
+            return {
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description || '',
+                parameters: t.parameters || { type: 'object', properties: {} }
+              }
+            };
+          });
+          body.tool_choice = 'auto';
+        }
         if (Number.isFinite(Number(r.temperature))) {
           body.temperature = Math.max(0, Math.min(2, Number(r.temperature)));
         }
         if (Number.isFinite(Number(r.maxTokens)) && Number(r.maxTokens) > 0) {
           body.max_tokens = Math.min(32768, Math.round(Number(r.maxTokens)));
         }
-        if (r.responseSchema && cfg.supportsJsonMode && !useStream) {
+        if (r.responseSchema && cfg.supportsJsonMode && !useStream && activeTools.length === 0) {
           body.response_format = { type: 'json_object' };
         }
         return JSON.stringify(body);
       };
 
-      var executeOnce = async function (useStream, attemptId) {
+      var executeOnce = async function (useStream, attemptId, allowToolsThisRound) {
         var streamText = '';
         var streamModel = model;
         var streamUsage = null;
         var streamFinish = '';
         var streamMalformed = false;
         var streamErrorObj = null;
+        var streamInteractionId = '';
+        var streamFunctionCallsMap = new Map();
+        var streamFinalInteraction = null;
+
+        var chatPath = cfg.chatPath || (isGeminiFormat ? '/interactions' : '/chat/completions');
+        if (isGeminiFormat && useStream && chatPath.indexOf('?') === -1) {
+          chatPath = chatPath + '?alt=sse';
+        }
 
         var rawResp = await executeTransport({
           requestId: attemptId,
           providerId: cfg.id,
           baseUrl: cfg.baseUrl,
-          path: cfg.chatPath || '/chat/completions',
+          path: chatPath,
           method: 'POST',
-          bodyJson: buildPayload(useStream),
+          bodyJson: buildPayload(useStream, allowToolsThisRound),
           headers: cfg.extraHeaders,
+          authScheme: authScheme,
           timeoutMs: timeoutMs,
           stream: useStream,
           requireAuth: true
         }, function (rawChunk) {
+          if (isGeminiFormat) {
+            var gEvt = parseGeminiInteractionsSseEvent(rawChunk);
+            if (gEvt.malformed) {
+              streamMalformed = true;
+              return;
+            }
+            if (gEvt.errorObj) {
+              streamErrorObj = gEvt.errorObj;
+              return;
+            }
+            if (gEvt.model) streamModel = gEvt.model;
+            if (gEvt.usage) streamUsage = gEvt.usage;
+            if (gEvt.status) streamFinish = gEvt.status;
+            if (gEvt.interactionId) streamInteractionId = gEvt.interactionId;
+            if (gEvt.functionCallStart) {
+              var fs = gEvt.functionCallStart;
+              var existingFs = streamFunctionCallsMap.get(fs.index) || { id: fs.id, name: fs.name, argText: '', argObj: null };
+              if (fs.id) existingFs.id = fs.id;
+              if (fs.name) existingFs.name = fs.name;
+              if (fs.arguments && typeof fs.arguments === 'object') existingFs.argObj = fs.arguments;
+              else if (typeof fs.arguments === 'string') existingFs.argText += fs.arguments;
+              streamFunctionCallsMap.set(fs.index, existingFs);
+            }
+            if (gEvt.functionCallDelta) {
+              var fd = gEvt.functionCallDelta;
+              var existingFd = streamFunctionCallsMap.get(fd.index) || { id: fd.id || ('fc_' + fd.index), name: fd.name || '', argText: '', argObj: null };
+              if (fd.id) existingFd.id = fd.id;
+              if (fd.name) existingFd.name = fd.name;
+              if (fd.arguments && typeof fd.arguments === 'object') existingFd.argObj = fd.arguments;
+              else if (typeof fd.arguments === 'string') existingFd.argText += fd.arguments;
+              if (fd.partialArguments) existingFd.argText += fd.partialArguments;
+              streamFunctionCallsMap.set(fd.index, existingFd);
+            }
+            if (gEvt.interaction) {
+              streamFinalInteraction = gEvt.interaction;
+            }
+            if (gEvt.delta) {
+              streamText += gEvt.delta;
+              if (typeof r.onDelta === 'function') r.onDelta(gEvt.delta, streamText);
+            }
+            return;
+          }
+
           var parsedChunk = parseSseDelta(rawChunk);
           if (parsedChunk.malformed) {
             streamMalformed = true;
@@ -1375,6 +1668,19 @@
           if (parsedChunk.model) streamModel = parsedChunk.model;
           if (parsedChunk.usage) streamUsage = parsedChunk.usage;
           if (parsedChunk.finishReason) streamFinish = parsedChunk.finishReason;
+          if (Array.isArray(parsedChunk.toolCallDeltas)) {
+            parsedChunk.toolCallDeltas.forEach(function (tcd) {
+              if (!tcd || typeof tcd !== 'object') return;
+              var idxKey = Number.isFinite(Number(tcd.index)) ? Number(tcd.index) : 0;
+              var entry = streamFunctionCallsMap.get(idxKey) || { id: '', name: '', argText: '', argObj: null };
+              if (tcd.id) entry.id = String(tcd.id);
+              if (tcd.function) {
+                if (tcd.function.name) entry.name = String(tcd.function.name);
+                if (typeof tcd.function.arguments === 'string') entry.argText += tcd.function.arguments;
+              }
+              streamFunctionCallsMap.set(idxKey, entry);
+            });
+          }
           if (parsedChunk.delta) {
             streamText += parsedChunk.delta;
             if (typeof r.onDelta === 'function') r.onDelta(parsedChunk.delta, streamText);
@@ -1396,18 +1702,71 @@
               retryAfterMs: 0
             };
           }
-          if (streamMalformed && !streamText) {
+          var collectedCalls = [];
+          if (streamFinalInteraction && Array.isArray(streamFinalInteraction.functionCalls) && streamFinalInteraction.functionCalls.length) {
+            collectedCalls = streamFinalInteraction.functionCalls;
+          } else if (streamFunctionCallsMap.size > 0) {
+            Array.from(streamFunctionCallsMap.keys()).sort(function (a, b) { return a - b; }).forEach(function (k) {
+              var fc = streamFunctionCallsMap.get(k);
+              if (fc && fc.name) {
+                collectedCalls.push({
+                  id: fc.id || ('fc_' + k),
+                  name: fc.name,
+                  arguments: fc.argObj || normalizeFunctionArguments(fc.argText),
+                  rawArguments: fc.argText || JSON.stringify(fc.argObj || {})
+                });
+              }
+            });
+          }
+          if (!streamText && streamFinalInteraction && streamFinalInteraction.text) {
+            streamText = streamFinalInteraction.text;
+            if (streamText && typeof r.onDelta === 'function') r.onDelta(streamText, streamText);
+          }
+          if (streamMalformed && !streamText && !collectedCalls.length) {
             return {
               ok: false,
               error: { code: 'MALFORMED_RESPONSE', status: rawResp.status, message: 'Malformed streaming chunk received', retryable: false },
               retryAfterMs: 0
             };
           }
-          return { ok: true, streamed: true, text: streamText, model: streamModel, usage: streamUsage, finishReason: streamFinish };
+          return {
+            ok: true,
+            streamed: true,
+            text: streamText,
+            model: streamModel,
+            usage: streamUsage,
+            finishReason: streamFinish,
+            interactionId: streamInteractionId || (streamFinalInteraction && streamFinalInteraction.interactionId) || '',
+            functionCalls: collectedCalls
+          };
         }
 
         // Non-streaming JSON response (also serves as fallback when server ignores stream:true)
         var parsed = safeParseJson(rawResp.body, null);
+        if (isGeminiFormat) {
+          var gRes = extractGeminiInteractionResult(parsed, model);
+          if (!gRes || (!gRes.text && (!gRes.functionCalls || !gRes.functionCalls.length))) {
+            return {
+              ok: false,
+              error: { code: 'MALFORMED_RESPONSE', status: rawResp.status, message: 'Malformed Gemini interaction response', retryable: false },
+              retryAfterMs: 0
+            };
+          }
+          if (useStream && gRes.text && typeof r.onDelta === 'function') {
+            r.onDelta(gRes.text, gRes.text);
+          }
+          return {
+            ok: true,
+            streamed: false,
+            text: gRes.text,
+            model: gRes.model || model,
+            usage: gRes.usage,
+            finishReason: gRes.status || 'completed',
+            interactionId: gRes.interactionId || '',
+            functionCalls: gRes.functionCalls || []
+          };
+        }
+
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.choices) || !parsed.choices[0]) {
           return {
             ok: false,
@@ -1419,6 +1778,19 @@
         var msgContent = ch && ch.message && typeof ch.message.content === 'string'
           ? ch.message.content
           : (typeof ch.text === 'string' ? ch.text : '');
+        var oaCalls = [];
+        if (ch && ch.message && Array.isArray(ch.message.tool_calls)) {
+          ch.message.tool_calls.forEach(function (tc, idxTc) {
+            if (tc && tc.function && tc.function.name) {
+              oaCalls.push({
+                id: String(tc.id || ('call_' + idxTc)),
+                name: String(tc.function.name),
+                arguments: normalizeFunctionArguments(tc.function.arguments),
+                rawArguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments || {})
+              });
+            }
+          });
+        }
         if (useStream && msgContent && typeof r.onDelta === 'function') {
           r.onDelta(msgContent, msgContent);
         }
@@ -1428,7 +1800,9 @@
           text: msgContent,
           model: typeof parsed.model === 'string' ? parsed.model : model,
           usage: (parsed.usage && typeof parsed.usage === 'object') ? parsed.usage : null,
-          finishReason: ch && typeof ch.finish_reason === 'string' ? ch.finish_reason : ''
+          finishReason: ch && typeof ch.finish_reason === 'string' ? ch.finish_reason : '',
+          interactionId: '',
+          functionCalls: oaCalls
         };
       };
 
@@ -1436,61 +1810,153 @@
       var fellBackFromStream = false;
       var lastError = null;
       var attempts = 0;
+      var executedTools = [];
+      var finalRes = null;
 
-      for (var attempt = 0; attempt <= maxRetries; attempt++) {
-        attempts++;
-        var attemptId = attempt === 0 ? requestId : (requestId + '_r' + attempt);
-        var res = await executeOnce(useStreamNow, attemptId);
+      var runRoundWithRetries = async function (roundIdx, allowToolsThisRound) {
+        for (var attempt = 0; attempt <= maxRetries; attempt++) {
+          attempts++;
+          var attemptId = (roundIdx === 0 && attempt === 0)
+            ? requestId
+            : (requestId + '_t' + roundIdx + '_r' + attempt);
+          var res = await executeOnce(useStreamNow, attemptId, allowToolsThisRound);
+          if (res.ok) return { ok: true, res: res };
 
-        if (res.ok) {
-          var allowedCatIds = (r.allowedCatIds && Array.isArray(r.allowedCatIds)) ? r.allowedCatIds : null;
-          var validated = parseUntrustedAssistantOutput(res.text, r.responseSchema, aiCore.plans.validateTasks, allowedCatIds);
-          if (r.responseSchema && validated.schemaValid === false) {
-            return {
-              ok: false,
-              requestId: requestId,
-              providerId: cfg.id,
-              model: res.model,
-              code: 'SCHEMA_VALIDATION_FAILED',
-              error: validated.schemaErrors.join('; '),
-              schemaErrors: validated.schemaErrors,
-              assistantText: validated.assistantText,
-              latencyMs: Date.now() - startedAt,
-              attempts: attempts
-            };
+          lastError = res.error;
+          if (useStreamNow && lastError.code === 'UNSUPPORTED_STREAMING' && !fellBackFromStream) {
+            useStreamNow = false;
+            fellBackFromStream = true;
+            continue;
           }
-          return {
-            ok: true,
-            requestId: requestId,
-            providerId: cfg.id,
-            model: res.model,
-            assistantText: validated.assistantText,
-            rawText: validated.rawText,
-            parsedJson: validated.parsedJson,
-            proposedPlan: validated.proposedPlan,
-            schemaValid: validated.schemaValid,
-            usage: res.usage,
-            finishReason: res.finishReason,
-            streamed: res.streamed,
-            fellBackFromStream: fellBackFromStream,
-            attempts: attempts,
-            latencyMs: Date.now() - startedAt
-          };
+          if (!lastError.retryable || attempt >= maxRetries || (r.signal && r.signal.aborted)) {
+            return { ok: false };
+          }
+          var backoffMs = res.retryAfterMs > 0 ? res.retryAfterMs : Math.min(4000, 250 * Math.pow(2, attempt));
+          await sleepFn(backoffMs);
         }
+        return { ok: false };
+      };
 
-        lastError = res.error;
-        // Streaming unsupported? Retry once immediately with non-streaming fallback
-        if (useStreamNow && lastError.code === 'UNSUPPORTED_STREAMING' && !fellBackFromStream) {
-          useStreamNow = false;
-          fellBackFromStream = true;
-          continue;
-        }
-        // Never retry auth, invalid-request, credit, unsupported model, or cancellation errors
-        if (!lastError.retryable || attempt >= maxRetries || (r.signal && r.signal.aborted)) {
+      var totalRounds = canUseTools ? (MAX_TOOL_ROUNDS + 1) : 1;
+      for (var round = 0; round < totalRounds; round++) {
+        var allowToolsNow = canUseTools && round < MAX_TOOL_ROUNDS;
+        var roundOutcome = await runRoundWithRetries(round, allowToolsNow);
+        if (!roundOutcome.ok) {
+          finalRes = null;
           break;
         }
-        var backoffMs = res.retryAfterMs > 0 ? res.retryAfterMs : Math.min(4000, 250 * Math.pow(2, attempt));
-        await sleepFn(backoffMs);
+        var roundRes = roundOutcome.res;
+        var fCalls = Array.isArray(roundRes.functionCalls) ? roundRes.functionCalls : [];
+        if (!allowToolsNow || !fCalls.length) {
+          finalRes = roundRes;
+          break;
+        }
+
+        // Execute requested internal tools deterministically & continue turn
+        var gToolResults = [];
+        var gModelParts = [];
+        var oaAssistantCalls = [];
+        var oaToolMsgs = [];
+
+        for (var ti = 0; ti < fCalls.length; ti++) {
+          var fc = fCalls[ti];
+          var toolOut;
+          try {
+            if (typeof r.onToolCall === 'function') {
+              try { r.onToolCall({ phase: 'start', name: fc.name, id: fc.id }); } catch (cbErr) {}
+            }
+            toolOut = await r.toolExecutor({ id: fc.id, name: fc.name, arguments: fc.arguments || {} });
+          } catch (toolErr) {
+            toolOut = { ok: false, code: 'TOOL_ERROR', error: String(toolErr && toolErr.message ? toolErr.message : 'Tool execution failed') };
+          }
+          if (typeof r.onToolCall === 'function') {
+            try { r.onToolCall({ phase: 'done', name: fc.name, id: fc.id, ok: Boolean(toolOut && toolOut.ok !== false) }); } catch (cbErr2) {}
+          }
+          executedTools.push({
+            id: fc.id,
+            name: fc.name,
+            ok: Boolean(toolOut && toolOut.ok !== false)
+          });
+          var resultJsonStr = JSON.stringify(toolOut != null ? toolOut : { ok: false });
+          gModelParts.push({ type: 'function_call', id: fc.id, name: fc.name, arguments: fc.arguments || {} });
+          gToolResults.push({
+            type: 'function_result',
+            name: fc.name,
+            call_id: fc.id,
+            is_error: Boolean(toolOut && toolOut.ok === false),
+            result: resultJsonStr
+          });
+          oaAssistantCalls.push({
+            id: fc.id,
+            type: 'function',
+            function: { name: fc.name, arguments: fc.rawArguments || JSON.stringify(fc.arguments || {}) }
+          });
+          oaToolMsgs.push({
+            role: 'tool',
+            tool_call_id: fc.id,
+            name: fc.name,
+            content: resultJsonStr
+          });
+        }
+
+        if (isGeminiFormat) {
+          if (roundRes.interactionId) {
+            geminiPrevInteractionId = roundRes.interactionId;
+            geminiPendingToolResults = gToolResults;
+          } else {
+            geminiPrevInteractionId = '';
+            geminiPendingToolResults = null;
+            geminiInputTurns.push({ role: 'model', content: gModelParts });
+            geminiInputTurns.push({ role: 'user', content: gToolResults });
+          }
+        } else {
+          openAiMessages.push({
+            role: 'assistant',
+            content: roundRes.text || null,
+            tool_calls: oaAssistantCalls
+          });
+          for (var oti = 0; oti < oaToolMsgs.length; oti++) {
+            openAiMessages.push(oaToolMsgs[oti]);
+          }
+        }
+      }
+
+      if (finalRes) {
+        var allowedCatIds = (r.allowedCatIds && Array.isArray(r.allowedCatIds)) ? r.allowedCatIds : null;
+        var validated = parseUntrustedAssistantOutput(finalRes.text, r.responseSchema, aiCore.plans.validateTasks, allowedCatIds);
+        if (r.responseSchema && validated.schemaValid === false) {
+          return {
+            ok: false,
+            requestId: requestId,
+            providerId: cfg.id,
+            model: finalRes.model,
+            code: 'SCHEMA_VALIDATION_FAILED',
+            error: validated.schemaErrors.join('; '),
+            schemaErrors: validated.schemaErrors,
+            assistantText: validated.assistantText,
+            latencyMs: Date.now() - startedAt,
+            attempts: attempts
+          };
+        }
+        return {
+          ok: true,
+          requestId: requestId,
+          providerId: cfg.id,
+          model: finalRes.model,
+          assistantText: validated.assistantText,
+          rawText: validated.rawText,
+          parsedJson: validated.parsedJson,
+          proposedPlan: validated.proposedPlan,
+          schemaValid: validated.schemaValid,
+          usage: finalRes.usage,
+          finishReason: finalRes.finishReason,
+          interactionId: finalRes.interactionId || '',
+          toolsUsed: executedTools,
+          streamed: finalRes.streamed,
+          fellBackFromStream: fellBackFromStream,
+          attempts: attempts,
+          latencyMs: Date.now() - startedAt
+        };
       }
 
       return {
@@ -1518,13 +1984,20 @@
       if (isPwaDirectBrowserMode() && cfg.preset === 'custom' && cfg.proxyDisclosureAccepted !== true) {
         return { ok: false, code: 'PROXY_DISCLOSURE_REQUIRED', supported: false, models: [], error: PWA_PROXY_DISCLOSURE_NOTICE };
       }
+      var isGeminiFormat = cfg.apiFormat === 'gemini_interactions' || cfg.preset === 'gemini' || cfg.id === 'gemini';
+      var authScheme = cfg.authScheme || (isGeminiFormat ? 'x-goog-api-key' : 'bearer');
+      var modelsPath = cfg.modelsPath || '/models';
+      if (isGeminiFormat && modelsPath.indexOf('?') === -1) {
+        modelsPath = modelsPath + '?pageSize=100';
+      }
       var rawResp = await executeTransport({
         requestId: makeReqId('mod'),
         providerId: cfg.id,
         baseUrl: cfg.baseUrl,
-        path: cfg.modelsPath || '/models',
+        path: modelsPath,
         method: 'GET',
         headers: cfg.extraHeaders,
+        authScheme: authScheme,
         timeoutMs: Math.max(MIN_TIMEOUT_MS, Math.min(30000, Number(o.timeoutMs) || 15000)),
         stream: false,
         requireAuth: true
@@ -1536,18 +2009,43 @@
         return { ok: false, code: classified.code, status: classified.status, error: classified.message, supported: true, models: [] };
       }
       var parsed = safeParseJson(rawResp.body, null);
-      if (!parsed || !Array.isArray(parsed.data)) {
-        return { ok: false, code: 'MALFORMED_RESPONSE', supported: true, models: [], error: 'Malformed model list response' };
+      if (parsed && Array.isArray(parsed.data)) {
+        var models = parsed.data
+          .filter(function (m) { return m && typeof m.id === 'string' && m.id.trim().length > 0; })
+          .map(function (m) {
+            return {
+              id: cleanStr(m.id, 128),
+              ownedBy: typeof m.owned_by === 'string' ? cleanStr(m.owned_by, 64) : ''
+            };
+          });
+        return { ok: true, supported: true, providerId: cfg.id, models: models };
       }
-      var models = parsed.data
-        .filter(function (m) { return m && typeof m.id === 'string' && m.id.trim().length > 0; })
-        .map(function (m) {
-          return {
-            id: cleanStr(m.id, 128),
-            ownedBy: typeof m.owned_by === 'string' ? cleanStr(m.owned_by, 64) : ''
-          };
-        });
-      return { ok: true, supported: true, providerId: cfg.id, models: models };
+      if (parsed && Array.isArray(parsed.models)) {
+        var gemModels = parsed.models
+          .filter(function (m) {
+            if (!m || typeof m.name !== 'string') return false;
+            var methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+            if (methods.length > 0 && !methods.some(function (mt) {
+              return mt === 'generateContent' || mt === 'bidiGenerateContent' || mt === 'generateAnswer';
+            })) {
+              return false;
+            }
+            var rawId = m.name.replace(/^models\//, '').trim();
+            return Boolean(rawId) && SAFE_MODEL_ID_RE.test(rawId) && !/(?:embedding|aqa|imagen|veo)/i.test(rawId);
+          })
+          .map(function (m) {
+            var id = cleanStr(m.name.replace(/^models\//, ''), 128);
+            return {
+              id: id,
+              displayName: typeof m.displayName === 'string' ? cleanStr(m.displayName, 128) : id,
+              ownedBy: 'google',
+              inputTokenLimit: Number(m.inputTokenLimit || 0) || undefined,
+              outputTokenLimit: Number(m.outputTokenLimit || 0) || undefined
+            };
+          });
+        return { ok: true, supported: true, providerId: cfg.id, models: gemModels };
+      }
+      return { ok: false, code: 'MALFORMED_RESPONSE', supported: true, models: [], error: 'Malformed model list response' };
     }
 
     function buildOfflinePrompts(finalMessages) {
@@ -1811,11 +2309,12 @@
       if (!cfg.model) {
         return { ok: false, providerId: pid, code: 'UNSUPPORTED_MODEL', error: 'Select a model to test connection', latencyMs: Date.now() - startedAt };
       }
+      var isGeminiTest = cfg.apiFormat === 'gemini_interactions' || cfg.preset === 'gemini' || cfg.id === 'gemini';
       var ping = await sendChatCompletion({
         providerId: pid,
         model: cfg.model,
         messages: [{ role: 'user', content: 'ping' }],
-        maxTokens: 1,
+        maxTokens: isGeminiTest ? 64 : 1,
         temperature: 0,
         stream: false,
         maxRetries: 0,
@@ -1887,6 +2386,8 @@
     parseUntrustedAssistantOutput: parseUntrustedAssistantOutput,
     classifyHttpError: classifyHttpError,
     parseSseDelta: parseSseDelta,
+    parseGeminiInteractionsSseEvent: parseGeminiInteractionsSseEvent,
+    extractGeminiInteractionResult: extractGeminiInteractionResult,
     redactText: redactText,
     redactTextUnlimited: redactTextUnlimited
   };

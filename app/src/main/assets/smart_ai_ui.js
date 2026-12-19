@@ -17,7 +17,7 @@
   var PREF_ACTIVE_CONV_ID = 'ai_active_conv_id_v1';
   var PREF_INTRO_DISMISSED = 'ai_intro_dismissed_v1';
 
-  var PRESET_ORDER = ['openai', 'openrouter', 'groq', 'together', 'deepseek', 'custom'];
+  var PRESET_ORDER = ['gemini', 'openai', 'openrouter', 'groq', 'together', 'deepseek', 'custom'];
 
   var MEMORY_CATEGORY_LABELS = {
     study_goal: 'هدف اصلی مطالعه',
@@ -52,7 +52,7 @@
     {
       id: 'study_plan',
       title: 'پیشنهاد برنامه مطالعاتی',
-      prompt: 'یک پیشنهاد برنامه مطالعاتی متعادل برای فردا با تمرکز روی درس‌های اولویت‌دار ارائه بده.'
+      prompt: 'با بررسی برنامه فعلی و زمان‌های خالی من، یک برنامه مطالعاتی دقیق و متعادل برای فردا و روزهای پیش رو پیشنهاد بده.'
     },
     {
       id: 'focus_tips',
@@ -64,7 +64,7 @@
   var DEFAULT_SYSTEM_PROMPT =
     'تو دستیار آموزشی هوشمند داخل اپلیکیشن PAG Smart Sheet هستی. ' +
     'همیشه به زبان فارسی روان، دقیق، محترمانه و ساختاریافته پاسخ بده. ' +
-    'فقط از اطلاعات واقعی ارائه‌شده در STUDENT_CONTEXT_JSON استفاده کن و هیچ نمره، ساعت یا تاریخچه‌ای را حدس نزن یا جعل نکن. ' +
+    'فقط از اطلاعات واقعی ارائه‌شده در STUDENT_CONTEXT_JSON یا خروجی ابزارهای داخلی استفاده کن و هیچ نمره، ساعت یا تاریخچه‌ای را حدس نزن یا جعل نکن. ' +
     'تو دسترسی مستقیم به تغییر دیتابیس برنامه نداری؛ فقط تحلیل و پیشنهاد قابل بررسی ارائه بده.';
 
   /* ==================== PURE HELPERS ==================== */
@@ -534,6 +534,7 @@
       streamRequestId: '',
       streamConvId: '',
       streamText: '',
+      streamToolHint: '',
       streamStartedAt: 0,
       streamAborted: false,
       streamHiddenAt: 0,
@@ -1072,6 +1073,7 @@
       state.streamRequestId = requestId;
       state.streamConvId = convId;
       state.streamText = '';
+      state.streamToolHint = '';
       state.streamStartedAt = nowFn();
       state.streamAborted = false;
       state.streamHiddenAt = 0;
@@ -1088,6 +1090,14 @@
       var allowedCatIds = rawInSnapshot && Array.isArray(rawInSnapshot.categories)
         ? rawInSnapshot.categories.map(function (c) { return c.id; }).filter(Boolean)
         : null;
+      var canUseTools = Boolean(
+        state.includeContext !== false &&
+        cfg.kind !== 'local' &&
+        cfg.supportsTools !== false &&
+        intelligence &&
+        Array.isArray(intelligence.INTERNAL_APP_TOOLS) &&
+        typeof intelligence.createInternalAppToolExecutor === 'function'
+      );
       if (intelligence && typeof intelligence.buildPersonalizedPromptPack === 'function') {
         try {
           var intelSnapshot = getIntelligenceInput ? await computeIntelligenceSnapshot() : state.intelReport;
@@ -1100,6 +1110,8 @@
             memories: activeMems,
             isPrivate: Boolean(rawIn && rawIn.isPrivate),
             redactPii: true,
+            toolsEnabled: canUseTools,
+            today: rawIn && rawIn.today ? rawIn.today : undefined,
             nextWeekDays: rawIn && Array.isArray(rawIn.nextWeekDays) ? rawIn.nextWeekDays : undefined,
             categories: rawIn && Array.isArray(rawIn.categories) ? rawIn.categories : undefined,
             nextWeekExistingTasks: rawIn && Array.isArray(rawIn.tasks) ? rawIn.tasks : undefined
@@ -1110,6 +1122,35 @@
             effectiveIncludeContext = false;
           }
         } catch (e) {}
+      }
+
+      var toolHintLabels = {
+        get_user_schedule: 'در حال بررسی برنامه درسی شما…',
+        get_free_busy_slots: 'در حال محاسبه زمان‌های خالی و مشغول…',
+        get_subjects_and_topics: 'در حال خواندن فهرست درس‌ها…',
+        get_study_stats: 'در حال خواندن آمار مطالعه و آزمون‌ها…',
+        get_planning_settings: 'در حال بررسی تنظیمات برنامه‌ریزی و کنکور…',
+        propose_study_plan: 'در حال آماده‌سازی و اعتبارسنجی برنامه پیشنهادی…'
+      };
+      var lastToolProposedPlan = null;
+      var wrappedToolExecutor = null;
+      if (canUseTools) {
+        var baseExecutor = intelligence.createInternalAppToolExecutor({
+          gateway: aiCore && aiCore.gateway ? aiCore.gateway : null,
+          aiCore: aiCore || null,
+          getSnapshot: getIntelligenceInput
+        });
+        wrappedToolExecutor = async function (call) {
+          var out = await baseExecutor(call);
+          var toolTasks = out && Array.isArray(out.validTasks) ? out.validTasks : (out && Array.isArray(out.tasks) ? out.tasks : null);
+          if (call && call.name === 'propose_study_plan' && out && out.ok && toolTasks && toolTasks.length) {
+            lastToolProposedPlan = {
+              title: out.title || out.planTitle || (call.arguments && (call.arguments.planTitle || call.arguments.title)) || 'برنامه مطالعاتی پیشنهادی',
+              tasks: toolTasks
+            };
+          }
+          return out;
+        };
       }
 
       var res;
@@ -1127,9 +1168,21 @@
             redactPii: true,
             maxChars: 6000
           },
+          tools: canUseTools ? intelligence.INTERNAL_APP_TOOLS : undefined,
+          toolExecutor: wrappedToolExecutor || undefined,
+          onToolCall: canUseTools ? function (evt) {
+            if (state.streamRequestId !== requestId || state.streamAborted) return;
+            if (evt && evt.phase === 'start') {
+              state.streamToolHint = toolHintLabels[evt.name] || 'در حال بررسی اطلاعات برنامه…';
+              emit();
+            } else if (evt && evt.phase === 'done') {
+              state.streamToolHint = '';
+            }
+          } : undefined,
           stream: cfg.supportsStreaming !== false,
           onDelta: function (delta, fullText) {
             if (state.streamRequestId !== requestId || state.streamAborted) return;
+            state.streamToolHint = '';
             state.streamText = String(fullText != null ? fullText : (state.streamText + (delta || '')));
             onStreamDelta(state.streamText, requestId);
           },
@@ -1147,6 +1200,7 @@
       state.streamRequestId = '';
       state.streamConvId = '';
       state.streamText = '';
+      state.streamToolHint = '';
       state.streamAborted = false;
       state.streamHiddenAt = 0;
 
@@ -1158,24 +1212,62 @@
           ? res.parsedJson.proposedTasks
           : (res.parsedJson && Array.isArray(res.parsedJson.tasks)
               ? res.parsedJson.tasks
-              : (res.proposedPlan && Array.isArray(res.proposedPlan.tasks) ? res.proposedPlan.tasks : null));
+              : (res.proposedPlan && Array.isArray(res.proposedPlan.tasks)
+                  ? res.proposedPlan.tasks
+                  : (lastToolProposedPlan && Array.isArray(lastToolProposedPlan.tasks) ? lastToolProposedPlan.tasks : null)));
         if (rawProposedList && rawProposedList.length) {
           var latestRaw = getIntelligenceInput ? (getIntelligenceInput() || {}) : (rawInSnapshot || {});
-          var nextDays = Array.isArray(latestRaw.nextWeekDays) ? latestRaw.nextWeekDays : null;
-          if (intelligence && typeof intelligence.validateNextWeekPlan === 'function') {
+          var latestCats = Array.isArray(latestRaw.categories) ? latestRaw.categories : [];
+          var latestExisting = Array.isArray(latestRaw.tasks)
+            ? latestRaw.tasks
+            : (Array.isArray(latestRaw.existingTasks) ? latestRaw.existingTasks : []);
+          var planTitle = (res.proposedPlan && res.proposedPlan.title)
+            || (res.parsedJson && (res.parsedJson.planTitle || res.parsedJson.title))
+            || (lastToolProposedPlan && lastToolProposedPlan.title)
+            || 'برنامه مطالعاتی پیشنهادی';
+          if (intelligence && typeof intelligence.validateStudyPlan === 'function') {
+            var vp = intelligence.validateStudyPlan({ title: planTitle, tasks: rawProposedList }, {
+              today: latestRaw.today || '',
+              categories: latestCats,
+              allowedCatIds: allowedCatIds,
+              existingTasks: latestExisting
+            });
+            if (vp.tasks.length > 0 || (vp.skippedInvalid && vp.skippedInvalid.length > 0)) {
+              msgProposedPlan = {
+                title: planTitle,
+                valid: Boolean(vp.ok && vp.tasks.length),
+                tasks: Array.isArray(vp.tasks) ? vp.tasks : [],
+                skippedInvalid: Array.isArray(vp.skippedInvalid) ? vp.skippedInvalid : [],
+                duplicateCount: Number(vp.duplicateCount || 0),
+                errors: Array.isArray(vp.errors) ? vp.errors : [],
+                targetStart: vp.targetStart || '',
+                targetEnd: vp.targetEnd || '',
+                targetDates: Array.isArray(vp.targetDates) ? vp.targetDates : [],
+                targetWeekOffset: typeof vp.targetWeekOffset === 'number' ? vp.targetWeekOffset : 0,
+                scope: vp.scope || 'custom',
+                targetWeekStart: vp.targetStart || '',
+                targetWeekEnd: vp.targetEnd || '',
+                signature: vp.signature || '',
+                requiresUserConfirmation: true
+              };
+            }
+          } else if (intelligence && typeof intelligence.validateNextWeekPlan === 'function') {
+            var nextDays = Array.isArray(latestRaw.nextWeekDays) ? latestRaw.nextWeekDays : null;
             var nwCheck = intelligence.validateNextWeekPlan({ tasks: rawProposedList }, {
               today: latestRaw.today || '',
               nextWeekDays: nextDays,
               allowedCatIds: allowedCatIds
             });
             msgProposedPlan = {
-              title: (res.proposedPlan && res.proposedPlan.title) || (res.parsedJson && (res.parsedJson.planTitle || res.parsedJson.title)) || 'برنامه پیشنهادی هفته آینده',
+              title: planTitle,
               valid: Boolean(nwCheck.ok),
               tasks: Array.isArray(nwCheck.tasks) ? nwCheck.tasks : [],
               errors: Array.isArray(nwCheck.errors) ? nwCheck.errors : [],
-              hasOutOfWeekDates: Boolean(nwCheck.hasOutOfWeekDates),
               targetWeekStart: nwCheck.targetWeekStart || '',
               targetWeekEnd: nwCheck.targetWeekEnd || '',
+              targetStart: nwCheck.targetWeekStart || '',
+              targetEnd: nwCheck.targetWeekEnd || '',
+              targetWeekOffset: 1,
               signature: nwCheck.signature || '',
               requiresUserConfirmation: true
             };
@@ -1191,11 +1283,12 @@
           fellBackFromStream: Boolean(res.fellBackFromStream),
           usage: res.usage || null,
           finishReason: res.finishReason || '',
+          toolsUsed: Array.isArray(res.toolsUsed) && res.toolsUsed.length ? res.toolsUsed : undefined,
           proposedPlan: msgProposedPlan
         });
         await refreshConversations();
         emit();
-        return { ok: true, requestId: requestId, text: finalText, proposedPlan: msgProposedPlan };
+        return { ok: true, requestId: requestId, text: finalText, proposedPlan: msgProposedPlan, toolsUsed: res.toolsUsed || [] };
       }
 
       var errCode = wasAborted ? 'CANCELLED' : ((res && res.code) || 'NETWORK_UNAVAILABLE');
@@ -1293,6 +1386,7 @@
         : null;
       if (existing) {
         var extra = existing.extraHeaders || {};
+        var exPreset = presets[existing.preset] || {};
         state.providerForm = {
           mode: 'edit',
           id: existing.id,
@@ -1300,9 +1394,12 @@
           label: existing.label || '',
           baseUrl: existing.baseUrl || '',
           model: existing.model || '',
+          authScheme: existing.authScheme || exPreset.authScheme || 'bearer',
+          apiFormat: existing.apiFormat || exPreset.apiFormat || 'openai_chat',
           supportsStreaming: existing.supportsStreaming !== false,
           supportsModelDiscovery: existing.supportsModelDiscovery !== false,
           supportsJsonMode: existing.supportsJsonMode !== false,
+          supportsTools: existing.supportsTools !== undefined ? existing.supportsTools !== false : Boolean(exPreset.supportsTools),
           proxyDisclosureAccepted: Boolean(existing.proxyDisclosureAccepted),
           httpReferer: extra['HTTP-Referer'] || '',
           xTitle: extra['X-Title'] || '',
@@ -1320,10 +1417,13 @@
           preset: presetKey,
           label: preset.label || presetKey,
           baseUrl: preset.baseUrl || '',
-          model: '',
+          model: preset.defaultModel || '',
+          authScheme: preset.authScheme || 'bearer',
+          apiFormat: preset.apiFormat || 'openai_chat',
           supportsStreaming: preset.supportsStreaming !== false,
           supportsModelDiscovery: preset.supportsModelDiscovery !== false,
           supportsJsonMode: preset.supportsJsonMode !== false,
+          supportsTools: Boolean(preset.supportsTools),
           proxyDisclosureAccepted: false,
           httpReferer: (preset.extraHeaders && preset.extraHeaders['HTTP-Referer']) || '',
           xTitle: (preset.extraHeaders && preset.extraHeaders['X-Title']) || '',
@@ -1352,14 +1452,17 @@
       state.providerForm.label = p.label || presetKey;
       state.providerForm.baseUrl = p.baseUrl || '';
       if (changedPreset) {
-        // Never assume models are interchangeable between providers
-        state.providerForm.model = '';
+        // Use preset defaultModel when provided (e.g., gemini-2.5-flash)
+        state.providerForm.model = p.defaultModel || '';
         state.discoveredModels = [];
         state.discoverError = null;
       }
+      state.providerForm.authScheme = p.authScheme || 'bearer';
+      state.providerForm.apiFormat = p.apiFormat || 'openai_chat';
       state.providerForm.supportsStreaming = p.supportsStreaming !== false;
       state.providerForm.supportsModelDiscovery = p.supportsModelDiscovery !== false;
       state.providerForm.supportsJsonMode = p.supportsJsonMode !== false;
+      state.providerForm.supportsTools = Boolean(p.supportsTools);
       state.providerForm.proxyDisclosureAccepted = presetKey === 'custom' ? state.providerForm.proxyDisclosureAccepted : false;
       emit();
     }
@@ -1372,8 +1475,9 @@
       emit();
     }
 
-    async function saveProviderForm(formPatch, rawKeyInput) {
+    async function saveProviderForm(formPatch, rawKeyInput, optsSave) {
       if (!providers || !providers.configs) return { ok: false };
+      var keepFormOpen = Boolean(optsSave && optsSave.keepFormOpen);
       var f = Object.assign({}, state.providerForm || {}, formPatch || {});
       var extraHeaders = {};
       if (f.httpReferer && String(f.httpReferer).trim()) extraHeaders['HTTP-Referer'] = String(f.httpReferer).trim();
@@ -1389,9 +1493,12 @@
         label: String(f.label || '').trim(),
         baseUrl: String(f.baseUrl || '').trim(),
         model: String(f.model || '').trim(),
+        authScheme: f.authScheme || presetObj.authScheme || 'bearer',
+        apiFormat: f.apiFormat || presetObj.apiFormat || 'openai_chat',
         supportsStreaming: f.supportsStreaming !== undefined ? Boolean(f.supportsStreaming) : presetObj.supportsStreaming !== false,
         supportsModelDiscovery: f.supportsModelDiscovery !== undefined ? Boolean(f.supportsModelDiscovery) : presetObj.supportsModelDiscovery !== false,
         supportsJsonMode: f.supportsJsonMode !== undefined ? Boolean(f.supportsJsonMode) : presetObj.supportsJsonMode !== false,
+        supportsTools: f.supportsTools !== undefined ? Boolean(f.supportsTools) : Boolean(presetObj.supportsTools),
         proxyDisclosureAccepted: Boolean(f.proxyDisclosureAccepted),
         extraHeaders: extraHeaders,
         enabled: f.enabled !== false
@@ -1427,9 +1534,23 @@
       }
 
       await refreshProviders();
-      state.providerForm = null;
-      state.providerStatusMsg = { tone: 'ok', text: 'تنظیمات سرویس‌دهنده با موفقیت ذخیره شد.' };
-      onToast('سرویس‌دهنده ذخیره شد', 'ok');
+      if (keepFormOpen && state.providerForm) {
+        state.providerForm = Object.assign({}, state.providerForm, {
+          mode: 'edit',
+          id: saveRes.config.id,
+          preset: saveRes.config.preset,
+          label: saveRes.config.label,
+          baseUrl: saveRes.config.baseUrl,
+          model: saveRes.config.model,
+          authScheme: saveRes.config.authScheme,
+          apiFormat: saveRes.config.apiFormat,
+          apiKeyInput: ''
+        });
+      } else {
+        state.providerForm = null;
+        state.providerStatusMsg = { tone: 'ok', text: 'تنظیمات سرویس‌دهنده با موفقیت ذخیره شد.' };
+        onToast('سرویس‌دهنده ذخیره شد', 'ok');
+      }
       emit();
       return { ok: true, config: saveRes.config };
     }
@@ -1520,13 +1641,23 @@
       return res;
     }
 
-    async function discoverModelsFor(providerId) {
+    async function discoverModelsFor(providerId, formPatch, rawKeyInput) {
       if (!providers || typeof providers.discoverModels !== 'function') return { ok: false, models: [] };
+      var targetId = providerId;
+      if (state.providerForm && (!providerId || state.providerForm.id === providerId || state.providerForm.mode === 'create')) {
+        if (state.providerForm.mode === 'create' || (rawKeyInput && String(rawKeyInput).trim())) {
+          var savedFirst = await saveProviderForm(formPatch || {}, rawKeyInput || '', { keepFormOpen: true });
+          if (!savedFirst || !savedFirst.ok) {
+            return { ok: false, models: [], code: savedFirst && savedFirst.code };
+          }
+          targetId = savedFirst.config.id;
+        }
+      }
       state.discoveringModels = true;
       state.discoverError = null;
       state.discoveredModels = [];
       emit();
-      var res = await providers.discoverModels(providerId);
+      var res = await providers.discoverModels(targetId);
       state.discoveringModels = false;
       if (res && res.ok && Array.isArray(res.models)) {
         state.discoveredModels = res.models;
@@ -1828,7 +1959,8 @@
       setMemoryFilter: setMemoryFilter,
       refreshIntelligence: refreshIntelligence,
       generateStudyPlanPreview: generateStudyPlanPreview,
-      applyChatPlanToNextWeek: applyChatPlanToNextWeek,
+      applyChatPlan: applyChatPlan,
+      applyChatPlanToNextWeek: applyChatPlan,
       cancelPendingPlanConflict: cancelPendingPlanConflict,
       isPlanSignatureApplied: isPlanSignatureApplied,
       startEditBatch: startEditBatch,
@@ -1932,13 +2064,18 @@
       return { ok: true, batch: propRes.batch, plan: plan };
     }
 
-    function openNextWeekSchedule() {
+    function openNextWeekSchedule(offsetOpt) {
+      var resolvedOffset = Number.isFinite(Number(offsetOpt))
+        ? Math.trunc(Number(offsetOpt))
+        : (state.lastAppliedPlanBanner && typeof state.lastAppliedPlanBanner.targetWeekOffset === 'number'
+            ? state.lastAppliedPlanBanner.targetWeekOffset
+            : 1);
       if (opts && typeof opts.onOpenNextWeek === 'function') {
-        opts.onOpenNextWeek(1);
+        opts.onOpenNextWeek(resolvedOffset);
         return true;
       }
       if (aiCore && aiCore.host && typeof aiCore.host.openScheduledWeek === 'function') {
-        aiCore.host.openScheduledWeek(1);
+        aiCore.host.openScheduledWeek(resolvedOffset);
         return true;
       }
       return false;
@@ -1949,7 +2086,7 @@
       emit();
     }
 
-    async function applyChatPlanToNextWeek(msgIdOrPlan, modeOpt) {
+    async function applyChatPlan(msgIdOrPlan, modeOpt) {
       if (!aiCore || !aiCore.gateway) return { ok: false, code: 'UNAVAILABLE' };
       var msgId = '';
       var planObj = null;
@@ -1962,8 +2099,17 @@
         msgId = planObj.msgId || '';
       }
       if (!planObj || !Array.isArray(planObj.tasks) || !planObj.tasks.length) {
-        onToast('برنامه معتبری برای افزودن به هفته آینده پیدا نشد', 'warn');
+        onToast('برنامه معتبری برای وارد کردن به برنامه‌های درسی پیدا نشد', 'warn');
         return { ok: false, code: 'NO_PLAN' };
+      }
+
+      var preCardSig = planObj.signature || computeBatchSig(planObj.tasks);
+      if (state.applyingPlanKey && state.applyingPlanKey === preCardSig) {
+        return { ok: false, code: 'APPLY_IN_PROGRESS' };
+      }
+      if (isPlanSignatureApplied(preCardSig)) {
+        onToast('این برنامه قبلاً به برنامه‌های درسی اضافه شده است.', 'warn');
+        return { ok: false, code: 'ALREADY_APPLIED', signature: preCardSig };
       }
 
       var rawIn = getIntelligenceInput ? (getIntelligenceInput() || {}) : {};
@@ -1974,42 +2120,61 @@
             : (aiCore.host && typeof aiCore.host.readSnapshot === 'function'
                 ? ((aiCore.host.readSnapshot() || {}).tasks || [])
                 : []));
-      var allowedCatIds = Array.isArray(rawIn.categories)
-        ? rawIn.categories.map(function (c) { return c.id; }).filter(Boolean)
+      var categories = Array.isArray(rawIn.categories) ? rawIn.categories : [];
+      var allowedCatIds = categories.length
+        ? categories.map(function (c) { return c.id; }).filter(Boolean)
         : null;
       var tasksToValidate = planObj.tasks;
-      var validated = (intelligence && typeof intelligence.validateNextWeekPlan === 'function')
-        ? intelligence.validateNextWeekPlan({ tasks: tasksToValidate }, {
+      var validated = (intelligence && typeof intelligence.validateStudyPlan === 'function')
+        ? intelligence.validateStudyPlan({ tasks: tasksToValidate, title: planObj.title }, {
             today: rawIn.today || '',
-            nextWeekDays: Array.isArray(rawIn.nextWeekDays) ? rawIn.nextWeekDays : null,
+            categories: categories,
             allowedCatIds: allowedCatIds,
             existingTasks: existingList
           })
         : {
             ok: true,
             tasks: tasksToValidate,
+            skippedInvalid: [],
+            duplicateCount: 0,
             conflicts: [],
             errors: [],
             signature: computeBatchSig(tasksToValidate),
-            targetWeekStart: planObj.targetWeekStart || '',
-            targetWeekEnd: planObj.targetWeekEnd || ''
+            targetStart: planObj.targetStart || planObj.targetWeekStart || '',
+            targetEnd: planObj.targetEnd || planObj.targetWeekEnd || '',
+            targetWeekOffset: typeof planObj.targetWeekOffset === 'number' ? planObj.targetWeekOffset : 1
           };
 
-      if (!validated.ok) {
-        var errText = (validated.errors && validated.errors[0]) || 'برنامه پیشنهادی خارج از هفته آینده است یا ساختار معتبری ندارد.';
+      var preDupSkipped = Number(planObj.duplicateCount || 0);
+      var valDupSkipped = Number(validated.duplicateCount || 0);
+      var dupSkipped = preDupSkipped + valDupSkipped;
+      var preSkippedInvalid = Array.isArray(planObj.skippedInvalid) ? planObj.skippedInvalid.length : 0;
+      var valSkippedInvalid = Array.isArray(validated.skippedInvalid) ? validated.skippedInvalid.length : 0;
+      var totalInvalidSkipped = preSkippedInvalid || valSkippedInvalid;
+
+      if (!validated.tasks || !validated.tasks.length) {
+        if (dupSkipped > 0) {
+          var dupMsg = 'همه تسک‌های این برنامه (' + toFa(dupSkipped) + ' مورد) قبلاً در برنامه‌های درسی ثبت شده‌اند.';
+          state.planStatusMsg = { tone: 'warn', text: dupMsg };
+          onToast(dupMsg, 'warn');
+          emit();
+          return { ok: false, code: 'ALL_DUPLICATES', duplicateCount: dupSkipped };
+        }
+        var errText = (validated.errors && validated.errors[0]) || 'برنامه پیشنهادی ساختار یا تاریخ معتبری ندارد.';
         state.planStatusMsg = { tone: 'bad', text: errText };
         onToast(errText, 'err');
         emit();
-        return { ok: false, code: validated.hasOutOfWeekDates ? 'OUT_OF_NEXT_WEEK' : 'INVALID_PLAN_SCHEMA', errors: validated.errors };
+        return { ok: false, code: 'INVALID_PLAN_SCHEMA', errors: validated.errors || [] };
       }
 
-      var sig = validated.signature || computeBatchSig(validated.tasks);
-      if (state.applyingPlanKey && state.applyingPlanKey === sig) {
+      var cardSig = planObj.signature || validated.signature || computeBatchSig(validated.tasks);
+      var batchSig = computeBatchSig(validated.tasks);
+      if (state.applyingPlanKey && (state.applyingPlanKey === cardSig || state.applyingPlanKey === batchSig)) {
         return { ok: false, code: 'APPLY_IN_PROGRESS' };
       }
-      if (isPlanSignatureApplied(sig)) {
-        onToast('این برنامه قبلاً به هفته آینده اضافه شده است.', 'warn');
-        return { ok: false, code: 'ALREADY_APPLIED', signature: sig };
+      if (isPlanSignatureApplied(cardSig) || isPlanSignatureApplied(batchSig)) {
+        onToast('این برنامه قبلاً به برنامه‌های درسی اضافه شده است.', 'warn');
+        return { ok: false, code: 'ALREADY_APPLIED', signature: cardSig };
       }
 
       var conflicts = [];
@@ -2026,23 +2191,24 @@
       if (conflicts.length > 0 && modeOpt !== 'add' && modeOpt !== 'replace') {
         state.pendingPlanConflict = {
           msgId: msgId,
-          signature: sig,
-          title: planObj.title || 'برنامه پیشنهادی هفته آینده',
+          signature: cardSig,
+          title: planObj.title || 'برنامه مطالعاتی پیشنهادی',
           tasks: validated.tasks,
           conflicts: conflicts,
-          targetWeekStart: validated.targetWeekStart || '',
-          targetWeekEnd: validated.targetWeekEnd || ''
+          targetStart: validated.targetStart || '',
+          targetEnd: validated.targetEnd || '',
+          targetWeekOffset: typeof validated.targetWeekOffset === 'number' ? validated.targetWeekOffset : 0
         };
         emit();
         return { ok: false, code: 'CONFLICT_CONFIRM_REQUIRED', conflicts: conflicts };
       }
 
-      state.applyingPlanKey = sig;
+      state.applyingPlanKey = cardSig;
       emit();
       try {
         var propRes = await aiCore.gateway.proposePlanBatch({
           conversationId: state.activeConversationId || '',
-          title: planObj.title || 'برنامه پیشنهادی هفته آینده',
+          title: planObj.title || 'برنامه مطالعاتی پیشنهادی',
           proposedTasks: validated.tasks
         });
         if (!propRes || !propRes.ok || !propRes.batch) {
@@ -2052,26 +2218,45 @@
         var replaceExisting = modeOpt === 'replace';
         var applyRes = await aiCore.gateway.applyApprovedPlanBatch(propRes.batch.id, true, { replaceExisting: replaceExisting });
         if (!applyRes || !applyRes.ok) {
-          state.planStatusMsg = { tone: 'bad', text: 'افزودن به برنامه هفته آینده ناموفق بود (' + ((applyRes && applyRes.code) || 'ERROR') + ').' };
+          state.planStatusMsg = { tone: 'bad', text: 'وارد کردن برنامه ناموفق بود (' + ((applyRes && applyRes.code) || 'ERROR') + ').' };
           onToast(state.planStatusMsg.text, 'err');
           return applyRes || { ok: false, code: 'APPLY_FAILED' };
         }
+        var addedCount = applyRes.appliedCount || validated.tasks.length;
+        var summaryNotes = [];
+        if (dupSkipped > 0) summaryNotes.push(toFa(dupSkipped) + ' مورد تکراری رد شد');
+        if (totalInvalidSkipped > 0) summaryNotes.push(toFa(totalInvalidSkipped) + ' مورد نامعتبر نادیده گرفته شد');
+        var targetWeekOffset = typeof validated.targetWeekOffset === 'number'
+          ? validated.targetWeekOffset
+          : (typeof planObj.targetWeekOffset === 'number' ? planObj.targetWeekOffset : 1);
+        var successMsg = targetWeekOffset === 1 && !summaryNotes.length
+          ? 'برنامه با موفقیت به هفته آینده اضافه شد.'
+          : (toFa(addedCount) + ' تسک با موفقیت به برنامه‌های درسی وارد شد.' + (summaryNotes.length ? ' (' + summaryNotes.join(' • ') + ')' : ''));
+
         state.pendingPlanConflict = null;
         state.lastAppliedPlanBanner = {
           batchId: propRes.batch.id,
-          signature: sig,
-          text: 'برنامه با موفقیت به هفته آینده اضافه شد.',
-          targetWeekStart: validated.targetWeekStart || '',
-          targetWeekEnd: validated.targetWeekEnd || ''
+          signature: cardSig,
+          batchSignature: batchSig,
+          text: successMsg,
+          targetWeekStart: validated.targetStart || '',
+          targetWeekEnd: validated.targetEnd || '',
+          targetWeekOffset: targetWeekOffset,
+          addedCount: addedCount,
+          duplicateSkipped: dupSkipped,
+          invalidSkipped: totalInvalidSkipped
         };
-        state.planStatusMsg = { tone: 'ok', text: 'برنامه با موفقیت به هفته آینده اضافه شد.' };
-        onToast('برنامه با موفقیت به هفته آینده اضافه شد.', 'ok');
+        state.planStatusMsg = { tone: 'ok', text: successMsg };
+        onToast(successMsg, 'ok');
         await refreshPlanBatches();
         return {
           ok: true,
           batchId: propRes.batch.id,
-          signature: sig,
-          appliedCount: applyRes.appliedCount || validated.tasks.length
+          signature: batchSig,
+          appliedCount: addedCount,
+          duplicateSkipped: dupSkipped,
+          invalidSkipped: totalInvalidSkipped,
+          targetWeekOffset: targetWeekOffset
         };
       } finally {
         state.applyingPlanKey = '';
@@ -2181,12 +2366,13 @@
     '.sai-badge.ok{background:var(--ok-soft);color:var(--ok-text);border-color:transparent;}',
     '.sai-badge.warn{background:var(--warn-soft);color:var(--warn-text);border-color:transparent;}',
     '.sai-badge.bad{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
-    '.sai-seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--border-soft);border-radius:var(--radius-sm-eff,12px);padding:2px;gap:2px;}',
-    '.sai-seg-btn{min-height:34px;padding:0 10px;border:0;border-radius:calc(var(--radius-sm-eff,12px) - 3px);background:transparent;color:var(--text-2);font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s;}',
+    '.sai-seg{display:inline-flex;max-width:100%;overflow-x:auto;scrollbar-width:none;background:var(--surface-2);border:1px solid var(--border-soft);border-radius:var(--radius-sm-eff,12px);padding:2px;gap:2px;}',
+    '.sai-seg::-webkit-scrollbar{display:none;}',
+    '.sai-seg-btn{min-height:34px;padding:0 10px;border:0;border-radius:calc(var(--radius-sm-eff,12px) - 3px);background:transparent;color:var(--text-2);font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:background .15s,color .15s;}',
     '.sai-seg-btn.active{background:var(--surface-elevated,var(--surface));color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08);}',
     '.sai-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:15px;font-family:inherit;transition:background .15s;}',
     '.sai-icon-btn:hover{background:var(--surface-2);}',
-    '.sai-btn{min-height:40px;padding:0 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:opacity .15s,background .15s;}',
+    '.sai-btn{min-height:40px;padding:0 12px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:opacity .15s,background .15s;max-width:100%;}',
     '.sai-btn:disabled{opacity:.5;cursor:not-allowed;}',
     '.sai-btn-primary{background:var(--accent-bg,var(--accent));color:var(--accent-text);border-color:transparent;}',
     '.sai-btn-danger{background:var(--bad-soft);color:var(--bad-text);border-color:var(--bad);}',
@@ -2220,9 +2406,13 @@
     '.sai-teacher-chips{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 3px;scrollbar-width:thin;}',
     '.sai-teacher-chip{min-height:36px;padding:0 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;white-space:nowrap;transition:border-color .15s,background .15s;}',
     '.sai-teacher-chip:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--text);}',
-    '.sai-plan-card{margin-top:6px;padding:9px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--accent);background:var(--surface);display:flex;flex-direction:column;gap:6px;}',
-    '.sai-plan-task-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border-soft);font-size:11.5px;flex-wrap:wrap;}',
+    '.sai-plan-card{margin-top:8px;padding:10px 11px;border-radius:var(--radius-sm-eff,12px);border:1px solid var(--accent);background:var(--surface);display:flex;flex-direction:column;gap:7px;overflow:hidden;}',
+    '.sai-plan-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px solid var(--border-soft);font-size:11.5px;flex-wrap:wrap;}',
     '.sai-plan-task-row:last-child{border-bottom:0;}',
+    '.sai-plan-task-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 160px;}',
+    '.sai-plan-task-meta{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:10.5px;color:var(--text-3);}',
+    '.sai-chip-meta{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border-soft);font-size:10px;font-weight:700;color:var(--text-2);}',
+    '.sai-chip-meta.prio-high{background:var(--bad-soft);color:var(--bad-text);border-color:transparent;}',
     '.sai-offline-card{border-color:var(--accent);}',
     '.sai-progress{width:100%;height:8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border-soft);overflow:hidden;}',
     '.sai-progress-fill{height:100%;background:var(--accent-bg,var(--accent));transition:width .2s ease;}',
@@ -2282,6 +2472,12 @@
     '  .sai-sidebar.open{transform:translateX(0);}',
     '  .sai-drawer-bg.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:105;}',
     '  .sai-msg{max-width:97%;}',
+    '}',
+    '@media (max-width: 480px){',
+    '  .sai-topbar-left{width:100%;}',
+    '  .sai-seg{width:100%;justify-content:space-between;}',
+    '  .sai-seg-btn{padding:0 8px;font-size:11px;}',
+    '  .sai-plan-card .sai-btn-sm{width:100%;}',
     '}',
     '@media (max-height: 520px){',
     '  .sai-shell{min-height:180px;}',
@@ -2405,40 +2601,64 @@
   }
 
   function renderProposedPlanCard(msg, plan, st) {
-    if (!plan || !Array.isArray(plan.tasks) || !plan.tasks.length) return '';
-    var alreadyApplied = Boolean(plan.signature && controller.isPlanSignatureApplied(plan.signature));
+    if (!plan || (!Array.isArray(plan.tasks) || !plan.tasks.length) && !(Array.isArray(plan.skippedInvalid) && plan.skippedInvalid.length)) return '';
+    var alreadyApplied = Boolean(plan.signature && controller.isPlanSignatureApplied(plan.signature))
+      || Boolean(st.lastAppliedPlanBanner && st.lastAppliedPlanBanner.signature === plan.signature);
     var isApplying = Boolean(st.applyingPlanKey && plan.signature && st.applyingPlanKey === plan.signature);
     var pendingConflict = (st.pendingPlanConflict && plan.signature && st.pendingPlanConflict.signature === plan.signature)
       ? st.pendingPlanConflict
       : null;
 
-    var rowsHtml = plan.tasks.slice(0, 12).map(function (t) {
+    var actTypeLabels = { study: 'مطالعه', test: 'تست', review: 'مرور', class: 'کلاس', other: 'سایر' };
+    var prioLabels = { high: 'اولویت بالا', medium: 'متوسط', low: 'کم' };
+
+    var rowsHtml = (plan.tasks || []).slice(0, 16).map(function (t) {
+      var metaChips = [];
+      if (t.catName) metaChips.push('<span class="sai-chip-meta">' + escapeHtml(t.catName) + '</span>');
+      if (t.topic) metaChips.push('<span class="sai-chip-meta">' + escapeHtml(t.topic) + '</span>');
+      if (t.actType && actTypeLabels[t.actType]) metaChips.push('<span class="sai-chip-meta">' + escapeHtml(actTypeLabels[t.actType]) + '</span>');
+      if (t.testCount > 0) metaChips.push('<span class="sai-chip-meta">' + toFa(t.testCount) + ' تست</span>');
+      if (t.priority === 'high') metaChips.push('<span class="sai-chip-meta prio-high">' + escapeHtml(prioLabels.high) + '</span>');
+      var dateClock = (t.weekdayName ? t.weekdayName + ' ' : '') + (t.date || '') + ' • ' + (t.from || '') + '–' + (t.to || '');
       return (
         '<div class="sai-plan-task-row">' +
-          '<b>' + escapeHtml(t.title || '') + '</b>' +
-          '<span class="sai-muted" dir="ltr">' + escapeHtml((t.date || '') + ' ' + (t.from || '') + '–' + (t.to || '')) + '</span>' +
+          '<div class="sai-plan-task-main">' +
+            '<b>' + escapeHtml(t.title || '') + '</b>' +
+            (metaChips.length ? '<div class="sai-plan-task-meta">' + metaChips.join('') + '</div>' : '') +
+            (t.desc ? '<div class="sai-muted">' + escapeHtml(t.desc) + '</div>' : '') +
+          '</div>' +
+          '<span class="sai-muted" dir="ltr" style="white-space:nowrap">' + escapeHtml(dateClock) + '</span>' +
         '</div>'
       );
     }).join('');
-    if (plan.tasks.length > 12) {
-      rowsHtml += '<div class="sai-muted">+ ' + toFa(plan.tasks.length - 12) + ' جلسه دیگر</div>';
+    if ((plan.tasks || []).length > 16) {
+      rowsHtml += '<div class="sai-muted">+ ' + toFa(plan.tasks.length - 16) + ' جلسه دیگر</div>';
     }
 
+    var notesHtml = '';
+    if (plan.skippedInvalid && plan.skippedInvalid.length) {
+      notesHtml += '<div class="sai-banner warn">⚠ ' + toFa(plan.skippedInvalid.length) + ' مورد نامعتبر از این پیشنهاد نادیده گرفته شد (' + escapeHtml(plan.skippedInvalid[0].reason || '') + ').</div>';
+    }
+    if (plan.duplicateCount > 0 && !alreadyApplied) {
+      notesHtml += '<div class="sai-muted">ℹ ' + toFa(plan.duplicateCount) + ' تسک تکراری که قبلاً در برنامه شما بود هنگام وارد کردن رد می‌شود.</div>';
+    }
+
+    var weekOff = typeof plan.targetWeekOffset === 'number' ? plan.targetWeekOffset : 1;
     var footerHtml = '';
-    if (!plan.valid) {
-      var errs = Array.isArray(plan.errors) && plan.errors.length ? plan.errors.slice(0, 2).join(' — ') : 'ساختار یا تاریخ برنامه خارج از هفته آینده است.';
+    if (!plan.valid || !(plan.tasks && plan.tasks.length)) {
+      var errs = Array.isArray(plan.errors) && plan.errors.length ? plan.errors.slice(0, 2).join(' — ') : 'ساختار یا تاریخ برنامه معتبر نیست.';
       footerHtml = '<div class="sai-banner warn">' + escapeHtml(errs) + '</div>';
     } else if (alreadyApplied) {
       footerHtml =
         '<div class="sai-row">' +
-          '<span class="sai-badge ok">به هفته آینده اضافه شد ✓</span>' +
-          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="open-next-week" data-testid="sai_open_next_week_btn">مشاهده در برنامه هفته آینده</button>' +
+          '<span class="sai-badge ok">به برنامه‌های درسی اضافه شد ✓</span>' +
+          '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="open-next-week" data-sai-week-offset="' + weekOff + '" data-testid="sai_open_next_week_btn">مشاهده در برنامه‌های درسی</button>' +
         '</div>';
     } else if (pendingConflict) {
       footerHtml =
         '<div class="sai-banner warn">' +
-          '<b>تداخل زمانی در هفته آینده (' + toFa(pendingConflict.conflicts.length) + ' مورد)</b>' +
-          '<div>برخی از بازه‌های پیشنهادی با تسک‌های فعلی هفته آینده هم‌پوشانی دارند. چه کاری انجام دهم؟</div>' +
+          '<b>تداخل زمانی با برنامه فعلی (' + toFa(pendingConflict.conflicts.length) + ' مورد)</b>' +
+          '<div>برخی از بازه‌های پیشنهادی با تسک‌های موجود هم‌پوشانی دارند. چه کاری انجام دهم؟</div>' +
           '<div class="sai-row">' +
             '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-chat-plan-add" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + '>افزودن کنار تسک‌های فعلی</button>' +
             '<button type="button" class="sai-btn sai-btn-danger sai-btn-sm" data-sai-action="apply-chat-plan-replace" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + '>جایگزینی روزهای تداخل‌دار</button>' +
@@ -2449,22 +2669,28 @@
       footerHtml =
         '<div class="sai-row">' +
           '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="apply-chat-plan" data-sai-id="' + escapeHtml(msg.id) + '" ' + (isApplying ? 'disabled' : '') + ' data-testid="sai_add_next_week_btn">' +
-            (isApplying ? 'در حال افزودن…' : 'افزودن به برنامه هفته آینده') +
+            (isApplying ? 'در حال وارد کردن…' : 'وارد کردن برنامه به برنامه‌های درسی') +
           '</button>' +
         '</div>';
     }
 
-    var weekRange = (plan.targetWeekStart && plan.targetWeekEnd)
-      ? '<span class="sai-badge" dir="ltr">' + escapeHtml(plan.targetWeekStart + ' → ' + plan.targetWeekEnd) + '</span>'
+    var startD = plan.targetStart || plan.targetWeekStart || '';
+    var endD = plan.targetEnd || plan.targetWeekEnd || '';
+    var weekRange = startD
+      ? '<span class="sai-badge" dir="ltr">' + escapeHtml(endD && endD !== startD ? (startD + ' → ' + endD) : startD) + '</span>'
       : '';
 
     return (
       '<div class="sai-plan-card" data-testid="sai_chat_plan_card">' +
         '<div class="sai-between">' +
-          '<b style="font-size:12.5px">📅 ' + escapeHtml(plan.title || 'برنامه پیشنهادی هفته آینده') + '</b>' +
-          weekRange +
+          '<b style="font-size:12.5px">📅 ' + escapeHtml(plan.title || 'برنامه مطالعاتی پیشنهادی') + '</b>' +
+          '<div class="sai-row">' +
+            '<span class="sai-badge ok">' + toFa((plan.tasks || []).length) + ' جلسه</span>' +
+            weekRange +
+          '</div>' +
         '</div>' +
         rowsHtml +
+        notesHtml +
         footerHtml +
       '</div>'
     );
@@ -2609,19 +2835,24 @@
         (st.streaming
           ? '<article class="sai-msg assistant" id="saiStreamingMsg">' +
               '<div class="sai-bubble" id="saiStreamingBody">' +
-                (st.streamText ? renderSafeMarkdown(st.streamText) : '<span class="sai-typing"><span class="sai-dot"></span><span class="sai-dot"></span><span class="sai-dot"></span><span>در حال دریافت پاسخ…</span></span>') +
+                (st.streamText
+                  ? renderSafeMarkdown(st.streamText)
+                  : '<span class="sai-typing"><span class="sai-dot"></span><span class="sai-dot"></span><span class="sai-dot"></span><span>' + escapeHtml(st.streamToolHint || 'در حال دریافت پاسخ…') + '</span></span>') +
               '</div>' +
-              '<div class="sai-msg-meta"><span>در حال تولید پاسخ…</span></div>' +
+              '<div class="sai-msg-meta"><span>' + escapeHtml(st.streamToolHint || 'در حال تولید پاسخ…') + '</span></div>' +
             '</article>'
           : '')
       : renderWelcomePane(st);
 
+    var bannerWeekOff = (st.lastAppliedPlanBanner && typeof st.lastAppliedPlanBanner.targetWeekOffset === 'number')
+      ? st.lastAppliedPlanBanner.targetWeekOffset
+      : 1;
     var appliedBannerHtml = st.lastAppliedPlanBanner
       ? '<div class="sai-banner ok" data-testid="sai_applied_plan_banner">' +
           '<div class="sai-between">' +
-            '<b>' + escapeHtml(st.lastAppliedPlanBanner.text || 'برنامه با موفقیت به هفته آینده اضافه شد.') + '</b>' +
+            '<b>' + escapeHtml(st.lastAppliedPlanBanner.text || 'برنامه با موفقیت به برنامه‌های درسی وارد شد.') + '</b>' +
             '<div class="sai-row">' +
-              '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="open-next-week" data-testid="sai_view_next_week_btn">مشاهده در برنامه هفته آینده</button>' +
+              '<button type="button" class="sai-btn sai-btn-primary sai-btn-sm" data-sai-action="open-next-week" data-sai-week-offset="' + bannerWeekOff + '" data-testid="sai_view_next_week_btn">مشاهده در برنامه‌های درسی</button>' +
               (st.lastAppliedPlanBanner.batchId ? '<button type="button" class="sai-btn sai-btn-soft sai-btn-sm" data-sai-action="undo-batch" data-sai-id="' + escapeHtml(st.lastAppliedPlanBanner.batchId) + '">بازگردانی</button>' : '') +
             '</div>' +
           '</div>' +
@@ -2661,7 +2892,7 @@
               '<span class="sai-muted">' + escapeHtml(ctxHint) + '</span>' +
             '</div>' +
             '<div class="sai-composer-row">' +
-              '<textarea id="saiComposerInput" class="sai-textarea" rows="1" placeholder="سؤال درسی، تحلیل آزمون یا درخواست برنامه هفته آینده بنویس…" aria-label="متن پیام" data-testid="sai_composer_input">' + escapeHtml(st.draftText) + '</textarea>' +
+              '<textarea id="saiComposerInput" class="sai-textarea" rows="1" placeholder="سؤال درسی، تحلیل آزمون یا درخواست برنامه مطالعاتی (امروز، فردا یا هفتگی) بنویس…" aria-label="متن پیام" data-testid="sai_composer_input">' + escapeHtml(st.draftText) + '</textarea>' +
               (st.streaming
                 ? '<button type="button" class="sai-btn sai-btn-danger" data-sai-action="stop-stream" data-testid="sai_stop_btn">توقف</button>'
                 : '<button type="button" class="sai-btn sai-btn-primary" data-sai-action="send-msg" data-testid="sai_send_btn">ارسال</button>') +
@@ -2879,18 +3110,18 @@
           '<div class="sai-field">' +
             '<div class="sai-between">' +
               '<label class="sai-label" for="saiPfModel">شناسه مدل (ورود دستی یا انتخاب از فهرست)</label>' +
-              (pf.mode === 'edit' && pf.supportsModelDiscovery
+              (pf.supportsModelDiscovery
                 ? '<button type="button" class="sai-btn sai-btn-sm" data-sai-action="discover-models" data-sai-id="' + escapeHtml(pf.id) + '" ' + (st.discoveringModels ? 'disabled' : '') + ' data-testid="sai_discover_models_btn">' + (st.discoveringModels ? 'در حال دریافت…' : 'دریافت فهرست مدل‌ها') + '</button>'
                 : '') +
             '</div>' +
-            '<input id="saiPfModel" class="sai-input" dir="ltr" value="' + escapeHtml(pf.model) + '" placeholder="شناسه دقیق مدل (مثلاً نام مدل ارائه‌شده توسط سرویس‌دهنده)" data-testid="sai_pf_model" />' +
-            '<div class="sai-muted">مدل‌ها بین سرویس‌دهندگان مختلف یکسان نیستند؛ لطفاً فقط مدل پشتیبانی‌شده توسط همین سرویس را وارد کن.</div>' +
+            '<input id="saiPfModel" class="sai-input" dir="ltr" value="' + escapeHtml(pf.model) + '" placeholder="شناسه دقیق مدل (مثلاً gemini-2.5-flash)" data-testid="sai_pf_model" />' +
+            '<div class="sai-muted">مدل‌ها بین سرویس‌دهندگان مختلف یکسان نیستند؛ می‌توانی فهرست مدل‌های در دسترس را دریافت کنی یا شناسه دقیق را دستی بنویسی.</div>' +
             (st.discoverError ? '<div class="sai-banner warn"><b>' + escapeHtml(st.discoverError.title) + '</b><div>' + escapeHtml(st.discoverError.detail) + '</div></div>' : '') +
             modelButtons +
           '</div>' +
           '<div class="sai-field">' +
             '<label class="sai-label" for="saiPfApiKey">کلید API (به‌صورت امن ذخیره می‌شود و در چت ذخیره نمی‌شود)</label>' +
-            '<input id="saiPfApiKey" type="password" class="sai-input" dir="ltr" autocomplete="off" spellcheck="false" placeholder="کلید API را وارد کن" data-testid="sai_pf_apikey" />' +
+            '<input id="saiPfApiKey" type="password" class="sai-input" dir="ltr" autocomplete="off" spellcheck="false" placeholder="' + (pf.authScheme === 'x-goog-api-key' ? 'کلید Google AI Studio / Gemini (ارسال با هدر x-goog-api-key)' : 'کلید API را وارد کن') + '" data-testid="sai_pf_apikey" />' +
             keyHintExisting +
           '</div>' +
           proxyBox +
@@ -2900,15 +3131,17 @@
             '<label class="sai-check"><input type="checkbox" id="saiPfJson" ' + (pf.supportsJsonMode ? 'checked' : '') + ' /><span>پشتیبانی از حالت JSON</span></label>' +
             '<label class="sai-check"><input type="checkbox" id="saiPfEnabled" ' + (pf.enabled ? 'checked' : '') + ' /><span>فعال</span></label>' +
           '</div>' +
-          '<details style="border-top:1px solid var(--border-soft);padding-top:8px">' +
-            '<summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--text-2)">هدرهای مجاز اختیاری (OpenRouter / OpenAI)</summary>' +
-            '<div class="sai-grid-2" style="margin-top:8px">' +
-              '<div class="sai-field"><label class="sai-label" for="saiPfReferer">HTTP-Referer</label><input id="saiPfReferer" class="sai-input" dir="ltr" value="' + escapeHtml(pf.httpReferer) + '" /></div>' +
-              '<div class="sai-field"><label class="sai-label" for="saiPfXTitle">X-Title</label><input id="saiPfXTitle" class="sai-input" dir="ltr" value="' + escapeHtml(pf.xTitle) + '" /></div>' +
-              '<div class="sai-field"><label class="sai-label" for="saiPfOrg">OpenAI-Organization</label><input id="saiPfOrg" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiOrg) + '" /></div>' +
-              '<div class="sai-field"><label class="sai-label" for="saiPfProj">OpenAI-Project</label><input id="saiPfProj" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiProject) + '" /></div>' +
-            '</div>' +
-          '</details>' +
+          (pf.authScheme !== 'x-goog-api-key'
+            ? '<details style="border-top:1px solid var(--border-soft);padding-top:8px">' +
+                '<summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--text-2)">هدرهای مجاز اختیاری (OpenRouter / OpenAI)</summary>' +
+                '<div class="sai-grid-2" style="margin-top:8px">' +
+                  '<div class="sai-field"><label class="sai-label" for="saiPfReferer">HTTP-Referer</label><input id="saiPfReferer" class="sai-input" dir="ltr" value="' + escapeHtml(pf.httpReferer) + '" /></div>' +
+                  '<div class="sai-field"><label class="sai-label" for="saiPfXTitle">X-Title</label><input id="saiPfXTitle" class="sai-input" dir="ltr" value="' + escapeHtml(pf.xTitle) + '" /></div>' +
+                  '<div class="sai-field"><label class="sai-label" for="saiPfOrg">OpenAI-Organization</label><input id="saiPfOrg" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiOrg) + '" /></div>' +
+                  '<div class="sai-field"><label class="sai-label" for="saiPfProj">OpenAI-Project</label><input id="saiPfProj" class="sai-input" dir="ltr" value="' + escapeHtml(pf.openaiProject) + '" /></div>' +
+                '</div>' +
+              '</details>'
+            : '<div class="sai-muted">احراز هویت این سرویس‌دهنده به‌صورت بومی با هدر <span dir="ltr">x-goog-api-key</span> روی Interactions API انجام می‌شود.</div>') +
           '<div class="sai-row">' +
             '<button type="button" class="sai-btn sai-btn-primary" data-sai-action="save-provider-form" data-testid="sai_pf_save_btn">ذخیره سرویس‌دهنده</button>' +
             (pf.mode === 'edit' && st.keyStatuses[pf.id] && st.keyStatuses[pf.id].hasKey
@@ -2931,6 +3164,7 @@
                 '<div class="sai-row">' +
                   '<b style="font-size:14px">' + escapeHtml(c.label) + '</b>' +
                   (isAct ? '<span class="sai-badge ok">فعال</span>' : '') +
+                  (c.authScheme === 'x-goog-api-key' ? '<span class="sai-badge">Gemini Native</span>' : '') +
                   (ks.hasKey ? '<span class="sai-badge ok">کلید ثبت شده</span>' : '<span class="sai-badge warn">بدون کلید</span>') +
                   (isPwa && c.preset === 'custom' && !c.proxyDisclosureAccepted ? '<span class="sai-badge warn">نیاز به تأیید پراکسی</span>' : '') +
                 '</div>' +
@@ -2967,7 +3201,7 @@
         '<div class="sai-card">' +
           '<div class="sai-between">' +
             '<b>افزودن سریع سرویس‌دهنده آنلاین</b>' +
-            '<span class="sai-muted">سازگار با API استاندارد OpenAI</span>' +
+            '<span class="sai-muted">Gemini Interactions API و سرویس‌های سازگار با OpenAI</span>' +
           '</div>' +
           '<div class="sai-row">' + quickAddBtns + '</div>' +
         '</div>' +
@@ -3385,17 +3619,18 @@
         }
         case 'refresh-intel': controller.refreshIntelligence(); break;
         case 'generate-plan-preview': controller.generateStudyPlanPreview(); break;
-        case 'apply-chat-plan': controller.applyChatPlanToNextWeek(id); break;
-        case 'apply-chat-plan-add': controller.applyChatPlanToNextWeek(id, 'add'); break;
-        case 'apply-chat-plan-replace': controller.applyChatPlanToNextWeek(id, 'replace'); break;
+        case 'apply-chat-plan': controller.applyChatPlan(id); break;
+        case 'apply-chat-plan-add': controller.applyChatPlan(id, 'add'); break;
+        case 'apply-chat-plan-replace': controller.applyChatPlan(id, 'replace'); break;
         case 'cancel-plan-conflict': controller.cancelPendingPlanConflict(); break;
-        case 'open-next-week':
-          if (hostDeps && typeof hostDeps.openScheduledWeek === 'function') {
-            hostDeps.openScheduledWeek(1);
-          } else if (global.APP && typeof global.APP.goTab === 'function') {
-            global.APP.goTab('plan');
+        case 'open-next-week': {
+          var offAttr = target.getAttribute('data-sai-week-offset');
+          var offVal = offAttr !== null && offAttr !== '' ? Number(offAttr) : undefined;
+          if (!controller.openNextWeekSchedule(offVal)) {
+            if (global.APP && typeof global.APP.goTab === 'function') global.APP.goTab('plan');
           }
           break;
+        }
         case 'offline-start':
         case 'offline-resume':
         case 'offline-retry':
@@ -3517,7 +3752,11 @@
           break;
         case 'activate-provider': controller.setActiveProvider(id); break;
         case 'test-provider': controller.testProviderConnection(id); break;
-        case 'discover-models': controller.discoverModelsFor(id); break;
+        case 'discover-models': {
+          var discForm = readProviderFormFromDom();
+          controller.discoverModelsFor(id, discForm.patch, discForm.rawKey);
+          break;
+        }
         case 'pick-discovered-model':
           var mInput = document.getElementById('saiPfModel');
           if (mInput) mInput.value = id;

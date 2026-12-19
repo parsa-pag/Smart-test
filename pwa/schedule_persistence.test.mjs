@@ -284,7 +284,7 @@ for (const relHtml of ['app/src/main/assets/index.html', 'pwa/index.html']) {
     assert.ok(foundDone, 'Completed historical task must survive restart 25 weeks later');
     assert.equal(foundDone.date, '2026-12-16');
     assert.equal(foundDone.done, true);
-    assert.equal(foundDone.doneDay, '2026-12-17');
+    assert.equal(foundDone.doneDay, '2026-12-16'); // attributed to task's scheduled date, not click date '2026-12-17'
     assert.equal(foundDone.desc, 'صفحه ۴۰ تا ۶۰');
     assert.ok(foundIncomplete, 'Incomplete historical task must survive restart 25 weeks later');
     assert.equal(foundIncomplete.date, '2026-12-14');

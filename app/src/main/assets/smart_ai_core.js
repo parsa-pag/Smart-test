@@ -37,6 +37,7 @@
   var ALLOWED_PLAN_STATUSES = ['proposed', 'applied', 'undone', 'rejected', 'failed'];
   var ALLOWED_ACT_TYPES = ['study', 'test', 'review', 'exam', 'sum'];
   var ALLOWED_TASK_MODES = ['time', 'live'];
+  var ALLOWED_PRIORITIES = ['high', 'medium', 'low'];
 
   var SECRET_LIKE_RE = /(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{20,})/i;
   var SENSITIVE_KEY_RE = /(apikey|api_key|secret|password|token|authorization|private_key)/i;
@@ -1137,6 +1138,31 @@
   }
 
   /* ==================== 7. AI PLAN MANAGER (SAFE VALIDATION + UNDO) ==================== */
+  function isValidCalendarDate(dateStr) {
+    if (!SAFE_DATE_RE.test(dateStr)) return false;
+    var p = dateStr.split('-').map(Number);
+    var d = new Date(p[0], p[1] - 1, p[2]);
+    return d.getFullYear() === p[0] && (d.getMonth() + 1) === p[1] && d.getDate() === p[2];
+  }
+
+  function normalizeClockStr(raw) {
+    var s = cleanText(raw, 8).trim();
+    var m = s.match(/^(\d{1,2}):(\d{1,2})$/);
+    if (!m) return '';
+    var hh = Number(m[1]);
+    var mm = Number(m[2]);
+    if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+    return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+  }
+
+  function normalizePriorityValue(raw) {
+    var s = cleanText(raw || '', 24).toLowerCase();
+    if (!s || s === 'medium' || s === 'normal' || s === 'متوسط' || s === 'عادی') return 'medium';
+    if (s === 'high' || s === 'urgent' || s === 'بالا' || s === 'زیاد' || s === 'فوری') return 'high';
+    if (s === 'low' || s === 'کم' || s === 'پایین') return 'low';
+    return 'medium';
+  }
+
   function validateProposedTasks(rawTasks, allowedCatIds) {
     if (!Array.isArray(rawTasks)) return { ok: false, code: 'INVALID_LIST', tasks: [], errors: ['proposedTasks must be an array'] };
     if (rawTasks.length > MAX_PLAN_BATCH_TASKS) {
@@ -1153,31 +1179,47 @@
       }
       var title = cleanText(t.title, 100);
       if (!title) { errors.push('task[' + i + '] missing title'); continue; }
-      if (containsSecretLikeText(title)) { errors.push('task[' + i + '] rejected sensitive text'); continue; }
+      var topic = cleanText(t.topic || '', 120);
+      var desc = cleanText(t.desc || '', 300);
+      if (containsSecretLikeText(title) || containsSecretLikeText(topic) || containsSecretLikeText(desc)) {
+        errors.push('task[' + i + '] rejected sensitive text');
+        continue;
+      }
       var date = cleanText(t.date, 16);
-      if (!SAFE_DATE_RE.test(date)) { errors.push('task[' + i + '] invalid date'); continue; }
-      var from = cleanText(t.from || '15:00', 8);
-      var to = cleanText(t.to || '16:00', 8);
+      if (!isValidCalendarDate(date)) { errors.push('task[' + i + '] invalid date'); continue; }
+      var from = normalizeClockStr(t.from || '15:00');
+      var to = normalizeClockStr(t.to || '');
+      if (!to && from && Number.isFinite(Number(t.durationMin)) && Number(t.durationMin) > 0) {
+        var fp = from.split(':').map(Number);
+        var endTotal = fp[0] * 60 + fp[1] + Math.round(Number(t.durationMin));
+        if (endTotal <= 23 * 60 + 59) {
+          to = String(Math.floor(endTotal / 60)).padStart(2, '0') + ':' + String(endTotal % 60).padStart(2, '0');
+        }
+      }
+      if (!to) to = normalizeClockStr('16:00');
       if (!SAFE_TIME_RE.test(from) || !SAFE_TIME_RE.test(to) || from >= to) {
         errors.push('task[' + i + '] invalid time range');
         continue;
       }
-      var actType = cleanText(t.actType || 'study', 16);
+      var actType = cleanText(t.actType || 'study', 16).toLowerCase();
       if (ALLOWED_ACT_TYPES.indexOf(actType) < 0) actType = 'study';
       var mode = ALLOWED_TASK_MODES.indexOf(t.mode) >= 0 ? t.mode : 'time';
       var catId = Number(t.catId || 0);
       if (!Number.isFinite(catId) || catId < 0) catId = 0;
       if (catSet && catId !== 0 && !catSet.has(catId)) catId = 0;
       var testCount = Math.max(0, Math.min(2000, Math.round(Number(t.testCount) || 0)));
+      var priority = ALLOWED_PRIORITIES.indexOf(t.priority) >= 0 ? t.priority : normalizePriorityValue(t.priority);
       valid.push({
         title: title,
-        desc: cleanText(t.desc || '', 300),
+        topic: topic,
+        desc: desc,
         date: date,
         from: from,
         to: to,
         actType: actType,
         mode: mode,
         catId: catId,
+        priority: priority,
         testCount: testCount,
         repeatWeekly: Boolean(t.repeatWeekly)
       });
@@ -1377,6 +1419,14 @@
   /* ==================== 10. SAFE HOST GATEWAY ==================== */
   function createSafeHostGateway(getHostHooks, planManager, contextBuilder) {
     return {
+      readProfile: function () {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readProfile === 'function') ? hooks.readProfile() : null;
+      },
+      readCategories: function () {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readCategories === 'function') ? hooks.readCategories() : [];
+      },
       readStudySummary: function (opts) {
         var hooks = getHostHooks();
         return (hooks && typeof hooks.readStudySummary === 'function') ? hooks.readStudySummary(opts) : null;
@@ -1388,6 +1438,26 @@
       readWeeklySchedule: function (opts) {
         var hooks = getHostHooks();
         return (hooks && typeof hooks.readWeeklySchedule === 'function') ? hooks.readWeeklySchedule(opts) : null;
+      },
+      readScheduleRange: function (startDate, endDate) {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readScheduleRange === 'function') ? hooks.readScheduleRange(startDate, endDate) : null;
+      },
+      readPlanningState: function () {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readPlanningState === 'function') ? hooks.readPlanningState() : null;
+      },
+      readSubjectPerformance: function (opts) {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readSubjectPerformance === 'function') ? hooks.readSubjectPerformance(opts) : [];
+      },
+      readFlashcardsSummary: function (opts) {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readFlashcardsSummary === 'function') ? hooks.readFlashcardsSummary(opts) : [];
+      },
+      readNotesSummary: function (opts) {
+        var hooks = getHostHooks();
+        return (hooks && typeof hooks.readNotesSummary === 'function') ? hooks.readNotesSummary(opts) : [];
       },
       buildReportData: function (opts) {
         return contextBuilder.buildContext(opts);

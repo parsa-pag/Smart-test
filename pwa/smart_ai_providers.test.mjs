@@ -51,13 +51,16 @@ function makeTestEnv(fetchFn) {
   return { aiCore, engine };
 }
 
-test('All 6 OpenAI-compatible provider presets plus offline_local virtual preset exist and PWA copy matches Android', () => {
+test('All 7 online provider presets (incl. gemini) plus offline_local virtual preset exist and PWA copy matches Android', () => {
   const ids = Object.keys(provMod.PROVIDER_PRESETS).sort();
-  assert.deepEqual(ids, ['custom', 'deepseek', 'groq', 'offline_local', 'openai', 'openrouter', 'together']);
+  assert.deepEqual(ids, ['custom', 'deepseek', 'gemini', 'groq', 'offline_local', 'openai', 'openrouter', 'together']);
   assert.deepEqual(Object.keys(pwaProvMod.PROVIDER_PRESETS).sort(), ids);
   const onlineIds = ids.filter(k => provMod.PROVIDER_PRESETS[k].kind !== 'local');
-  assert.deepEqual(onlineIds, ['custom', 'deepseek', 'groq', 'openai', 'openrouter', 'together']);
+  assert.deepEqual(onlineIds, ['custom', 'deepseek', 'gemini', 'groq', 'openai', 'openrouter', 'together']);
   assert.equal(provMod.PROVIDER_PRESETS.offline_local.kind, 'local');
+  assert.equal(provMod.PROVIDER_PRESETS.gemini.authScheme, 'x-goog-api-key');
+  assert.equal(provMod.PROVIDER_PRESETS.gemini.apiFormat, 'gemini_interactions');
+  assert.equal(provMod.PROVIDER_PRESETS.gemini.defaultModel, 'gemini-2.5-flash');
   assert.equal(provMod.PROVIDER_PRESETS.openai.defaultModel, '');
   assert.equal(provMod.PROVIDER_PRESETS.custom.baseUrl, '');
 });
@@ -694,4 +697,111 @@ test('Phase 4A: offline_local blocks on PWA/Desktop with honest Persian message 
   assert.equal(abortRes.code, 'CANCELLED');
   assert.equal(cancelledReqId, 'req_off_abort_1');
 });
+
+test('Gemini Native Interactions API: x-goog-api-key auth, model discovery, SSE streaming, tool loop, and key redaction', async () => {
+  const calls = [];
+  const rawKey = 'AIzaSyFakeGeminiKeyForTests987654321';
+  const { engine } = makeTestEnv(async (url, opts) => {
+    const headers = opts.headers || {};
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ url, headers, body, method: opts.method });
+
+    if (url.includes('/models')) {
+      return makeJsonResponse({
+        models: [
+          { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/text-embedding-004', displayName: 'Embedding', supportedGenerationMethods: ['embedContent'] }
+        ]
+      });
+    }
+
+    if (url.includes('/interactions?alt=sse') && body && body.stream === true) {
+      return makeSseResponse([
+        'data: ' + JSON.stringify({ event_type: 'interaction.start', interaction: { id: 'int_stream_1' } }) + '\n\n',
+        'data: ' + JSON.stringify({ event_type: 'content.delta', delta: { type: 'text', text: 'سلام ' } }) + '\n\n',
+        'data: ' + JSON.stringify({ event_type: 'content.delta', delta: { type: 'text', text: 'دانش‌آموز!' } }) + '\n\n',
+        'data: ' + JSON.stringify({ event_type: 'interaction.complete', interaction: { id: 'int_stream_1', status: 'completed', usage: { total_tokens: 22 } } }) + '\n\n'
+      ]);
+    }
+
+    // Round 1 of tool calling returns a function_call
+    if (body && Array.isArray(body.tools) && !body.previous_interaction_id) {
+      return makeJsonResponse({
+        id: 'int_tool_1',
+        status: 'requires_action',
+        outputs: [
+          { type: 'function_call', id: 'fc_1', name: 'get_free_busy_slots', arguments: { date: '2026-12-18' } }
+        ]
+      });
+    }
+
+    // Round 2 receives previous_interaction_id and function_result
+    if (body && body.previous_interaction_id === 'int_tool_1') {
+      return makeJsonResponse({
+        id: 'int_tool_2',
+        status: 'completed',
+        outputs: [
+          { type: 'text', text: 'فردا ساعت ۱۶:۰۰ تا ۱۸:۰۰ زمان خالی داری.' }
+        ],
+        usage: { total_output_tokens: 18 }
+      });
+    }
+
+    return makeJsonResponse({ id: 'int_fallback', status: 'completed', outputs: [{ type: 'text', text: 'ok' }] });
+  });
+
+  await engine.configs.save({ id: 'gemini', preset: 'gemini', model: 'gemini-2.5-flash' });
+  await engine.keys.set('gemini', rawKey);
+
+  // 1) Model discovery normalizes models/... and filters non-generation models
+  const disc = await engine.discoverModels('gemini');
+  assert.equal(disc.ok, true);
+  assert.deepEqual(disc.models.map(m => m.id), ['gemini-2.5-flash', 'gemini-2.5-pro']);
+  assert.equal(calls[0].headers['x-goog-api-key'], rawKey);
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.ok(calls[0].url.includes('/v1beta/models?pageSize=100'));
+
+  // 2) SSE streaming parses Gemini content.delta & interaction.complete
+  const deltas = [];
+  const streamRes = await engine.sendChatCompletion({
+    providerId: 'gemini',
+    systemPrompt: 'تو دستیار درسی هستی.',
+    messages: [{ role: 'user', content: 'سلام' }],
+    stream: true,
+    onDelta: d => deltas.push(d)
+  });
+  assert.equal(streamRes.ok, true);
+  assert.equal(streamRes.streamed, true);
+  assert.equal(streamRes.assistantText, 'سلام دانش‌آموز!');
+  assert.equal(streamRes.interactionId, 'int_stream_1');
+  assert.deepEqual(deltas, ['سلام ', 'دانش‌آموز!']);
+  assert.equal(calls[1].headers['x-goog-api-key'], rawKey);
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.equal(calls[1].body.system_instruction, 'تو دستیار درسی هستی.');
+
+  // 3) Function calling round-trip via previous_interaction_id + function_result
+  const toolRes = await engine.sendChatCompletion({
+    providerId: 'gemini',
+    messages: [{ role: 'user', content: 'فردا چه ساعتی وقتم خالیه؟' }],
+    tools: [{ type: 'function', name: 'get_free_busy_slots', description: 'slots', parameters: { type: 'object', properties: { date: { type: 'string' } } } }],
+    toolExecutor: async (fc) => {
+      assert.equal(fc.name, 'get_free_busy_slots');
+      return { ok: true, freeSlots: [{ from: '16:00', to: '18:00' }] };
+    },
+    stream: false
+  });
+  assert.equal(toolRes.ok, true);
+  assert.equal(toolRes.assistantText, 'فردا ساعت ۱۶:۰۰ تا ۱۸:۰۰ زمان خالی داری.');
+  assert.equal(toolRes.toolsUsed.length, 1);
+  assert.equal(toolRes.toolsUsed[0].name, 'get_free_busy_slots');
+  const secondRoundReq = calls[calls.length - 1];
+  assert.equal(secondRoundReq.body.previous_interaction_id, 'int_tool_1');
+  assert.equal(secondRoundReq.body.input[0].type, 'function_result');
+  assert.equal(secondRoundReq.body.input[0].call_id, 'fc_1');
+
+  // 4) Error redaction must scrub AIzaSy... keys
+  assert.equal(engine.redactText(`Bad key x-goog-api-key: ${rawKey}`).includes(rawKey), false);
+});
+
 

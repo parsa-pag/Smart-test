@@ -320,3 +320,49 @@ test('Desktop gateway cancels SSE reader and returns MALFORMED_RESPONSE on overs
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Desktop gateway supports x-goog-api-key authScheme, safe query params, and redacts Gemini keys', async () => {
+  const dir = makeTempDir();
+  try {
+    const aiStore = createDesktopAiStore({ userDataDir: dir, safeStorage: makeFakeSafeStorage() });
+    const rawKey = 'AIzaSyDesktopGeminiKeySecret12345678';
+    aiStore.handle('ai:key:set', { providerId: 'gemini', rawKey });
+
+    // Safe query paths are permitted; ?key= query auth is rejected
+    assert.equal((await validateEndpointUrl('https://generativelanguage.googleapis.com/v1beta', '/interactions?alt=sse', false)).ok, true);
+    assert.equal((await validateEndpointUrl('https://generativelanguage.googleapis.com/v1beta', '/models?pageSize=100', false)).ok, true);
+    assert.equal((await validateEndpointUrl('https://generativelanguage.googleapis.com/v1beta', '/models?key=secret', false)).code, 'INVALID_ENDPOINT');
+
+    let seenHeaders = null;
+    const gw = createDesktopAiHttpGateway({
+      aiStore,
+      resolveDns: false,
+      fetchFn: async (_url, opts) => {
+        seenHeaders = opts.headers;
+        return {
+          status: 400,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ error: { message: `Invalid x-goog-api-key: ${rawKey}` } })
+        };
+      }
+    });
+
+    const res = await gw.executeRequest({
+      requestId: 'dgw_gem_1',
+      providerId: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      path: '/interactions',
+      authScheme: 'x-goog-api-key',
+      method: 'POST',
+      bodyJson: '{"model":"gemini-2.5-flash","input":"سلام"}'
+    });
+
+    assert.equal(seenHeaders['x-goog-api-key'], rawKey);
+    assert.equal(seenHeaders.Authorization, undefined);
+    assert.equal(JSON.stringify(res).includes(rawKey), false);
+    assert.equal(res.body.includes('[REDACTED]'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

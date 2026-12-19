@@ -3778,19 +3778,31 @@ function normalizeStudyAdjustments(rawList) {
     if (!id || seen.has(id)) return;
     const deductedSec = Math.round(Number(item.deductedSec));
     if (!Number.isFinite(deductedSec) || deductedSec <= 0 || deductedSec > 50000 * 3600) return;
+    const normDate = normalizeDateKeyStr(item.dateKey);
+    const isDayScope = item.scope === 'day' && !!normDate;
+    if (item.scope === 'day' && !normDate) return;
     seen.add(id);
     const ts = Number(item.ts || item.createdAt || Date.now());
+    const safeTs = Number.isFinite(ts) && ts > 0 ? ts : Date.now();
+    const safeCreated = Number.isFinite(Number(item.createdAt)) && Number(item.createdAt) > 0 ? Number(item.createdAt) : safeTs;
     const prevTotalSec = Number.isFinite(Number(item.prevTotalSec)) ? Math.max(0, Math.round(Number(item.prevTotalSec))) : null;
     const newTotalSec = Number.isFinite(Number(item.newTotalSec)) ? Math.max(0, Math.round(Number(item.newTotalSec))) : null;
-    out.push({
+    const entry = {
       id,
+      scope: isDayScope ? 'day' : 'total',
       deductedSec,
-      ts: Number.isFinite(ts) && ts > 0 ? ts : Date.now(),
-      createdAt: Number.isFinite(Number(item.createdAt)) && Number(item.createdAt) > 0 ? Number(item.createdAt) : (Number.isFinite(ts) && ts > 0 ? ts : Date.now()),
-      reason: String(item.reason || 'اصلاح دستی ساعت مطالعه کل').trim().slice(0, 120) || 'اصلاح دستی ساعت مطالعه کل',
+      ts: safeTs,
+      createdAt: safeCreated,
+      reason: String(item.reason || (isDayScope ? 'اصلاح دستی زمان مطالعه روزانه' : 'اصلاح دستی ساعت مطالعه کل')).trim().slice(0, 120) || (isDayScope ? 'اصلاح دستی زمان مطالعه روزانه' : 'اصلاح دستی ساعت مطالعه کل'),
       prevTotalSec,
       newTotalSec
-    });
+    };
+    if (isDayScope) {
+      entry.dateKey = normDate;
+      entry.prevDaySec = Number.isFinite(Number(item.prevDaySec)) ? Math.max(0, Math.round(Number(item.prevDaySec))) : null;
+      entry.newDaySec = Number.isFinite(Number(item.newDaySec)) ? Math.max(0, Math.round(Number(item.newDaySec))) : null;
+    }
+    out.push(entry);
   });
   return out.sort((a, b) => a.ts - b.ts);
 }
@@ -5140,7 +5152,7 @@ function normalizeLoadedTask(t) {
     from: fromCheck.ok ? fromCheck.normalized : '15:00',
     to: toCheck.ok ? toCheck.normalized : '16:00',
     done: !!t.done,
-    doneDay: t.done ? (normDoneDay || (dateStr || null)) : null,
+    doneDay: t.done ? ((kind === 'day' && dateStr) ? dateStr : (normDoneDay || (dateStr || null))) : null,
     spent,
     repeatWeekly: !!t.repeatWeekly,
     srcId: t.srcId !== undefined ? t.srcId : null,
@@ -7065,8 +7077,9 @@ function allStudyEvents() {
     if (sessionTaskIds.has(String(normTaskId(t.id)))) return;
     if (t.done && t.mode === 'time' && t.doneDay) {
       const dur = taskDurSec(t);
-      if (dur > 0) {
-        out.push({ d: t.doneDay, sec: dur, catId: t.catId || 0, hour: Math.floor(timeToMin(t.from) / 60) % 24 });
+      const attrDay = (t.kind === 'day' && isValidDateKeyStr(t.date)) ? t.date : t.doneDay;
+      if (dur > 0 && attrDay) {
+        out.push({ d: attrDay, sec: dur, catId: t.catId || 0, hour: Math.floor(timeToMin(t.from) / 60) % 24 });
       }
     }
   });
@@ -7096,14 +7109,76 @@ function liveFocusSec(forDayKey = null, nowTs = undefined) {
   const focusDayKey = resolveSessionStudyDateKey(f);
   return (focusDayKey && focusDayKey === forDayKey) ? elapsed : 0;
 }
+function dayStudyAdjustmentsSec(k) {
+  const dk = normalizeDateKeyStr(k);
+  if (!dk) return 0;
+  return normalizeStudyAdjustments(DB.studyAdjustments)
+    .filter(a => a.scope === 'day' && a.dateKey === dk)
+    .reduce((sum, a) => sum + a.deductedSec, 0);
+}
 function totalStudyAdjustmentsSec() {
-  return normalizeStudyAdjustments(DB.studyAdjustments).reduce((sum, a) => sum + a.deductedSec, 0);
+  return normalizeStudyAdjustments(DB.studyAdjustments)
+    .filter(a => a.scope !== 'day')
+    .reduce((sum, a) => sum + a.deductedSec, 0);
 }
 function grossTotalStudySec(nowTs) {
   return allStudyEvents().reduce((a, e) => a + e.sec, 0) + liveFocusSec(null, nowTs);
 }
 function netTotalStudySec(nowTs) {
   return Math.max(0, grossTotalStudySec(nowTs) - totalStudyAdjustmentsSec());
+}
+function applyDailyStudyAdjustment({ id, dateKey: targetDayRaw, deductedSec, reason, ts }) {
+  const now = Number.isFinite(Number(ts)) && Number(ts) > 0 ? Number(ts) : Date.now();
+  const dk = normalizeDateKeyStr(targetDayRaw || dateKey(now));
+  if (!dk) {
+    return { ok: false, error: 'تاریخ انتخاب‌شده معتبر نیست.' };
+  }
+  const adjId = String(id || '').trim() || generateAdjustmentId(now);
+  const sec = Math.round(Number(deductedSec));
+  if (!Number.isFinite(sec) || sec <= 0) {
+    return { ok: false, error: 'مقدار اصلاح باید عددی مثبت باشد.' };
+  }
+  if (sec > 86400) {
+    return { ok: false, error: 'مقدار کسر روزانه نمی‌تواند بیشتر از ۲۴ ساعت باشد.' };
+  }
+  DB.studyAdjustments = normalizeStudyAdjustments(DB.studyAdjustments);
+  if (DB.studyAdjustments.some(a => a.id === adjId)) {
+    return { ok: false, duplicate: true, error: 'این اصلاح قبلاً ثبت شده است.' };
+  }
+  const prevDaySec = Math.round(dayStudySec(dk, now));
+  if (sec > prevDaySec) {
+    return { ok: false, error: 'مقدار کسرشده نمی‌تواند بیشتر از زمان مطالعه ثبت‌شده برای این روز باشد.' };
+  }
+  const newDaySec = Math.max(0, prevDaySec - sec);
+  const entry = {
+    id: adjId,
+    scope: 'day',
+    dateKey: dk,
+    deductedSec: sec,
+    ts: now,
+    createdAt: now,
+    reason: String(reason || 'اصلاح دستی زمان مطالعه روزانه').trim().slice(0, 120) || 'اصلاح دستی زمان مطالعه روزانه',
+    prevDaySec,
+    newDaySec,
+    prevTotalSec: null,
+    newTotalSec: null
+  };
+  const prevAdjs = DB.studyAdjustments.slice();
+  DB.studyAdjustments.push(entry);
+  if (!saveDB()) {
+    DB.studyAdjustments = prevAdjs;
+    return { ok: false, error: 'خطا در ذخیره‌سازی اصلاح! فضای حافظه را بررسی کن.' };
+  }
+  NB.syncWidget();
+  COMMUNITY.scheduleAutoSync();
+  return {
+    ok: true,
+    entry,
+    dateKey: dk,
+    prevDaySec,
+    newDaySec,
+    totalStudySec: Math.round(netTotalStudySec(now))
+  };
 }
 function applyTotalStudyAdjustment({ id, deductedSec, reason, ts }) {
   const now = Number.isFinite(Number(ts)) && Number(ts) > 0 ? Number(ts) : Date.now();
@@ -7126,6 +7201,7 @@ function applyTotalStudyAdjustment({ id, deductedSec, reason, ts }) {
   const newTotalSec = Math.max(0, prevTotalSec - sec);
   const entry = {
     id: adjId,
+    scope: 'total',
     deductedSec: sec,
     ts: now,
     createdAt: now,
@@ -7142,22 +7218,26 @@ function applyTotalStudyAdjustment({ id, deductedSec, reason, ts }) {
   COMMUNITY.scheduleAutoSync();
   return { ok: true, entry, prevTotalSec, newTotalSec };
 }
+function rawDayStudySec(k, nowTs) {
+  return sumSecForDays([k]) + liveFocusSec(k, nowTs);
+}
 function sumSecForDays(keys) {
   const set = new Set(keys);
   return allStudyEvents().filter(e => set.has(e.d)).reduce((a, e) => a + e.sec, 0);
 }
 function dayStudySec(k, nowTs) {
-  return sumSecForDays([k]) + liveFocusSec(k, nowTs);
+  return Math.max(0, rawDayStudySec(k, nowTs) - dayStudyAdjustmentsSec(k));
 }
 function calcStreak(nowTsOpt) {
   const nowTs = Number.isFinite(Number(nowTsOpt)) && Number(nowTsOpt) > 0 ? Number(nowTsOpt) : Date.now();
   const goalSec = (DB.settings.dailyGoalHours || 3) * 3600;
   const byDay = {};
   allStudyEvents().forEach(e => { byDay[e.d] = (byDay[e.d] || 0) + e.sec; });
+  const effDay = k => Math.max(0, (byDay[k] || 0) + liveFocusSec(k, nowTs) - dayStudyAdjustmentsSec(k));
   let cur = dateKey(nowTs);
-  if ((byDay[cur] || 0) + liveFocusSec(cur, nowTs) < goalSec) cur = addDays(cur, -1);
+  if (effDay(cur) < goalSec) cur = addDays(cur, -1);
   let streak = 0;
-  while (((byDay[cur] || 0) + liveFocusSec(cur, nowTs)) >= goalSec && streak < 999) {
+  while (effDay(cur) >= goalSec && streak < 999) {
     streak++;
     cur = addDays(cur, -1);
   }
@@ -7271,10 +7351,11 @@ function weekSummary(offset, nowTsOpt) {
   const days = ds.map((k, i) => {
     const liveDay = liveFocusSec(k, nowTs);
     liveWeekSec += liveDay;
+    const rawDaySec = evs.filter(e => e.d === k).reduce((a, e) => a + e.sec, 0) + liveDay;
     return {
       key: k,
       name: DAY_NAMES[i],
-      sec: evs.filter(e => e.d === k).reduce((a, e) => a + e.sec, 0) + liveDay,
+      sec: Math.max(0, rawDaySec - dayStudyAdjustmentsSec(k)),
       tasks: dayTasks(k)
     };
   });
@@ -7507,7 +7588,7 @@ function computeAnchoredTaskSessionTs(task, nowTs) {
     return d.getTime();
   }
   if (task.kind === 'goal' && task.date && /^\d{4}-\d{2}-\d{2}$/.test(task.date)) {
-    if (task.date === weekStartKey(0)) return now;
+    if (task.date === weekStartKey(0, now)) return now;
     const d = parseKey(task.date);
     d.setHours(12, 0, 0, 0);
     return d.getTime();
@@ -7516,13 +7597,14 @@ function computeAnchoredTaskSessionTs(task, nowTs) {
 }
 function reconcileTaskStudyDuration(task, targetSec, nowTs) {
   if (!task || !task.id) return 0;
-  const now = nowTs || Date.now();
-  const target = Math.max(0, Math.round(Number(targetSec) || 0));
+  const now = Number.isFinite(Number(nowTs)) && Number(nowTs) > 0 ? Number(nowTs) : Date.now();
+  const target = Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, Math.round(Number(targetSec) || 0)));
+  const taskDateKey = (task.kind === 'day' && isValidDateKeyStr(task.date)) ? task.date : '';
   DB.sessions = deduplicateSessions(Array.isArray(DB.sessions) ? DB.sessions : [], (DB.meta && DB.meta.sessionDeletions) || {});
 
   const associated = DB.sessions
     .map((s, idx) => ({ s, idx }))
-    .filter(x => x.s && Number(x.s.taskId) === Number(task.id));
+    .filter(x => x.s && isSameTaskId(x.s.taskId, task.id));
 
   const currentSec = associated.reduce((sum, x) => sum + Math.max(0, Number(x.s.durationSec) || 0), 0);
 
@@ -7546,6 +7628,8 @@ function reconcileTaskStudyDuration(task, targetSec, nowTs) {
     for (let i = 0; i < newestFirst.length && toSub > 0; i++) {
       const s = newestFirst[i].s;
       const dur = Math.max(0, Number(s.durationSec) || 0);
+      const lockedStudyKey = resolveSessionStudyDateKey(s) || taskDateKey;
+      if (lockedStudyKey && !s.studyDateKey) s.studyDateKey = lockedStudyKey;
       if (dur <= toSub) {
         toSub -= dur;
         s.durationSec = 0;
@@ -7562,25 +7646,55 @@ function reconcileTaskStudyDuration(task, targetSec, nowTs) {
         toSub = 0;
       }
     }
-    DB.sessions = DB.sessions.filter(s => !(s && Number(s.taskId) === Number(task.id) && (Number(s.durationSec) || 0) <= 0));
+    DB.sessions = DB.sessions.filter(s => !(s && isSameTaskId(s.taskId, task.id) && (Number(s.durationSec) || 0) <= 0));
   } else {
     const delta = target - currentSec;
+    const anchoredTs = computeAnchoredTaskSessionTs(task, now);
+    const anchoredDateKey = taskDateKey || dateKey(anchoredTs);
     if (newestFirst.length > 0) {
+      // Preserve actual stopwatch session start date & originStartedAt when editing.
+      // If the newest session belongs to a different day than this task's scheduled date,
+      // keep the stopwatch session untouched on its original date and credit the manually
+      // added minutes to the task's original scheduled study date.
       const newest = newestFirst[0].s;
-      newest.durationSec = Math.max(0, Number(newest.durationSec) || 0) + delta;
-      newest.updatedAt = now;
-      delete newest.segments;
+      const origSessionKey = resolveSessionStudyDateKey(newest);
+      const sameDayOrGoal = !taskDateKey || !origSessionKey || origSessionKey === taskDateKey;
+      if (sameDayOrGoal) {
+        const lockedKey = origSessionKey || taskDateKey || dateKey(anchoredTs);
+        newest.studyDateKey = lockedKey;
+        if (!Number.isFinite(Number(newest.originStartedAt)) || Number(newest.originStartedAt) <= 0) {
+          if (Number.isFinite(Number(newest.startTs)) && Number(newest.startTs) > 0) {
+            newest.originStartedAt = Number(newest.startTs);
+          }
+        }
+        newest.durationSec = Math.min(TIMER_MAX_SESSION_SEC, Math.max(0, Number(newest.durationSec) || 0) + delta);
+        newest.updatedAt = now;
+        delete newest.segments;
+      } else if (delta > 0) {
+        DB.sessions.push({
+          id: uniqueEntityId(),
+          studyDateKey: taskDateKey,
+          originStartedAt: anchoredTs,
+          startTs: anchoredTs,
+          durationSec: delta,
+          catId: task.catId || 0,
+          taskId: task.id,
+          mode: 'free',
+          manualEntry: true,
+          updatedAt: now
+        });
+      }
     } else if (delta > 0) {
-      const anchoredTs = computeAnchoredTaskSessionTs(task, now);
-      const anchoredDateKey = (task.kind === 'day' && isValidDateKeyStr(task.date)) ? task.date : dateKey(anchoredTs);
       DB.sessions.push({
         id: uniqueEntityId(),
         studyDateKey: anchoredDateKey,
+        originStartedAt: anchoredTs,
         startTs: anchoredTs,
         durationSec: delta,
         catId: task.catId || 0,
         taskId: task.id,
         mode: 'free',
+        manualEntry: true,
         updatedAt: now
       });
     }
@@ -7979,7 +8093,7 @@ function renderTodayTab() {
 
   // Focus card
   const f = DB.focus;
-  const quickTotalAdjustBtn = `<button type="button" class="btn btn-xs btn-soft btn-full" data-testid="quick_total_adjust_btn" style="margin-top:10px" onclick="APP.openTotalAdjustModal()">کم کردن ساعت مطالعه (در صورت باگ یا مشکل)</button>`;
+  const quickTotalAdjustBtn = `<button type="button" class="btn btn-xs btn-soft btn-full" data-testid="quick_total_adjust_btn" style="margin-top:10px" onclick="APP.openDailyAdjustModal()">کم کردن ساعت مطالعه (در صورت باگ یا مشکل)</button>`;
   let focusHtml = '';
   if (!f) {
     const pendingToday = tList.filter(t => !t.done);
@@ -8140,17 +8254,22 @@ function renderTaskRow(t, allowSelect) {
   const isRunning = DB.focus && DB.focus.phase === 'work' && isSameTaskId(DB.focus.taskId, t.id);
   const liveSpent = (t.spent || 0) + (isRunning ? activeTaskElapsedSec() : 0);
 
+  const priorityBadge = t.priority === 'high'
+    ? '<span class="task-stat-tag" style="background:rgba(239,68,68,.12);color:#ef4444">اولویت زیاد</span>'
+    : (t.priority === 'low' ? '<span class="task-stat-tag" style="background:rgba(148,163,184,.16);color:var(--text-2)">اولویت کم</span>' : '');
+
   return `
     <div class="task-row ${t.done ? 'done' : ''}">
       <button class="task-ck ${checked ? 'on' : ''} ${isSel ? 'round' : ''}" onclick="${isSel ? `APP.pickPlanTask(${jsTaskIdArg(t.id)})` : `APP.toggleTaskDone(${jsTaskIdArg(t.id)})`}">${checked ? '✓' : ''}</button>
       <div class="task-tx">
-        <b>${cat ? `<i class="cat-dot" style="background:${cat.color}"></i>` : ''}${act[1]} ${esc(t.title)}</b>
+        <b>${cat ? `<i class="cat-dot" style="background:${cat.color}"></i>` : ''}${act[1]} ${esc(t.title)}${t.topic ? ` <span class="xs muted" style="font-weight:500">(${esc(t.topic)})</span>` : ''}</b>
         ${t.desc ? `<small>${esc(t.desc)}</small>` : ''}
         <div class="task-meta">
           <span>${t.mode === 'time' ? `🕒 ${fa(t.from)} تا ${fa(t.to)}` : `⏱ <span ${isRunning ? 'data-live-task="1"' : ''} class="num">${fmtHMS(liveSpent)}</span>`}</span>
           ${cat ? `<span>• ${esc(cat.name)}</span>` : ''}
           ${t.testCount ? `<span>• ${fa(t.testCount)} تست</span>` : ''}
           ${t.repeatWeekly ? `<span>• 🔁 هفتگی</span>` : ''}
+          ${priorityBadge}
           ${t.excludeFromStats ? `<span class="task-stat-tag">🚫 بدون آمار</span>` : ''}
           ${t.excludeFromStudyTime ? `<span class="task-stat-tag">⏱ بدون احتساب زمان</span>` : ''}
         </div>
@@ -8781,8 +8900,8 @@ function renderStatsTab() {
   const totalAdjSec = totalStudyAdjustmentsSec();
   const allSec = netTotalStudySec(nowTs);
   const sToday = dayStudySec(tk, nowTs);
-  const sWeek = sumSecForDays(wd0) + wd0.reduce((a, d) => a + liveFocusSec(d, nowTs), 0);
-  const sMonth = sumSecForDays(d30) + d30.reduce((a, d) => a + liveFocusSec(d, nowTs), 0);
+  const sWeek = wd0.reduce((a, d) => a + dayStudySec(d, nowTs), 0);
+  const sMonth = d30.reduce((a, d) => a + dayStudySec(d, nowTs), 0);
 
   const periodKeys = UI.statsPeriod === 'week' ? new Set(wd0) : UI.statsPeriod === 'month' ? new Set(d30) : null;
   const byCat = {};
@@ -10998,6 +11117,152 @@ window.APP = {
   },
   toggleFocusPause,
   stopFocus() { stopFocusSession(); },
+  openDailyAdjustModal(targetDateKeyOpt) {
+    const todayKey = dateKey();
+    const targetDay = normalizeDateKeyStr(targetDateKeyOpt) || todayKey;
+    const curDaySec = Math.round(dayStudySec(targetDay));
+    const adjId = generateAdjustmentId(Date.now());
+    UI.dailyAdjustDraft = { id: adjId, dateKey: targetDay, baseDaySec: curDaySec, busy: false, step: 'edit' };
+    const adjs = normalizeStudyAdjustments(DB.studyAdjustments)
+      .filter(a => a.scope === 'day' && a.dateKey === targetDay)
+      .slice().reverse().slice(0, 5);
+    openModal(`
+      <h3>🛠 اصلاح زمان مطالعه روزانه</h3>
+      <p class="xs sec-text" style="margin-bottom:10px;line-height:1.7">
+        این اصلاح فقط از زمان مطالعه <b>روز انتخاب‌شده</b> کم می‌کند و <b>مجموع کل مطالعه یا جلسات روزهای دیگر را تغییر نمی‌دهد</b>.
+      </p>
+      <div class="field" style="margin-bottom:10px">
+        <label>تاریخ هدف</label>
+        <input id="adjDateIn" data-testid="adj_date_input" type="date" class="input num" max="${todayKey}" value="${targetDay}" onchange="APP.updateDailyAdjustPreview()">
+      </div>
+      <div class="stat-box" style="margin-bottom:12px;text-align:center">
+        <strong class="num" id="adjCurrentDayTotal">${formatDurationLong(curDaySec)}</strong>
+        <small>زمان مطالعه ثبت‌شده برای این روز</small>
+      </div>
+      <div class="grid-2" style="margin-bottom:8px">
+        <div class="field" style="margin-bottom:0">
+          <label>ساعت برای کسر</label>
+          <input id="adjHoursIn" data-testid="adj_hours_input" class="input num" inputmode="numeric" placeholder="۰" oninput="APP.updateDailyAdjustPreview()">
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label>دقیقه برای کسر (۰ تا ۵۹)</label>
+          <input id="adjMinsIn" data-testid="adj_mins_input" class="input num" inputmode="numeric" placeholder="۰" oninput="APP.updateDailyAdjustPreview()">
+        </div>
+      </div>
+      <div id="adjPreviewBox" class="xs" style="padding:9px 11px;border-radius:12px;background:var(--surface-input);border:1px solid var(--border-soft);margin-bottom:10px;line-height:1.7">
+        مقدار ساعت یا دقیقه برای کسر را وارد کنید.
+      </div>
+      <div id="adjErrorBox" class="xs" style="display:none;color:var(--bad-text);margin-bottom:10px;font-weight:700"></div>
+      <div class="grid-2">
+        <button class="btn btn-soft" data-testid="adj_cancel_btn" onclick="APP.closeModal()">انصراف</button>
+        <button class="btn btn-primary" id="adjNextBtn" data-testid="adj_next_btn" onclick="APP.requestConfirmDailyAdjust()">ادامه و تأیید</button>
+      </div>
+      ${adjs.length ? `
+        <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border-soft)">
+          <b class="xs muted" style="display:block;margin-bottom:6px">آخرین اصلاح‌های ثبت‌شده برای این روز:</b>
+          ${adjs.map(a => `<div class="row-between xs muted" style="padding:3px 0"><span>✂ ${formatDurationLong(a.deductedSec)}</span><span class="num">${fmtJalali(a.dateKey)}</span></div>`).join('')}
+        </div>
+      ` : ''}
+    `);
+  },
+  _parseDailyAdjustInputs() {
+    const dateRaw = ($('#adjDateIn') && $('#adjDateIn').value) || (UI.dailyAdjustDraft && UI.dailyAdjustDraft.dateKey) || dateKey();
+    const targetDay = normalizeDateKeyStr(dateRaw);
+    if (!targetDay) return { ok: false, error: 'تاریخ انتخاب‌شده معتبر نیست.' };
+    const curDaySec = Math.round(dayStudySec(targetDay));
+    const curEl = $('#adjCurrentDayTotal');
+    if (curEl) curEl.textContent = formatDurationLong(curDaySec);
+    const hRaw = String(($('#adjHoursIn') && $('#adjHoursIn').value) || '').trim();
+    const mRaw = String(($('#adjMinsIn') && $('#adjMinsIn').value) || '').trim();
+    if (!hRaw && !mRaw) return { ok: false, error: 'لطفاً ساعت یا دقیقه را وارد کنید.', dateKey: targetDay, prevDaySec: curDaySec };
+    const hStr = hRaw ? en(hRaw) : '0';
+    const mStr = mRaw ? en(mRaw) : '0';
+    if (!/^\d+$/.test(hStr) || !/^\d+$/.test(mStr)) {
+      return { ok: false, error: 'فقط اعداد صحیح و غیرمنفی مجاز است.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0) {
+      return { ok: false, error: 'مقدار منفی مجاز نیست.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    if (m >= 60) {
+      return { ok: false, error: 'دقیقه باید بین ۰ تا ۵۹ باشد.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    if (h > 24) {
+      return { ok: false, error: 'مقدار کسر روزانه نمی‌تواند بیشتر از ۲۴ ساعت باشد.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    const deductedSec = h * 3600 + m * 60;
+    if (deductedSec <= 0) {
+      return { ok: false, error: 'مقدار اصلاح باید بیشتر از صفر باشد.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    if (deductedSec > 86400) {
+      return { ok: false, error: 'مقدار کسر روزانه نمی‌تواند بیشتر از ۲۴ ساعت باشد.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    if (deductedSec > curDaySec) {
+      return { ok: false, error: 'مقدار واردشده بیشتر از زمان مطالعه ثبت‌شده برای این روز است.', dateKey: targetDay, prevDaySec: curDaySec };
+    }
+    return { ok: true, dateKey: targetDay, h, m, deductedSec, prevDaySec: curDaySec, newDaySec: curDaySec - deductedSec };
+  },
+  updateDailyAdjustPreview() {
+    const box = $('#adjPreviewBox');
+    const err = $('#adjErrorBox');
+    const parsed = this._parseDailyAdjustInputs();
+    if (!box) return;
+    if (!parsed.ok) {
+      if (err) { err.style.display = 'block'; err.textContent = parsed.error; }
+      box.innerHTML = 'مقدار معتبر وارد کنید.';
+      return;
+    }
+    if (err) { err.style.display = 'none'; err.textContent = ''; }
+    box.innerHTML = `مقدار کسر برای ${fmtJalali(parsed.dateKey)}: <b>${formatDurationLong(parsed.deductedSec)}</b><br>زمان جدید این روز پس از اصلاح: <b style="color:var(--accent)">${formatDurationLong(parsed.newDaySec)}</b>`;
+  },
+  requestConfirmDailyAdjust() {
+    const err = $('#adjErrorBox');
+    const parsed = this._parseDailyAdjustInputs();
+    if (!parsed.ok) {
+      if (err) { err.style.display = 'block'; err.textContent = parsed.error; }
+      toast(parsed.error, 'warn');
+      return;
+    }
+    const draft = UI.dailyAdjustDraft || { id: generateAdjustmentId(Date.now()), busy: false };
+    UI.dailyAdjustDraft = { ...draft, ...parsed, step: 'confirm' };
+    openModal(`
+      <h3>تأیید نهایی اصلاح زمان مطالعه روزانه</h3>
+      <div style="padding:12px;border-radius:14px;background:var(--surface-input);border:1px solid var(--border-soft);margin-bottom:14px;line-height:2" class="small">
+        <div>تاریخ: <b class="num">${fmtJalali(parsed.dateKey)}</b></div>
+        <div>زمان فعلی این روز: <b class="num">${formatDurationLong(parsed.prevDaySec)}</b></div>
+        <div>مقدار کسر: <b class="num" style="color:var(--bad-text)">− ${formatDurationLong(parsed.deductedSec)}</b></div>
+        <div style="border-top:1px solid var(--border-soft);margin-top:6px;padding-top:6px">زمان جدید این روز: <b class="num" style="color:var(--ok-text)">${formatDurationLong(parsed.newDaySec)}</b></div>
+      </div>
+      <p class="xs muted" style="margin-bottom:14px">این اصلاح فقط روی همین تاریخ اعمال می‌شود و مجموع کل مطالعه یا جلسات روزهای دیگر را تغییر نمی‌دهد.</p>
+      <div class="grid-2">
+        <button class="btn btn-soft" data-testid="adj_confirm_cancel_btn" onclick="APP.closeModal()">انصراف</button>
+        <button class="btn btn-primary" id="adjConfirmBtn" data-testid="adj_confirm_btn" onclick="APP.confirmDailyAdjust()">✓ تأیید و ثبت اصلاح</button>
+      </div>
+    `);
+  },
+  confirmDailyAdjust() {
+    const draft = UI.dailyAdjustDraft;
+    if (!draft || draft.busy) return;
+    draft.busy = true;
+    const btn = $('#adjConfirmBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ در حال ثبت...'; }
+    const res = applyDailyStudyAdjustment({
+      id: draft.id,
+      dateKey: draft.dateKey,
+      deductedSec: draft.deductedSec,
+      reason: 'اصلاح دستی زمان مطالعه روزانه'
+    });
+    UI.dailyAdjustDraft = null;
+    if (!res.ok) {
+      toast(res.error || 'خطا در ثبت اصلاح', res.duplicate ? 'warn' : 'err');
+      closeModal();
+      return;
+    }
+    closeModal();
+    renderAll(true);
+    toast(`اصلاح روز ${fmtJalali(res.dateKey)} ثبت شد. زمان جدید: ${formatDurationLong(res.newDaySec)}`, 'ok');
+  },
   openTotalAdjustModal() {
     const curTotal = Math.round(netTotalStudySec());
     const adjId = generateAdjustmentId(Date.now());
@@ -11222,7 +11487,8 @@ window.APP = {
     if (!t) return;
     haptic(10);
     t.done = !t.done;
-    t.doneDay = t.done ? dateKey() : null;
+    const taskStudyDate = (t.kind === 'day' && isValidDateKeyStr(t.date)) ? t.date : dateKey();
+    t.doneDay = t.done ? taskStudyDate : null;
     t.updatedAt = Date.now();
     saveDB();
     renderAll(true);
@@ -11549,6 +11815,7 @@ window.APP = {
     const prevTasksSnap = JSON.stringify(DB.tasks);
     const prevSessionsSnap = JSON.stringify(DB.sessions);
     const prevStopsSnap = JSON.stringify((DB.meta && DB.meta.taskSeriesStops) || {});
+    const prevSessionDeletionsSnap = JSON.stringify((DB.meta && DB.meta.sessionDeletions) || {});
     if (editId) {
       const t = DB.tasks.find(x => x && String(x.id) === String(editId));
       if (t) {
@@ -11616,10 +11883,11 @@ window.APP = {
     }
 
     if (!saveDB()) {
-      // Roll back in-memory task/session/stop mutations when persistence fails
+      // Roll back in-memory task/session/stop/tombstone mutations when persistence fails
       try { DB.tasks = JSON.parse(prevTasksSnap); } catch(e) {}
       try { DB.sessions = JSON.parse(prevSessionsSnap); } catch(e) {}
       try { if (DB.meta) DB.meta.taskSeriesStops = JSON.parse(prevStopsSnap); } catch(e) {}
+      try { if (DB.meta) DB.meta.sessionDeletions = JSON.parse(prevSessionDeletionsSnap); } catch(e) {}
       return false;
     }
     delete DB.meta.drafts.task;
@@ -13522,7 +13790,7 @@ setTimeout(() => {
         return {
           date: today,
           todaySec: Math.max(0, Math.round(dayStudySec(today) || 0)),
-          weekSec: Math.max(0, Math.round(sumSecForDays(wDays) || 0)),
+          weekSec: Math.max(0, Math.round(wDays.reduce((a, d) => a + dayStudySec(d), 0) || 0)),
           totalSec: Math.max(0, Math.round(netTotalStudySec() || 0)),
           streakDays: Math.max(0, Math.round(calcStreak() || 0)),
           dailyGoalHours: Number((DB.settings && DB.settings.dailyGoalHours) || 0),
@@ -13559,6 +13827,8 @@ setTimeout(() => {
               from: t.from || '',
               to: t.to || '',
               title: t.title || '',
+              topic: t.topic || '',
+              priority: t.priority || 'medium',
               catId: t.catId || 0,
               actType: t.actType || 'study',
               mode: t.mode || 'time',
@@ -13568,6 +13838,55 @@ setTimeout(() => {
             }))
           : [];
         return { weekDays: days, tasks };
+      },
+      readScheduleRange: (startDate, endDate) => {
+        const s = typeof startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? startDate : dateKey();
+        const e = typeof endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && endDate >= s ? endDate : s;
+        const tasks = Array.isArray(DB.tasks)
+          ? DB.tasks.filter(t => t && t.kind !== 'goal' && typeof t.date === 'string' && t.date >= s && t.date <= e && !isTaskExcludedFromStats(t)).map(t => ({
+              id: t.id,
+              kind: t.kind || 'day',
+              date: t.date,
+              from: t.from || '',
+              to: t.to || '',
+              title: t.title || '',
+              topic: t.topic || '',
+              priority: t.priority || 'medium',
+              catId: Number(t.catId || 0),
+              actType: t.actType || 'study',
+              mode: t.mode || 'time',
+              done: !!t.done,
+              repeatWeekly: !!t.repeatWeekly,
+              excludeFromStudyTime: !!t.excludeFromStudyTime
+            }))
+          : [];
+        return { startDate: s, endDate: e, tasks };
+      },
+      readPlanningState: () => {
+        const tk = dateKey();
+        const tasks = getStatVisibleTasks(DB.tasks || []).map(t => ({
+          id: t.id,
+          date: t.date || '',
+          from: t.from || '',
+          to: t.to || '',
+          title: t.title || '',
+          topic: t.topic || '',
+          priority: t.priority || 'medium',
+          catId: Number(t.catId || 0),
+          actType: t.actType || 'study',
+          mode: t.mode || 'time',
+          done: !!t.done,
+          repeatWeekly: !!t.repeatWeekly,
+          excludeFromStudyTime: !!t.excludeFromStudyTime
+        }));
+        return {
+          today: tk,
+          examDate: (DB.settings && DB.settings.examDate) || '',
+          examGoalName: (DB.settings && DB.settings.examGoalName) || 'کنکور',
+          dailyGoalHours: Number((DB.settings && DB.settings.dailyGoalHours) || 0),
+          activeTimerRunning: !!(DB.focus && DB.focus.running),
+          tasks
+        };
       },
       readSubjectPerformance: () => {
         const byCat = {};
@@ -13648,9 +13967,11 @@ setTimeout(() => {
               kind: 'day',
               date: t.date,
               title: t.title,
+              topic: t.topic || '',
               desc: t.desc || '',
               catId: Number(t.catId || 0),
               actType: t.actType || 'study',
+              priority: t.priority || 'medium',
               mode: t.mode || 'time',
               from: t.from || '15:00',
               to: t.to || '16:00',
@@ -13732,9 +14053,11 @@ setTimeout(() => {
               kind: 'day',
               date: t.date,
               title: t.title,
+              topic: t.topic || '',
               desc: t.desc || '',
               catId: Number(t.catId || 0),
               actType: t.actType || 'study',
+              priority: t.priority || 'medium',
               mode: t.mode || 'time',
               from: t.from || '15:00',
               to: t.to || '16:00',
@@ -13814,6 +14137,8 @@ setTimeout(() => {
           from: t.from || '',
           to: t.to || '',
           title: t.title || '',
+          topic: t.topic || '',
+          priority: t.priority || 'medium',
           catId: Number(t.catId || 0),
           actType: t.actType || 'study',
           mode: t.mode || 'time',
@@ -13906,7 +14231,7 @@ setTimeout(() => {
           });
       },
       getStudySummarySnippet: () => {
-        const wHrs = Math.round(((sumSecForDays(weekDays(0)) || 0) / 3600) * 10) / 10;
+        const wHrs = Math.round(((weekDays(0).reduce((a, d) => a + dayStudySec(d), 0) || 0) / 3600) * 10) / 10;
         const streak = Math.max(0, Math.round(calcStreak() || 0));
         return `مطالعه ۷ روز اخیر: ${wHrs} ساعت، استریک: ${streak} روز.`;
       },

@@ -234,7 +234,7 @@ test('weekly planner displays accurate recorded study duration next to all 7 wee
   for (const k of currentWeekKeys) {
     assert.ok(pillsCurrent.has(k), `Missing weekday duration pill for ${k}`);
   }
-  assert.equal(pillsCurrent.get(satKey), '۲ ساعت و ۱۵ دقیقه');
+  assert.equal(pillsCurrent.get(satKey), todayKey === satKey ? '۳ ساعت' : '۲ ساعت و ۱۵ دقیقه');
   assert.equal(pillsCurrent.get(sunKey), todayKey === sunKey ? '۱ ساعت و ۴۵ دقیقه' : '۱ ساعت');
   if (monKey !== todayKey) {
     assert.equal(pillsCurrent.get(monKey), '۰ دقیقه', 'Uncompleted scheduled task must not add study duration');

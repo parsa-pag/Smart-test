@@ -51,7 +51,8 @@ function createAppHarness(initialStorage = {}, options = {}) {
       dateKey, addDays, fmtHMS, formatDurationLong, fmtJalali,
       splitIntervalByLocalDay, sumSecForDays, weekDays,
       allStudyEvents, liveFocusSec, activeTaskElapsedSec, dayStudySec, weekSummary,
-      totalStudyAdjustmentsSec, grossTotalStudySec, netTotalStudySec, applyTotalStudyAdjustment,
+      dayStudyAdjustmentsSec, totalStudyAdjustmentsSec, grossTotalStudySec, netTotalStudySec,
+      rawDayStudySec, applyDailyStudyAdjustment, applyTotalStudyAdjustment,
       getTaskRecordedSessionSec, getTaskSessions, reconcileTaskStudyDuration, deduplicateSessions, normalizeStudyAdjustments,
       normalizeFocusState, normalizeLoadedDB, loadDB, readRawKV, saveDB, flushDB,
       startFocusSession, toggleFocusPause, stopFocusSession, startBreakSession, finishBreakSession,
@@ -107,7 +108,11 @@ function createAppHarness(initialStorage = {}, options = {}) {
     'drawerBg', 'drawer', 'toastHost', 'themePreviewHost', 'themeFullscreenHost',
     'topLivePill', 'topLiveDot', 'topLiveText', 'moreBadge',
     'adjHoursIn', 'adjMinsIn', 'adjPreviewBox', 'adjErrorBox', 'adjConfirmBtn',
-    'focusClock', 'focusSub', 'nextTaskSelect'
+    'focusClock', 'focusSub', 'nextTaskSelect',
+    'tfTitle', 'tfDesc', 'tfTests', 'tfFrom', 'tfTo', 'tfLiveDur', 'tfLiveDurWrap',
+    'tfLiveDurPreview', 'tfTimeWrap', 'tfMdTime', 'tfMdLive', 'tfRep',
+    'tfExcludeStats', 'tfExcludeStudyTime', 'tfCatChips', 'tfActChips',
+    'adjDateIn', 'adjDayPreviewBox', 'adjDayErrorBox', 'adjDayConfirmBtn'
   ].forEach(id => els.set(id, makeEl(id)));
 
   const metaTheme = makeEl('meta-theme-color');
@@ -993,7 +998,7 @@ test('28. Quick manual total-time correction button appears in all 4 Today timer
   let html = h.api.renderTodayTab();
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
   assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
-  assert.ok(html.includes('APP.openTotalAdjustModal()'));
+  assert.ok(html.includes('APP.openDailyAdjustModal()'));
 
   // State 2: work (running)
   db.focus = { phase: 'work', state: 'running', sessionId: 'fs_ui_2', taskId: 0, catId: 0, isPom: false, startedAt: now, originStartedAt: now, endAt: 0, cycle: 0, pausedElapsedSec: 0, isPaused: false, segments: [{ startTs: now, endTs: 0 }] };
@@ -1013,16 +1018,17 @@ test('28. Quick manual total-time correction button appears in all 4 Today timer
   assert.ok(html.includes('data-testid="quick_total_adjust_btn"'));
   assert.ok(html.includes('کم کردن ساعت مطالعه (در صورت باگ یا مشکل)'));
 
-  // Open modal via the button handler and deduct 1h30m using Persian digits; repeated confirm must be idempotent
-  h.api.APP.openTotalAdjustModal();
+  // Open daily modal via Home button handler and deduct 1h30m using Persian digits; repeated confirm must be idempotent
+  // Only today's study time decreases; lifetime total and underlying session remain intact.
+  const beforeTotal = Math.round(h.api.netTotalStudySec());
+  h.api.APP.openDailyAdjustModal();
   h.els.get('adjHoursIn').value = '۱';
   h.els.get('adjMinsIn').value = '۳۰';
-  h.api.APP.requestConfirmTotalAdjust();
-  const beforeDay = h.api.dayStudySec(localKey(now));
-  h.api.APP.confirmTotalAdjust();
-  h.api.APP.confirmTotalAdjust();
-  assert.equal(Math.round(h.api.netTotalStudySec()), 90 * 60);
-  assert.equal(Math.round(h.api.dayStudySec(localKey(now))), Math.round(beforeDay));
+  h.api.APP.requestConfirmDailyAdjust();
+  h.api.APP.confirmDailyAdjust();
+  h.api.APP.confirmDailyAdjust();
+  assert.equal(Math.round(h.api.dayStudySec(localKey(now))), 90 * 60);
+  assert.equal(Math.round(h.api.netTotalStudySec()), beforeTotal);
   assert.equal(db.sessions[0].durationSec, 3 * 3600);
 });
 
@@ -1872,3 +1878,310 @@ test('58. Konkur countdown handles leap years, month boundaries, Persian digits/
   const styleBlock = indexHtml.slice(indexHtml.indexOf('<style>'), indexHtml.indexOf('</style>'));
   assert.ok(styleBlock.includes('.konkur-pill{') || styleBlock.includes('.konkur-pill {'));
 });
+
+test('59. Daily timer correction reduces ONLY target day without changing lifetime total or other dates, rejects over-deduction & duplicates', () => {
+  const todayTs = new Date(2026, 11, 19, 15, 0, 0, 0).getTime(); // 2026-12-19
+  const yestTs = new Date(2026, 11, 18, 12, 0, 0, 0).getTime();  // 2026-12-18
+  const prevTs = new Date(2026, 11, 17, 12, 0, 0, 0).getTime();  // 2026-12-17
+  const clock = createClockHarness(todayTs);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.settings.dailyGoalHours = 2;
+  db.profile = { registered: true, userId: 'u_daily_1', displayName: 'پارسا', avatar: '🎓', isPrivate: false };
+  db.sessions.push(
+    { id: 's_17', focusSessionId: 's_17', studyDateKey: '2026-12-17', startTs: prevTs, endTs: prevTs + 7200 * 1000, durationSec: 7200, catId: 1, taskId: 0, mode: 'free' },
+    { id: 's_18', focusSessionId: 's_18', studyDateKey: '2026-12-18', startTs: yestTs, endTs: yestTs + 7200 * 1000, durationSec: 7200, catId: 1, taskId: 0, mode: 'free' },
+    { id: 's_19', focusSessionId: 's_19', studyDateKey: '2026-12-19', startTs: todayTs - 3 * 3600 * 1000, endTs: todayTs, durationSec: 3 * 3600, catId: 1, taskId: 0, mode: 'free' }
+  );
+  assert.equal(h.api.netTotalStudySec(todayTs), 7 * 3600);
+  assert.equal(h.api.calcStreak(todayTs), 3);
+
+  // Reject invalid / over-deduction
+  assert.equal(h.api.applyDailyStudyAdjustment({ dateKey: '2026-12-19', deductedSec: 0 }).ok, false);
+  assert.equal(h.api.applyDailyStudyAdjustment({ dateKey: '2026-12-19', deductedSec: -60 }).ok, false);
+  assert.equal(h.api.applyDailyStudyAdjustment({ dateKey: '2026-12-19', deductedSec: 4 * 3600 }).ok, false);
+  assert.equal(h.api.applyDailyStudyAdjustment({ dateKey: 'invalid-date', deductedSec: 60 }).ok, false);
+
+  // Deduct 90m from today (2026-12-19) -> today drops 3h -> 1h30m, streak drops 3 -> 2, lifetime stays 7h!
+  const r1 = h.api.applyDailyStudyAdjustment({ id: 'd_adj_1', dateKey: '2026-12-19', deductedSec: 90 * 60, ts: todayTs });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.newDaySec, 90 * 60);
+
+  // Duplicate ID must be rejected idempotently
+  const rDup = h.api.applyDailyStudyAdjustment({ id: 'd_adj_1', dateKey: '2026-12-19', deductedSec: 90 * 60, ts: todayTs });
+  assert.equal(rDup.ok, false);
+  assert.equal(rDup.duplicate, true);
+
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 90 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 2 * 3600);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-17', todayTs)), 2 * 3600);
+  assert.equal(Math.round(h.api.netTotalStudySec(todayTs)), 7 * 3600);
+  assert.equal(Math.round(h.api.totalStudyAdjustmentsSec()), 0);
+  assert.equal(Math.round(h.api.dayStudyAdjustmentsSec('2026-12-19')), 90 * 60);
+  assert.equal(h.api.calcStreak(todayTs), 2);
+  assert.equal(db.sessions[2].durationSec, 3 * 3600);
+
+  const ws = h.api.weekSummary(0, todayTs);
+  const dec19Row = ws.days.find(d => d.key === '2026-12-19');
+  assert.equal(dec19Row.sec, 90 * 60);
+  assert.equal(ws.totalSec, 90 * 60); // 2026-12-19 is Saturday (start of new week)
+
+  const snap = h.api.COMMUNITY.buildMySnapshot();
+  assert.equal(snap.stats.todayStudySec, 90 * 60);
+  assert.equal(snap.stats.totalStudySec, 7 * 3600);
+  assert.equal(snap.stats.weekStudySec, 90 * 60);
+
+  const statsHtml = h.api.renderStatsTab();
+  assert.ok(statsHtml.includes('۷ ساعت')); // lifetime total unchanged
+  assert.ok(statsHtml.includes('۱:۳۰'));   // today reduced cleanly
+});
+
+test('60. Reducing a historical day leaves today and other dates untouched and persists across reload', () => {
+  const todayTs = new Date(2026, 11, 19, 15, 0, 0, 0).getTime();
+  const yestTs = new Date(2026, 11, 18, 12, 0, 0, 0).getTime();
+  const clock = createClockHarness(todayTs);
+  const h1 = createAppHarness({}, { clock });
+  const db = h1.api.getDB();
+  db.sessions.push(
+    { id: 's_h_18', focusSessionId: 's_h_18', studyDateKey: '2026-12-18', startTs: yestTs, endTs: yestTs + 5400 * 1000, durationSec: 5400, catId: 1, taskId: 0, mode: 'free' },
+    { id: 's_h_19', focusSessionId: 's_h_19', studyDateKey: '2026-12-19', startTs: todayTs - 3600 * 1000, endTs: todayTs, durationSec: 3600, catId: 1, taskId: 0, mode: 'free' }
+  );
+  h1.api.APP.openDailyAdjustModal('2026-12-18');
+  h1.els.get('adjHoursIn').value = '0';
+  h1.els.get('adjMinsIn').value = '30';
+  h1.api.APP.requestConfirmDailyAdjust();
+  h1.api.APP.confirmDailyAdjust();
+  h1.api.saveDB();
+
+  const h2 = createAppHarness(Object.fromEntries(h1.storageMap.entries()), { clock });
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-18', todayTs)), 3600);
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-19', todayTs)), 3600);
+  assert.equal(Math.round(h2.api.netTotalStudySec(todayTs)), 9000);
+  assert.equal(h2.api.getDB().sessions[0].durationSec, 5400);
+  const prevWeek = h2.api.weekSummary(-1, todayTs);
+  const fri = prevWeek.days.find(d => d.key === '2026-12-18');
+  assert.equal(fri.sec, 3600);
+});
+
+test('61. Backdated missed study entry (time task completion AND manual live task) credits Dec 18, NOT Dec 19', () => {
+  const todayTs = new Date(2026, 11, 19, 14, 0, 0, 0).getTime(); // 2026-12-19
+  const clock = createClockHarness(todayTs);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+  db.settings.dailyGoalHours = 1;
+  db.profile = { registered: true, userId: 'u_back_1', displayName: 'پارسا', avatar: '🎓', isPrivate: false };
+  db.categories.push({ id: 1, name: 'فیزیک', color: '#3b82f6' });
+
+  // 1) Time-based task created for Dec 18 (90m) and completed today (Dec 19)
+  db.tasks.push({
+    id: 701, kind: 'day', date: '2026-12-18', title: 'فیزیک دیروز', mode: 'time',
+    from: '10:00', to: '11:30', catId: 1, done: false, doneDay: null, spent: 0
+  });
+  h.api.APP.toggleTaskDone(701);
+  assert.equal(db.tasks[0].done, true);
+  assert.equal(db.tasks[0].doneDay, '2026-12-18');
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 90 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 0);
+
+  // 2) Live task created directly on Dec 18 via saveTask with 30m duration
+  h.api.APP.openTaskModal('2026-12-18', 0);
+  h.els.get('tfTitle').value = 'تست جبرانی دیروز';
+  h.api.APP.tfSetMode('live');
+  h.els.get('tfLiveDur').value = '30';
+  h.api.APP.saveTask(0, 0, '2026-12-18');
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 120 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 0);
+
+  // Legacy polluted doneDay pointing to Dec 19 on a Dec 18 time task must still credit Dec 18
+  db.tasks.push({
+    id: 702, kind: 'day', date: '2026-12-18', title: 'تکمیل‌شده قدیمی', mode: 'time',
+    from: '14:00', to: '14:30', catId: 1, done: true, doneDay: '2026-12-19', spent: 0
+  });
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 150 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 0);
+  assert.equal(h.api.calcStreak(todayTs), 1); // Dec 18 satisfies 1h goal
+  const snap = h.api.COMMUNITY.buildMySnapshot();
+  assert.equal(snap.stats.todayStudySec, 0);
+  assert.equal(snap.stats.totalStudySec, 150 * 60);
+});
+
+test('62. Editing stopwatch-based task from yesterday on today credits added 30m to original study date (same-day & mismatched session)', () => {
+  const todayTs = new Date(2026, 11, 19, 10, 0, 0, 0).getTime(); // 2026-12-19
+  const yestTs = new Date(2026, 11, 18, 16, 0, 0, 0).getTime();  // 2026-12-18
+  const clock = createClockHarness(todayTs);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+
+  // Case A: Dec 18 task with Dec 18 stopwatch session (40m) -> edited today to 70m (+30m)
+  const taskA = { id: 801, kind: 'day', date: '2026-12-18', title: 'ریاضی دیروز', mode: 'live', catId: 1, done: true, doneDay: '2026-12-18', spent: 40 * 60 };
+  db.tasks.push(taskA);
+  db.sessions.push({
+    id: 'sw_yest_1', focusSessionId: 'sw_yest_1', studyDateKey: '2026-12-18',
+    originStartedAt: yestTs, startTs: yestTs, endTs: yestTs + 40 * 60000,
+    segments: [{ startTs: yestTs, endTs: yestTs + 40 * 60000 }],
+    durationSec: 40 * 60, catId: 1, taskId: 801, mode: 'free', updatedAt: yestTs
+  });
+
+  h.api.APP.openTaskModal('2026-12-18', 801);
+  h.els.get('tfTitle').value = 'ریاضی دیروز';
+  h.els.get('tfLiveDur').value = '70';
+  h.api.APP.saveTask(801, 0, '2026-12-18');
+
+  assert.equal(taskA.spent, 70 * 60);
+  assert.equal(db.sessions[0].studyDateKey, '2026-12-18');
+  assert.equal(db.sessions[0].originStartedAt, yestTs);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 70 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 0);
+
+  // Repeated save without changing duration produces zero duplicate accounting
+  h.api.APP.openTaskModal('2026-12-18', 801);
+  h.api.APP.saveTask(801, 0, '2026-12-18');
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 70 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 0);
+
+  // Case B: Dec 18 task whose stopwatch session was actually started Dec 19 (20m) -> edited to 50m (+30m)
+  // Stopwatch session stays on Dec 19 (20m); manually added 30m goes to Dec 18 (task's original date)!
+  const taskB = { id: 802, kind: 'day', date: '2026-12-18', title: 'شیمی دیروز', mode: 'live', catId: 1, done: false, spent: 20 * 60 };
+  db.tasks.push(taskB);
+  db.sessions.push({
+    id: 'sw_today_on_yest', focusSessionId: 'sw_today_on_yest', studyDateKey: '2026-12-19',
+    originStartedAt: todayTs - 20 * 60000, startTs: todayTs - 20 * 60000, endTs: todayTs,
+    durationSec: 20 * 60, catId: 1, taskId: 802, mode: 'free', updatedAt: todayTs
+  });
+
+  h.api.APP.openTaskModal('2026-12-18', 802);
+  h.els.get('tfTitle').value = 'شیمی دیروز';
+  h.els.get('tfLiveDur').value = '50';
+  h.api.APP.saveTask(802, 0, '2026-12-18');
+
+  assert.equal(taskB.spent, 50 * 60);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-18', todayTs)), 100 * 60); // 70m (A) + 30m manual (B)
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 20 * 60);  // actual stopwatch start date preserved
+  assert.equal(Math.round(h.api.netTotalStudySec(todayTs)), 120 * 60);
+});
+
+test('63. Editing legacy string-ID older task and today task keeps distinct dates with no duplicate accounting', () => {
+  const todayTs = new Date(2026, 11, 19, 12, 0, 0, 0).getTime();
+  const oldTs = new Date(2026, 11, 10, 15, 0, 0, 0).getTime();
+  const clock = createClockHarness(todayTs);
+  const h = createAppHarness({}, { clock });
+  const db = h.api.getDB();
+
+  const oldTask = { id: 'legacy_old_1', kind: 'day', date: '2026-12-10', title: 'ادبیات قدیمی', mode: 'live', catId: 1, spent: 1800 };
+  const todayTask = { id: 'today_live_1', kind: 'day', date: '2026-12-19', title: 'زیست امروز', mode: 'live', catId: 1, spent: 1200 };
+  db.tasks.push(oldTask, todayTask);
+  db.sessions.push(
+    { id: 's_old_leg', startTs: oldTs, durationSec: 1800, catId: 1, taskId: 'legacy_old_1', mode: 'free', updatedAt: oldTs },
+    { id: 's_tod_leg', startTs: todayTs - 1200000, durationSec: 1200, catId: 1, taskId: 'today_live_1', mode: 'free', updatedAt: todayTs }
+  );
+
+  h.api.reconcileTaskStudyDuration(oldTask, 3600, todayTs);
+  h.api.reconcileTaskStudyDuration(oldTask, 3600, todayTs + 1000); // repeat edit
+  h.api.reconcileTaskStudyDuration(todayTask, 2400, todayTs);
+  h.api.reconcileTaskStudyDuration(todayTask, 2400, todayTs + 1000); // repeat edit
+
+  assert.equal(db.sessions.length, 2);
+  assert.equal(db.sessions[0].studyDateKey, '2026-12-10');
+  assert.equal(db.sessions[0].durationSec, 3600);
+  assert.equal(db.sessions[1].studyDateKey, '2026-12-19');
+  assert.equal(db.sessions[1].durationSec, 2400);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-10', todayTs)), 3600);
+  assert.equal(Math.round(h.api.dayStudySec('2026-12-19', todayTs)), 2400);
+  assert.equal(Math.round(h.api.netTotalStudySec(todayTs)), 6000);
+});
+
+test('64. Overnight session with pause/resume, app restart, and next-day edit stays 100% attributed to start date', () => {
+  const startTs = new Date(2026, 11, 18, 23, 30, 0, 0).getTime(); // 2026-12-18 23:30
+  const clock = createClockHarness(startTs);
+  const h1 = createAppHarness({}, { clock });
+  const t = { id: 950, kind: 'day', date: '2026-12-18', title: 'شب‌خوانی', mode: 'live', catId: 1, spent: 0, done: false };
+  h1.api.getDB().tasks.push(t);
+  h1.api.saveDB();
+
+  h1.api.startFocusSession(950, { nowTs: startTs });
+  clock.advanceMin(20); // 23:50
+  h1.api.toggleFocusPause(clock.getNow());
+  clock.advanceMin(25); // 2026-12-19 00:15 (paused across midnight)
+  h1.api.saveDB();
+
+  // Simulate app kill/reopen after midnight
+  const h2 = createAppHarness(Object.fromEntries(h1.storageMap.entries()), { clock });
+  assert.equal(h2.api.getFocus().studyDateKey, '2026-12-18');
+  h2.api.toggleFocusPause(clock.getNow()); // resume at 00:15
+  clock.advanceMin(15); // 00:30
+  h2.api.stopFocusSession(clock.getNow());
+
+  // Total recorded: 20m + 15m = 35m, 100% on 2026-12-18
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-18', clock.getNow())), 35 * 60);
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-19', clock.getNow())), 0);
+
+  // Edit task on 2026-12-19 to add +30m (35m -> 65m) -> still 100% on 2026-12-18!
+  const t2 = h2.api.getDB().tasks[0];
+  h2.api.reconcileTaskStudyDuration(t2, 65 * 60, clock.getNow());
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-18', clock.getNow())), 65 * 60);
+  assert.equal(Math.round(h2.api.dayStudySec('2026-12-19', clock.getNow())), 0);
+  assert.equal(h2.api.getDB().sessions[0].studyDateKey, '2026-12-18');
+});
+
+test('65. SMART_MERGE syncs day-scoped studyAdjustments uniquely and anchors backdated day task doneDay to task.date', () => {
+  const sync = createAccountSyncHarness();
+  const localDb = {
+    tasks: [{ id: 50, kind: 'day', date: '2026-12-18', mode: 'time', from: '10:00', to: '11:30', done: true, doneDay: '2026-12-19', updatedAt: 2000 }],
+    sessions: [{ id: 's50', focusSessionId: 'fs50', studyDateKey: '2026-12-18', startTs: 1000, durationSec: 3600, updatedAt: 2000 }],
+    studyAdjustments: [
+      { id: 'd_adj_1', scope: 'day', dateKey: '2026-12-18', deductedSec: 900, ts: 1000 },
+      { id: 'd_adj_bad', scope: 'day', dateKey: 'not-a-date', deductedSec: 600, ts: 1500 }
+    ],
+    exams: [], reviewItems: [], flashcards: [], meta: {}
+  };
+  const remoteDb = {
+    tasks: [{ id: 50, kind: 'day', date: '2026-12-18', mode: 'time', from: '10:00', to: '11:30', done: false, doneDay: null, updatedAt: 1000 }],
+    sessions: [{ id: 's50', focusSessionId: 'fs50', studyDateKey: '2026-12-18', startTs: 1000, durationSec: 3600, updatedAt: 1500 }],
+    studyAdjustments: [
+      { id: 'd_adj_1', scope: 'day', dateKey: '2026-12-18', deductedSec: 900, ts: 1000 },
+      { id: 'd_adj_2', scope: 'day', dateKey: '2026-12-19', deductedSec: 300, ts: 2500 }
+    ],
+    exams: [], reviewItems: [], flashcards: [], meta: {}
+  };
+  const merged = sync.mergeDb(localDb, remoteDb);
+  assert.equal(merged.tasks[0].done, true);
+  assert.equal(merged.tasks[0].doneDay, '2026-12-18'); // anchored to actual task date, not completion day
+  assert.equal(merged.studyAdjustments.length, 2);
+  assert.equal(merged.studyAdjustments[0].scope, 'day');
+  assert.equal(merged.studyAdjustments[0].dateKey, '2026-12-18');
+  assert.equal(merged.studyAdjustments[1].dateKey, '2026-12-19');
+});
+
+test('66. Atomic rollback restores studyAdjustments and task/session/deletion tombstones when saveDB fails', () => {
+  const todayTs = new Date(2026, 11, 19, 12, 0, 0, 0).getTime();
+  const clock = createClockHarness(todayTs);
+  let failWrite = false;
+  const h = createAppHarness({}, {
+    clock,
+    withAndroidBridge: true,
+    nativeDbPut: (k, v) => {
+      if (failWrite) return false;
+      h.storageMap.set(k, String(v));
+      return true;
+    }
+  });
+  const db = h.api.getDB();
+  db.tasks.push({ id: 999, kind: 'day', date: '2026-12-18', title: 'آزمون بازگشت', mode: 'live', catId: 1, spent: 1800 });
+  db.sessions.push({ id: 's_rb_1', focusSessionId: 's_rb_1', studyDateKey: '2026-12-18', startTs: todayTs - 86400000, durationSec: 1800, catId: 1, taskId: 999, mode: 'free', updatedAt: todayTs - 86400000 });
+  h.api.saveDB();
+
+  failWrite = true;
+  const failAdj = h.api.applyDailyStudyAdjustment({ id: 'adj_rb', dateKey: '2026-12-18', deductedSec: 600, ts: todayTs });
+  assert.equal(failAdj.ok, false);
+  assert.equal(db.studyAdjustments.length, 0);
+
+  h.api.APP.openTaskModal('2026-12-18', 999);
+  h.els.get('tfTitle').value = 'تغییر ناموفق';
+  h.els.get('tfLiveDur').value = '0';
+  const saved = h.api.APP.saveTask(999, 0, '2026-12-18');
+  assert.equal(saved, false);
+  assert.equal(h.api.getDB().sessions.length, 1);
+  assert.equal(h.api.getDB().tasks[0].spent, 1800);
+  assert.equal((h.api.getDB().meta.sessionDeletions || {}).s_rb_1, undefined);
+});
+

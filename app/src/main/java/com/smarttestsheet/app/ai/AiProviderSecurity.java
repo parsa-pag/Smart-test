@@ -17,8 +17,10 @@ import java.util.regex.Pattern;
 public final class AiProviderSecurity {
     private static final Pattern SAFE_PROVIDER_ID = Pattern.compile("^[a-z0-9_-]{2,32}$");
     private static final Pattern SAFE_REQUEST_ID = Pattern.compile("^[A-Za-z0-9_.-]{3,80}$");
-    private static final Pattern SAFE_PATH = Pattern.compile("^/[A-Za-z0-9._~:/@!$&'()*+,;=%-]{0,160}$");
+    private static final Pattern SAFE_PATH = Pattern.compile("^/[A-Za-z0-9._~:/@!$&'()*+,;=%-]{0,160}(?:\\?[A-Za-z0-9._~=&-]{1,80})?$");
+    private static final Pattern FORBIDDEN_PATH_QUERY = Pattern.compile("(?i)(?:\\?|&)(?:key|api_key|apikey|token|access_token)=");
     private static final Pattern BEARER_REDACT = Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._~+/-]{8,}=*");
+    private static final Pattern X_GOOG_KEY_REDACT = Pattern.compile("(?i)(x-goog-api-key\\s*[:=]\\s*)[A-Za-z0-9._~+/-]{8,}");
     private static final Pattern KEY_REDACT = Pattern.compile("(sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})");
 
     private AiProviderSecurity() {}
@@ -100,7 +102,7 @@ public final class AiProviderSecurity {
         }
         String trimmedBase = rawBaseUrl.trim();
         String path = (rawPath == null || rawPath.trim().isEmpty()) ? "" : rawPath.trim();
-        if (!path.isEmpty() && (!SAFE_PATH.matcher(path).matches() || path.contains("..") || path.contains("//"))) {
+        if (!path.isEmpty() && (!SAFE_PATH.matcher(path).matches() || path.contains("..") || path.contains("//") || FORBIDDEN_PATH_QUERY.matcher(path).find())) {
             return UrlCheckResult.fail("INVALID_ENDPOINT", "Endpoint path is invalid");
         }
 
@@ -371,6 +373,7 @@ public final class AiProviderSecurity {
             out = out.replace(rawApiKey, "[REDACTED]");
         }
         out = BEARER_REDACT.matcher(out).replaceAll("$1[REDACTED]");
+        out = X_GOOG_KEY_REDACT.matcher(out).replaceAll("$1[REDACTED]");
         out = KEY_REDACT.matcher(out).replaceAll("[REDACTED]");
         return out;
     }

@@ -17,7 +17,8 @@ const net = require('node:net');
 
 const SAFE_PROVIDER_RE = /^[a-z0-9_-]{2,32}$/;
 const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9_.-]{3,80}$/;
-const SAFE_PATH_RE = /^\/[A-Za-z0-9._~:/@!$&'()*+,;=%-]{0,160}$/;
+const SAFE_PATH_RE = /^\/[A-Za-z0-9._~:/@!$&'()*+,;=%-]{0,160}(?:\?[A-Za-z0-9._~=&-]{1,80})?$/;
+const FORBIDDEN_PATH_QUERY_RE = /(?:\?|&)(?:key|api_key|apikey|token|access_token)=/i;
 const ALLOWED_EXTRA_HEADERS = new Set([
   'http-referer',
   'x-title',
@@ -26,6 +27,7 @@ const ALLOWED_EXTRA_HEADERS = new Set([
   'openai-project'
 ]);
 const BEARER_REDACT_RE = /(bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi;
+const X_GOOG_KEY_REDACT_RE = /(x-goog-api-key\s*[:=]\s*)[A-Za-z0-9._~+/-]{8,}/gi;
 const KEY_REDACT_RE = /(sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})/g;
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -140,7 +142,7 @@ async function validateEndpointUrl(rawBaseUrl, rawPath, resolveDns = true, looku
     return { ok: false, code: 'INVALID_ENDPOINT', error: 'Endpoint URL is required' };
   }
   const pathStr = (typeof rawPath === 'string' && rawPath.trim()) ? rawPath.trim() : '';
-  if (pathStr && (!SAFE_PATH_RE.test(pathStr) || pathStr.includes('..') || pathStr.includes('//'))) {
+  if (pathStr && (!SAFE_PATH_RE.test(pathStr) || pathStr.includes('..') || pathStr.includes('//') || FORBIDDEN_PATH_QUERY_RE.test(pathStr))) {
     return { ok: false, code: 'INVALID_ENDPOINT', error: 'Endpoint path is invalid' };
   }
 
@@ -199,6 +201,7 @@ function redactSecretsUnlimited(text, rawKey) {
     out = out.split(rawKey).join('[REDACTED]');
   }
   out = out.replace(BEARER_REDACT_RE, '$1[REDACTED]');
+  out = out.replace(X_GOOG_KEY_REDACT_RE, '$1[REDACTED]');
   out = out.replace(KEY_REDACT_RE, '[REDACTED]');
   return out;
 }
@@ -435,6 +438,11 @@ function createDesktopAiHttpGateway(options) {
     const stream = Boolean(p.stream);
     const timeoutMs = clampTimeout(p.timeoutMs);
     const requireAuth = p.requireAuth !== false;
+    const rawAuthScheme = typeof p.authScheme === 'string' ? p.authScheme.trim().toLowerCase() : 'bearer';
+    const authScheme = rawAuthScheme || 'bearer';
+    if (authScheme !== 'bearer' && authScheme !== 'x-goog-api-key') {
+      return { ok: false, code: 'INVALID_REQUEST', error: 'Unsupported auth scheme', status: 0 };
+    }
     const bodyJson = typeof p.bodyJson === 'string' ? p.bodyJson : '';
     if (bodyJson.length > MAX_BODY_CHARS || Buffer.byteLength(bodyJson, 'utf8') > MAX_BODY_BYTES) {
       return { ok: false, code: 'INVALID_REQUEST', error: 'Request payload exceeds limit', status: 0 };
@@ -458,7 +466,13 @@ function createDesktopAiHttpGateway(options) {
     const headers = {
       Accept: stream ? 'text/event-stream, application/json' : 'application/json'
     };
-    if (rawKey) headers.Authorization = `Bearer ${rawKey}`;
+    if (rawKey) {
+      if (authScheme === 'x-goog-api-key') {
+        headers['x-goog-api-key'] = rawKey;
+      } else {
+        headers.Authorization = `Bearer ${rawKey}`;
+      }
+    }
     if (method === 'POST' && bodyJson) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
     }

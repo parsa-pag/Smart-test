@@ -392,3 +392,98 @@ test('Phase 4A: next-week Saturday calculation, plan generation targetWeek=next,
   assert.equal(badTime.ok, false);
 });
 
+test('validateStudyPlan supports arbitrary valid dates, topic/priority/weekday/category name mapping, partial invalid warnings, and dedup', () => {
+  const existing = [
+    { id: 'e1', title: 'مرور زیست', date: '2026-12-17', from: '16:00', to: '17:00', catId: 4, actType: 'review' }
+  ];
+  const res = intel.validateStudyPlan({
+    tasks: [
+      { title: 'مرور زیست', date: '2026-12-17', from: '16:00', to: '17:00', catId: 4, actType: 'review' }, // duplicate
+      { title: 'تست سینماتیک', topic: 'شتاب ثابت', date: '2026-12-18', from: '17:00', durationMin: 90, catName: 'فیزیک', actType: 'تست', priority: 'بالا', testCount: 30, desc: 'جزوه فصل ۱' },
+      { title: 'نامعتبر تاریخ', date: '2026-02-30', from: '10:00', to: '11:00' }, // invalid calendar day
+      { title: 'جمع‌بندی شیمی', date: '2026-12-22', from: '19:00', to: '20:30', catName: 'شیمی', actType: 'study', priority: 'medium' }
+    ]
+  }, {
+    today: '2026-12-17',
+    categories: CATEGORIES,
+    existingTasks: existing
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.partial, true);
+  assert.equal(res.duplicateCount, 1);
+  assert.equal(res.skippedInvalid.length, 1);
+  assert.equal(res.tasks.length, 2);
+  assert.equal(res.tasks[0].catId, 2); // mapped from 'فیزیک'
+  assert.equal(res.tasks[0].to, '18:30'); // computed from 17:00 + 90m
+  assert.equal(res.tasks[0].actType, 'test');
+  assert.equal(res.tasks[0].priority, 'high');
+  assert.equal(res.tasks[0].topic, 'شتاب ثابت');
+  assert.equal(res.tasks[0].weekdayName, 'جمعه'); // 2026-12-18 is Friday
+  assert.equal(res.targetStart, '2026-12-18');
+  assert.equal(res.targetEnd, '2026-12-22');
+});
+
+test('INTERNAL_APP_TOOLS executor reads real host schedule, computes free slots, validates non-mutating plan preview, and rejects unknown tools', async () => {
+  const hostTasks = [
+    { id: 't1', title: 'کلاس ریاضی', date: '2026-12-18', from: '14:00', to: '16:00', catId: 1, actType: 'class', done: false }
+  ];
+  const executor = intel.createInternalAppToolExecutor({
+    gateway: {
+      readCategories: () => CATEGORIES,
+      readScheduleRange: (s, e) => ({
+        tasks: hostTasks.filter(t => t.date >= s && t.date <= e)
+      }),
+      readPlanningState: () => ({
+        today: '2026-12-17',
+        dailyGoalHours: 4,
+        examGoalName: 'کنکور',
+        examDate: '2027-06-25',
+        tasks: hostTasks
+      })
+    },
+    getSnapshot: () => ({
+      today: '2026-12-17',
+      tomorrowKey: '2026-12-18',
+      dailyGoalHours: 4,
+      categories: CATEGORIES,
+      tasks: hostTasks,
+      events: [{ d: '2026-12-17', sec: 5400, catId: 1, hour: 17 }],
+      exams: [{ id: 'ex1', catId: 1, ts: 1000, percent: 72, incompleteKey: false }]
+    })
+  });
+
+  const schedOut = await executor({ name: 'get_user_schedule', arguments: { range: 'date_range', startDate: '2026-12-18', endDate: '2026-12-18' } });
+  assert.equal(schedOut.ok, true);
+  assert.equal(schedOut.taskCount, 1);
+  assert.equal(schedOut.tasks[0].title, 'کلاس ریاضی');
+
+  const freeOut = await executor({ name: 'get_free_busy_slots', arguments: { startDate: '2026-12-18', endDate: '2026-12-18', dayStart: '08:00', dayEnd: '22:00', minFreeMinutes: 60 } });
+  assert.equal(freeOut.ok, true);
+  assert.equal(freeOut.days.length, 1);
+  assert.ok(freeOut.days[0].freeSlots.some(s => s.from === '08:00' && s.to === '14:00'));
+  assert.ok(freeOut.days[0].freeSlots.some(s => s.from === '16:00' && s.to === '22:00'));
+
+  const settingsOut = await executor({ name: 'get_planning_settings', arguments: {} });
+  assert.equal(settingsOut.ok, true);
+  assert.equal(settingsOut.today, '2026-12-17');
+  assert.equal(settingsOut.konkurCountdown.daysRemaining, 190);
+
+  const previewOut = await executor({
+    name: 'propose_study_plan',
+    arguments: {
+      planTitle: 'برنامه فردا',
+      tasks: [{ title: 'تست فیزیک', date: '2026-12-18', from: '15:00', to: '17:00', catName: 'فیزیک', actType: 'test' }]
+    }
+  });
+  assert.equal(previewOut.ok, true);
+  assert.equal(previewOut.requiresUserConfirmation, true);
+  assert.equal(previewOut.conflicts.length, 1); // overlaps 14:00-16:00
+  assert.equal(hostTasks.length, 1); // host remains strictly untouched
+
+  const unknownOut = await executor({ name: 'drop_all_tables', arguments: {} });
+  assert.equal(unknownOut.ok, false);
+  assert.equal(unknownOut.code, 'UNKNOWN_TOOL');
+});
+
+

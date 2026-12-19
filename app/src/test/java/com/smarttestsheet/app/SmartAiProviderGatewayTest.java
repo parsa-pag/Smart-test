@@ -438,4 +438,69 @@ public class SmartAiProviderGatewayTest {
         assertEquals("GATEWAY_SHUTDOWN", res.getString("code"));
         assertEquals(0, gw.activeRequestCount());
     }
+
+    @Test
+    public void gateway_supportsGeminiXGoogApiKeyAuthSafeQueriesAndRedactsKey() throws Exception {
+        // Safe query suffix allowed; query-based secret rejected
+        assertTrue(AiProviderSecurity.validateEndpointUrl(
+                "https://generativelanguage.googleapis.com/v1beta", "/interactions?alt=sse", false).ok);
+        assertTrue(AiProviderSecurity.validateEndpointUrl(
+                "https://generativelanguage.googleapis.com/v1beta", "/models?pageSize=100", false).ok);
+        assertEquals("INVALID_ENDPOINT", AiProviderSecurity.validateEndpointUrl(
+                "https://generativelanguage.googleapis.com/v1beta", "/models?key=leaked", false).code);
+
+        String rawKey = "AIzaSyAndroidGeminiSecretKey987654321";
+        SecureAiKeyStore.storeApiKey(context, keyPrefsName, "gemini", rawKey);
+
+        AtomicReference<String> seenHeaderName = new AtomicReference<>("");
+        AtomicReference<String> seenHeaderValue = new AtomicReference<>("");
+        AtomicReference<String> seenPath = new AtomicReference<>("");
+        AiProviderHttpGateway gw = new AiProviderHttpGateway(
+                context,
+                keyPrefsName,
+                false,
+                (req, cancelled, streamEmitter) -> {
+                    seenHeaderName.set(req.authHeaderName);
+                    seenHeaderValue.set(req.authHeader);
+                    seenPath.set(req.url);
+                    return new AiProviderHttpGateway.Response(
+                            401,
+                            "application/json",
+                            "",
+                            "{\"error\":{\"message\":\"Bad x-goog-api-key: " + rawKey + "\"}}",
+                            false
+                    );
+                },
+                Executors.newSingleThreadExecutor()
+        );
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            List<String> events = Collections.synchronizedList(new ArrayList<>());
+            String spec = new JSONObject()
+                    .put("providerId", "gemini")
+                    .put("baseUrl", "https://generativelanguage.googleapis.com/v1beta")
+                    .put("path", "/interactions?alt=sse")
+                    .put("authScheme", "x-goog-api-key")
+                    .put("method", "POST")
+                    .put("bodyJson", "{\"model\":\"gemini-2.5-flash\",\"input\":\"سلام\"}")
+                    .toString();
+
+            JSONObject start = new JSONObject(gw.startRequest("req_gem_1", spec, evt -> {
+                events.add(evt);
+                latch.countDown();
+            }));
+            assertTrue(start.getBoolean("ok"));
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+
+            assertEquals("x-goog-api-key", seenHeaderName.get());
+            assertEquals(rawKey, seenHeaderValue.get());
+            assertEquals("https://generativelanguage.googleapis.com/v1beta/interactions?alt=sse", seenPath.get());
+            assertEquals(1, events.size());
+            assertFalse("Callback must never leak raw Gemini API key", events.get(0).contains(rawKey));
+            assertTrue(events.get(0).contains("[REDACTED]"));
+        } finally {
+            gw.shutdown();
+        }
+    }
 }
+
