@@ -13636,6 +13636,126 @@ window.NATIVE = {
       }
       if (changed) renderAll(true);
     } catch(e) {}
+  },
+  reloadFromNativeDb() {
+    if (!AB || typeof AB.dbGet !== 'function') return false;
+    if (typeof _timerTransitionInFlight !== 'undefined' && _timerTransitionInFlight) return false;
+    try {
+      const raw = AB.dbGet(DB_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!isValidDbObject(parsed)) return false;
+      const remoteTs = Number((parsed.meta && parsed.meta.updatedAt) || parsed.updatedAt || 0);
+      const localTs = Number((DB && DB.meta && DB.meta.updatedAt) || 0);
+      const localSid = DB && DB.focus && DB.focus.sessionId ? String(DB.focus.sessionId) : '';
+      const remoteSid = parsed.focus && parsed.focus.sessionId ? String(parsed.focus.sessionId) : '';
+      const localPaused = !!(DB && DB.focus && DB.focus.isPaused);
+      const remotePaused = !!(parsed.focus && parsed.focus.isPaused);
+      const focusChanged = (localSid !== remoteSid) || (localPaused !== remotePaused);
+      if (remoteTs <= localTs && !focusChanged) return false;
+      DB = normalizeLoadedDB(parsed, makeDefaultDB());
+      try { if (typeof applyTheme === 'function') applyTheme(); } catch(e) {}
+      try { if (typeof NB !== 'undefined' && NB.syncTimer) NB.syncTimer(); } catch(e) {}
+      try { if (typeof NB !== 'undefined' && NB.syncWidget) NB.syncWidget(); } catch(e) {}
+      if (typeof renderAll === 'function') renderAll(true);
+      return true;
+    } catch(e) {
+      return false;
+    }
+  }
+};
+
+window.WIDGET_BRIDGE = {
+  openRoute(route, taskId) {
+    try {
+      const r = String(route || 'today').trim();
+      const tid = String(taskId || '').trim();
+      if (typeof APP === 'undefined' || !APP) return false;
+      if (typeof closeModal === 'function') closeModal();
+      if (typeof APP.closeDrawer === 'function') APP.closeDrawer();
+      switch (r) {
+        case 'today':
+          APP.goTab('today');
+          return true;
+        case 'plan':
+          APP.goTab('plan');
+          return true;
+        case 'add_task':
+          APP.goTab('today');
+          if (typeof APP.openTaskModal === 'function') {
+            const dk = (typeof todayKey === 'function') ? todayKey() : '';
+            setTimeout(() => APP.openTaskModal(dk, 0), 40);
+          }
+          return true;
+        case 'task_detail': {
+          APP.goTab('today');
+          if (tid && typeof APP.openTaskModal === 'function' && Array.isArray(DB.tasks)) {
+            const found = DB.tasks.find(t => t && String(t.id) === tid);
+            if (found) {
+              const dateOrGoal = found.kind === 'goal' ? 'goal' : (found.date || (typeof todayKey === 'function' ? todayKey() : ''));
+              setTimeout(() => APP.openTaskModal(dateOrGoal, found.id), 40);
+            }
+          }
+          return true;
+        }
+        case 'stats':
+        case 'streak':
+          APP.goTab('stats');
+          return true;
+        case 'settings_exam':
+          APP.openMore('settings');
+          return true;
+        case 'ai_teacher':
+          APP.openMore('ai');
+          setTimeout(() => {
+            if (window.SMART_AI_UI && typeof SMART_AI_UI.getController === 'function') {
+              const c = SMART_AI_UI.getController();
+              if (c && typeof c.setSubView === 'function') c.setSubView('chat');
+            }
+          }, 80);
+          return true;
+        case 'ai_planner':
+          APP.openMore('ai');
+          setTimeout(() => {
+            if (window.SMART_AI_UI && typeof SMART_AI_UI.getController === 'function') {
+              const c = SMART_AI_UI.getController();
+              if (c && typeof c.setSubView === 'function') c.setSubView('insights');
+            }
+          }, 80);
+          return true;
+        case 'ai_quiz':
+          APP.openMore('ai');
+          setTimeout(() => {
+            if (window.SMART_AI_UI && typeof SMART_AI_UI.getController === 'function') {
+              const c = SMART_AI_UI.getController();
+              if (c && typeof c.setSubView === 'function') c.setSubView('learning');
+            }
+            if (window.SMART_AI_LEARNING && typeof SMART_AI_LEARNING.getController === 'function') {
+              const lc = SMART_AI_LEARNING.getController();
+              if (lc && typeof lc.setMode === 'function') lc.setMode('quiz');
+            }
+          }, 120);
+          return true;
+        case 'ai_flashcards':
+          APP.openMore('ai');
+          setTimeout(() => {
+            if (window.SMART_AI_UI && typeof SMART_AI_UI.getController === 'function') {
+              const c = SMART_AI_UI.getController();
+              if (c && typeof c.setSubView === 'function') c.setSubView('learning');
+            }
+            if (window.SMART_AI_LEARNING && typeof SMART_AI_LEARNING.getController === 'function') {
+              const lc = SMART_AI_LEARNING.getController();
+              if (lc && typeof lc.setMode === 'function') lc.setMode('cards');
+            }
+          }, 120);
+          return true;
+        default:
+          APP.goTab('today');
+          return true;
+      }
+    } catch(e) {
+      return false;
+    }
   }
 };
 

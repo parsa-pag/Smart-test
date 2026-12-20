@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layoutDirection="rtl">
+
+    <ImageView
+        android:id="@+id/wBgImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/wQaStart" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaStartIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_play" />
+                <TextView android:id="@+id/wQaStartTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="شروع" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wQaToday" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaTodayIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_calendar" />
+                <TextView android:id="@+id/wQaTodayTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="برنامه امروز" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wQaAdd" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaAddIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_add" />
+                <TextView android:id="@+id/wQaAddTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="افزودن کار" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/wQaStats" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaStatsIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_chart" />
+                <TextView android:id="@+id/wQaStatsTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="آمار" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wQaAi" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaAiIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_ai" />
+                <TextView android:id="@+id/wQaAiTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="دستیار AI" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wQaExam" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="3dp" android:layout_weight="1" android:background="@drawable/widget_card_inner" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+                <ImageView android:id="@+id/wQaExamIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_hourglass" />
+                <TextView android:id="@+id/wQaExamTxt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="شمارش کنکور" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">PAG Smart Sheet</string>
+    <string name="widget_summary_label">خلاصه مطالعه PAG</string>
+    <string name="widget_timer_label">تایمر مطالعه</string>
+    <string name="widget_schedule_label">برنامه مطالعه امروز</string>
+    <string name="widget_stats_label">آمار مطالعه</string>
+    <string name="widget_countdown_label">شمارش معکوس کنکور</string>
+    <string name="widget_streak_label">استمرار و تقویم هفتگی</string>
+    <string name="widget_ai_label">دستیار هوشمند AI</string>
+    <string name="widget_quick_label">دسترسی سریع مطالعه</string>
+    <string name="widget_dashboard_label">داشبورد کامل مطالعه</string>
+    <string name="widget_config_title">تنظیمات ویجت</string>
 </resources>

@@ -37,6 +37,9 @@ import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
 import com.smarttestsheet.app.ai.AiBridgeRouter;
+import com.smarttestsheet.app.widget.WidgetDeepLink;
+import com.smarttestsheet.app.widget.WidgetUpdateManager;
+import com.smarttestsheet.app.widget.WidgetUpdateScheduler;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -91,6 +94,8 @@ public class MainActivity extends Activity {
     private SmartMediaStore mediaStore;
     private boolean askedNotifThisSession = false;
     private Object backInvokedCallback;
+    private volatile String pendingWidgetRoute = null;
+    private volatile String pendingWidgetTaskId = "";
 
     public static boolean isActivityActive() {
         MainActivity act = activeInstance.get();
@@ -114,6 +119,17 @@ public class MainActivity extends Activity {
             act.runOnUiThread(() -> {
                 if (act.web != null && !act.isFinishing() && !act.isDestroyed()) {
                     act.web.evaluateJavascript("window.COMMUNITY_CHECK_SYNC&&window.COMMUNITY_CHECK_SYNC()", null);
+                }
+            });
+        }
+    }
+
+    public static void notifyDatabaseReloadFromNative() {
+        MainActivity act = activeInstance.get();
+        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+            act.runOnUiThread(() -> {
+                if (act.web != null && !act.isFinishing() && !act.isDestroyed()) {
+                    act.web.evaluateJavascript("window.NATIVE&&NATIVE.reloadFromNativeDb&&NATIVE.reloadFromNativeDb()", null);
                 }
             });
         }
@@ -387,6 +403,8 @@ public class MainActivity extends Activity {
             boolean ok = db.putKv(key, value);
             if (!ok) {
                 android.util.Log.e("SmartTestSheet", "dbPut failed in SmartTestDatabase key=" + key);
+            } else if ("sts_v5_db".equals(key)) {
+                WidgetUpdateManager.onDatabaseChanged(MainActivity.this);
             }
             return ok;
         }
@@ -961,6 +979,12 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                dispatchPendingWidgetRouteIfReady();
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -1016,7 +1040,46 @@ public class MainActivity extends Activity {
         });
 
         registerPredictiveBack();
+        captureWidgetIntent(getIntent());
         web.loadUrl(VIRTUAL_APP_URL);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureWidgetIntent(intent);
+        dispatchPendingWidgetRouteIfReady();
+    }
+
+    private void captureWidgetIntent(Intent intent) {
+        if (intent == null) return;
+        String route = intent.getStringExtra(WidgetDeepLink.EXTRA_ROUTE);
+        if (route != null && WidgetDeepLink.isAllowedRoute(route)) {
+            pendingWidgetRoute = WidgetDeepLink.sanitizeRoute(route);
+            pendingWidgetTaskId = WidgetDeepLink.sanitizeTaskId(
+                    intent.getStringExtra(WidgetDeepLink.EXTRA_TASK_ID)
+            );
+            intent.removeExtra(WidgetDeepLink.EXTRA_ROUTE);
+            intent.removeExtra(WidgetDeepLink.EXTRA_TASK_ID);
+        }
+    }
+
+    private void dispatchPendingWidgetRouteIfReady() {
+        final String route = pendingWidgetRoute;
+        final String taskId = pendingWidgetTaskId != null ? pendingWidgetTaskId : "";
+        if (route == null || web == null || isFinishing() || isDestroyed()) return;
+        pendingWidgetRoute = null;
+        pendingWidgetTaskId = "";
+        final String js = "(function(){var r=" + JSONObject.quote(route)
+                + ",t=" + JSONObject.quote(taskId)
+                + ";function run(){if(window.WIDGET_BRIDGE&&WIDGET_BRIDGE.openRoute){WIDGET_BRIDGE.openRoute(r,t);return true;}return false;}"
+                + "if(!run()){setTimeout(run,250);setTimeout(run,700);}})();";
+        runOnUiThread(() -> {
+            if (web != null && !isFinishing() && !isDestroyed()) {
+                web.evaluateJavascript(js, null);
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -1106,8 +1169,10 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         if (web != null) {
             web.onResume();
-            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
+            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.NATIVE&&NATIVE.reloadFromNativeDb&&NATIVE.reloadFromNativeDb();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
+            dispatchPendingWidgetRouteIfReady();
         }
+        WidgetUpdateScheduler.ensureScheduled(this);
         // Automatically flush any queued offline profile sync once connectivity returns
         GitHubCommunitySync.retryPendingSyncIfNeeded(this, json -> notifyAutoSync());
     }

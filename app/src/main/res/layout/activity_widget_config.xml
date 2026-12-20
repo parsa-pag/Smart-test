@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#090F24"
+    android:fillViewport="true"
+    android:layoutDirection="rtl">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/cfgTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/vazirmatn"
+            android:text="تنظیمات ویجت PAG Smart Sheet"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/cfgSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="@font/vazirmatn"
+            android:text="ظاهر، شفافیت و بخش‌های نمایشی این ویجت را شخصی‌سازی کنید."
+            android:textColor="#94A3B8"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:fontFamily="@font/vazirmatn"
+            android:text="حالت ظاهر"
+            android:textColor="#38BDF8"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/cfgAppearanceGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/widget_card_inner"
+            android:padding="12dp">
+
+            <RadioButton
+                android:id="@+id/cfgModeTheme"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:checked="true"
+                android:fontFamily="@font/vazirmatn"
+                android:text="هماهنگ با تم فعلی برنامه (۴۱ تم)"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/cfgModeDark"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:fontFamily="@font/vazirmatn"
+                android:text="تیره مینیمال"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/cfgModeLight"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:fontFamily="@font/vazirmatn"
+                android:text="روشن"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/cfgModeTransparent"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:fontFamily="@font/vazirmatn"
+                android:text="شیشه‌ای شفاف"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/cfgModeAccent"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:fontFamily="@font/vazirmatn"
+                android:text="رنگی با تاکید تم (Accent)"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/cfgTransLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:fontFamily="@font/vazirmatn"
+            android:text="شفافیت پس‌زمینه: ۰٪"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/cfgTransSeek"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:max="70"
+            android:progress="0"
+            android:progressTint="#38BDF8"
+            android:thumbTint="#38BDF8" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/widget_card_inner"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <CheckBox
+                android:id="@+id/cfgShowTarget"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:checked="true"
+                android:fontFamily="@font/vazirmatn"
+                android:text="نمایش هدف مطالعه روزانه"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/cfgShowAiTip"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:checked="true"
+                android:fontFamily="@font/vazirmatn"
+                android:text="نمایش پیشنهاد روزانه دستیار هوشمند (در صورت وجود)"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/cfgShowLockScreen"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:buttonTint="#38BDF8"
+                android:checked="false"
+                android:fontFamily="@font/vazirmatn"
+                android:text="اجازه نمایش آمار مطالعه در صفحه قفل"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cfgSubjectSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/widget_card_inner"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/vazirmatn"
+                android:text="درس پیش‌فرض برای شروع تایمر از ویجت"
+                android:textColor="#38BDF8"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Spinner
+                android:id="@+id/cfgSubjectSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="#38BDF8" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cfgDashboardSections"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/widget_card_inner"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/vazirmatn"
+                android:text="بخش‌های داشبورد"
+                android:textColor="#38BDF8"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <CheckBox android:id="@+id/cfgSecTimer" android:layout_width="match_parent" android:layout_height="42dp" android:buttonTint="#38BDF8" android:checked="true" android:fontFamily="@font/vazirmatn" android:text="تایمر مطالعه" android:textColor="#FFFFFF" android:textSize="13sp" />
+            <CheckBox android:id="@+id/cfgSecProgress" android:layout_width="match_parent" android:layout_height="42dp" android:buttonTint="#38BDF8" android:checked="true" android:fontFamily="@font/vazirmatn" android:text="پیشرفت امروز" android:textColor="#FFFFFF" android:textSize="13sp" />
+            <CheckBox android:id="@+id/cfgSecNextTask" android:layout_width="match_parent" android:layout_height="42dp" android:buttonTint="#38BDF8" android:checked="true" android:fontFamily="@font/vazirmatn" android:text="برنامه بعدی" android:textColor="#FFFFFF" android:textSize="13sp" />
+            <CheckBox android:id="@+id/cfgSecCountdown" android:layout_width="match_parent" android:layout_height="42dp" android:buttonTint="#38BDF8" android:checked="true" android:fontFamily="@font/vazirmatn" android:text="شمارش معکوس کنکور" android:textColor="#FFFFFF" android:textSize="13sp" />
+            <CheckBox android:id="@+id/cfgSecWeekly" android:layout_width="match_parent" android:layout_height="42dp" android:buttonTint="#38BDF8" android:checked="true" android:fontFamily="@font/vazirmatn" android:text="پیشرفت هفتگی و استمرار" android:textColor="#FFFFFF" android:textSize="13sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/cfgSaveBtn"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="#38BDF8"
+            android:fontFamily="@font/vazirmatn"
+            android:text="ذخیره و نمایش ویجت"
+            android:textColor="#090F24"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/cfgCancelBtn"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:background="@android:color/transparent"
+            android:fontFamily="@font/vazirmatn"
+            android:text="انصراف"
+            android:textColor="#94A3B8"
+            android:textSize="14sp" />
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layoutDirection="rtl">
+
+    <ImageView
+        android:id="@+id/wBgImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView android:id="@+id/wDashBrand" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="PAG Smart Sheet" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wDashDate" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:text="" android:textColor="#94A3B8" android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Section 1: Study Timer -->
+        <LinearLayout
+            android:id="@+id/wDashSecTimer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/widget_card_inner"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/wDashTimerState" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="آماده مطالعه" android:textColor="#38BDF8" android:textSize="11sp" android:textStyle="bold" />
+                <TextView android:id="@+id/wDashTimerText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="۰:۰۰:۰۰" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold" />
+                <Chronometer android:id="@+id/wDashTimerChrono" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold" android:visibility="gone" />
+            </LinearLayout>
+            <TextView android:id="@+id/wDashBtnTimer" android:layout_width="wrap_content" android:layout_height="40dp" android:background="@drawable/widget_surface_pill" android:fontFamily="@font/vazirmatn" android:gravity="center" android:minWidth="74dp" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="▶ شروع" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+            <ImageButton android:id="@+id/wDashBtnStop" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="6dp" android:background="@drawable/widget_surface_pill" android:contentDescription="پایان جلسه" android:padding="11dp" android:scaleType="fitCenter" android:src="@drawable/ic_w_stop" android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Section 2: Today's Study Progress -->
+        <LinearLayout
+            android:id="@+id/wDashSecProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/wDashToday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="@font/vazirmatn" android:text="مطالعه امروز: ۰ دقیقه" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                <TextView android:id="@+id/wDashGoalPct" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:text="۰٪" android:textColor="#38BDF8" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/wDashProgress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="7dp" android:layout_marginTop="5dp" android:max="100" android:progress="0" android:progressDrawable="@drawable/widget_progress_bar" />
+        </LinearLayout>
+
+        <!-- Section 3: Next Study Task -->
+        <LinearLayout
+            android:id="@+id/wDashSecNextTask"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/widget_card_inner"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="10dp">
+            <ImageView android:id="@+id/wDashTaskIcon" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="@null" android:src="@drawable/ic_w_calendar" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/wDashNextLbl" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:text="برنامه بعدی" android:textColor="#94A3B8" android:textSize="10sp" />
+                <TextView android:id="@+id/wDashNextTask" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="برنامه‌ای برای امروز ثبت نشده" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Section 4 & 5: Konkur Countdown + Weekly Progress -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/wDashSecCountdown"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_card_inner"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="8dp">
+                <TextView android:id="@+id/wDashCountdownNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:text="—" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" />
+                <TextView android:id="@+id/wDashCountdown" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:gravity="center" android:maxLines="1" android:text="تا کنکور" android:textColor="#94A3B8" android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/wDashSecWeekly"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_card_inner"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="8dp">
+                <TextView android:id="@+id/wDashWeekly" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:text="۰ دقیقه" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:id="@+id/wDashWeeklyLbl" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="هفته • استمرار ۰ روز" android:textColor="#94A3B8" android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

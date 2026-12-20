@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layoutDirection="rtl">
+
+    <ImageView
+        android:id="@+id/wBgImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/wHeaderIcon"
+                android:layout_width="17dp"
+                android:layout_height="17dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_w_calendar" />
+
+            <TextView
+                android:id="@+id/wHeaderTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="@font/vazirmatn"
+                android:maxLines="1"
+                android:text="برنامه امروز"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/wSchedCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="@font/vazirmatn"
+                android:text="۰/۰"
+                android:textColor="#CBD5E1"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/wBtnPrev"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_surface_pill"
+                android:contentDescription="قبلی"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_w_next" />
+
+            <ImageButton
+                android:id="@+id/wBtnNext"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_surface_pill"
+                android:contentDescription="بعدی"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_w_prev" />
+
+            <ImageButton
+                android:id="@+id/wBtnRefresh"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/widget_surface_pill"
+                android:contentDescription="به‌روزرسانی"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_w_refresh" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wTaskRow0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/widget_card_inner"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp">
+            <ImageView android:id="@+id/wTaskIcon0" android:layout_width="15dp" android:layout_height="15dp" android:contentDescription="@null" android:src="@drawable/ic_w_circle" />
+            <TextView android:id="@+id/wTaskTitle0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="برنامه‌ای برای امروز ثبت نشده" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wTaskMeta0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="" android:textColor="#94A3B8" android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wTaskRow1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="5dp">
+            <ImageView android:id="@+id/wTaskIcon1" android:layout_width="15dp" android:layout_height="15dp" android:contentDescription="@null" android:src="@drawable/ic_w_circle" />
+            <TextView android:id="@+id/wTaskTitle1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="" android:textColor="#CBD5E1" android:textSize="12sp" />
+            <TextView android:id="@+id/wTaskMeta1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="" android:textColor="#94A3B8" android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wTaskRow2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="5dp">
+            <ImageView android:id="@+id/wTaskIcon2" android:layout_width="15dp" android:layout_height="15dp" android:contentDescription="@null" android:src="@drawable/ic_w_circle" />
+            <TextView android:id="@+id/wTaskTitle2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="" android:textColor="#CBD5E1" android:textSize="12sp" />
+            <TextView android:id="@+id/wTaskMeta2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:fontFamily="@font/vazirmatn" android:maxLines="1" android:text="" android:textColor="#94A3B8" android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
