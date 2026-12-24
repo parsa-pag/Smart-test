@@ -91,6 +91,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Cache Robolectric runtime SDK artifacts (~/.m2)
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-${{ runner.os }}-v1-${{ hashFiles('gradle/libs.versions.toml', 'scripts/prefetch-robolectric-deps.sh') }}
+          restore-keys: |
+            robolectric-sdk-${{ runner.os }}-v1-
+
       - name: Prepare secure release sync environment (SYNC_BACKEND_URL only — no PAT in APK)
         id: sync_env
         env:
@@ -121,6 +129,9 @@ jobs:
           OUT_KEYSTORE_PATH: ${{ runner.temp }}/sts-ci-upload-key.jks
         run: bash scripts/prepare-release-signing.sh
 
+      - name: Pre-fetch & verify Robolectric SDK artifacts (HTTPS, SHA-512, mirror fallback)
+        run: bash scripts/prefetch-robolectric-deps.sh
+
       - name: Run signing verification tests, Android unit tests & isolated Debug APK
         run: |
           python3 -m unittest discover -s scripts -p "test_*.py" -v
@@ -133,28 +144,49 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 365 \
               -dname "CN=Android Debug,O=Android,C=US" -noprompt >/dev/null 2>&1
           fi
-          # Retry once for transient Maven/Google Maven transport failures. A real test failure
-          # still fails the workflow after the retry; tests are never skipped or ignored.
+          GRADLE_HTTP_FLAGS=(
+            -Dorg.gradle.internal.http.connectionTimeout=60000
+            -Dorg.gradle.internal.http.socketTimeout=120000
+            -Dorg.gradle.internal.repository.max.tentatives=5
+            -Dorg.gradle.internal.repository.initial.backoff=2000
+          )
+          # Bounded retry (max 3 attempts) strictly for transient Maven/network IO errors.
+          # Real unit-test assertion failures abort immediately; no test is ever skipped or ignored.
+          set -o pipefail
           BUILD_OK=0
-          for attempt in 1 2; do
-            if gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace; then
+          for attempt in 1 2 3; do
+            LOG_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gradle-test-attempt-${attempt}.XXXXXX.log")"
+            if gradle "${GRADLE_HTTP_FLAGS[@]}" :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee "$LOG_FILE"; then
+              rm -f "$LOG_FILE"
               BUILD_OK=1
               break
             fi
-            if [ "$attempt" -eq 1 ]; then
-              echo "Gradle test/build attempt failed; retrying once after a short delay..."
-              sleep 20
+            if [ "$attempt" -lt 3 ] && grep -qE 'MavenArtifactFetcher|Failed to fetch maven artifact|Could not GET|Could not HEAD|Could not resolve|SocketTimeoutException|ConnectException|UnknownHostException|Read timed out|Connection reset|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 Too Many Requests' "$LOG_FILE"; then
+              DELAY=$((attempt * 15))
+              echo "Transient Maven/network failure on attempt ${attempt}/3; re-verifying Robolectric cache and retrying in ${DELAY}s..."
+              rm -f "$LOG_FILE"
+              sleep "$DELAY"
+              bash scripts/prefetch-robolectric-deps.sh
+            else
+              rm -f "$LOG_FILE"
+              break
             fi
           done
           if [ "$BUILD_OK" -ne 1 ]; then
-            echo "Android unit tests/debug build failed after retry."
+            echo "Android unit tests/debug build failed."
             exit 1
           fi
           # Remove debug.keystore immediately so Release builds can NEVER fall back to debug signing
           rm -f "${GITHUB_WORKSPACE}/debug.keystore"
 
       - name: Build signed Universal Release APK & AAB
-        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+        run: |
+          gradle \
+            -Dorg.gradle.internal.http.connectionTimeout=60000 \
+            -Dorg.gradle.internal.http.socketTimeout=120000 \
+            -Dorg.gradle.internal.repository.max.tentatives=5 \
+            -Dorg.gradle.internal.repository.initial.backoff=2000 \
+            :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
       - name: Verify Universal APK & AAB signatures and SHA-256 certificate fingerprint
         id: verify_apk

@@ -102,6 +102,11 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Prevent Robolectric's MavenArtifactFetcher (bare HttpURLConnection) from hanging indefinitely.
+            it.systemProperty("sun.net.client.defaultConnectTimeout", "30000")
+            it.systemProperty("sun.net.client.defaultReadTimeout", "120000")
+        }
     }
 }
 
