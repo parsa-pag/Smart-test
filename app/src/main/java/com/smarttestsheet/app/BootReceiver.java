@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import com.smarttestsheet.app.applock.FocusAppLockManager;
 import com.smarttestsheet.app.widget.WidgetUpdateManager;
 import com.smarttestsheet.app.widget.WidgetUpdateScheduler;
 
@@ -18,12 +19,14 @@ public class BootReceiver extends BroadcastReceiver {
             NotificationHelper.restoreAllDailyReminders(context);
             WidgetUpdateScheduler.ensureScheduled(context);
             WidgetUpdateManager.refreshAll(context);
+            FocusAppLockManager.recoverIfNeeded(context);
         } else if (Intent.ACTION_TIME_CHANGED.equals(action)
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
                 || Intent.ACTION_DATE_CHANGED.equals(action)) {
             NotificationHelper.restoreAllDailyReminders(context);
             WidgetUpdateScheduler.ensureScheduled(context);
             WidgetUpdateManager.refreshAll(context);
+            FocusAppLockManager.recoverIfNeeded(context);
         }
     }
 }

@@ -37,6 +37,10 @@ import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
 import com.smarttestsheet.app.ai.AiBridgeRouter;
+import com.smarttestsheet.app.applock.FocusAppLockManager;
+import com.smarttestsheet.app.applock.FocusAppLockPermissions;
+import com.smarttestsheet.app.applock.FocusAppLockStore;
+import com.smarttestsheet.app.applock.InstalledAppsLoader;
 import com.smarttestsheet.app.widget.WidgetDeepLink;
 import com.smarttestsheet.app.widget.WidgetUpdateManager;
 import com.smarttestsheet.app.widget.WidgetUpdateScheduler;
@@ -362,6 +366,87 @@ public class MainActivity extends Activity {
         public void widget(String jsonPayload) {
             if (jsonPayload == null || jsonPayload.length() > 16384) return;
             SmartStudyWidgetProvider.saveAndUpdate(MainActivity.this, jsonPayload);
+        }
+
+        // ==================== FOCUS APP LOCK BRIDGE ====================
+        @JavascriptInterface
+        public String appLockGetStatus() {
+            return FocusAppLockManager.getStatusJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String appLockGetPermissions() {
+            return FocusAppLockPermissions.getStatusJson(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public boolean appLockOpenUsageSettings() {
+            return FocusAppLockPermissions.openUsageAccessSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean appLockOpenOverlaySettings() {
+            return FocusAppLockPermissions.openOverlaySettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void appLockRequestNotifPermission() {
+            requestNotif();
+        }
+
+        @JavascriptInterface
+        public void appLockGetInstalledApps(String callbackId) {
+            if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
+            ExecutorService exec = imageExecutor;
+            Runnable task = () -> {
+                String json = InstalledAppsLoader.loadLaunchableAppsJson(MainActivity.this);
+                deliverAppLockAppsCallback(callbackId, json);
+            };
+            if (exec != null && !exec.isShutdown()) {
+                exec.execute(task);
+            } else {
+                new Thread(task, "sts-applock-apps").start();
+            }
+        }
+
+        @JavascriptInterface
+        public String appLockGetWhitelist() {
+            return FocusAppLockStore.getWhitelistJson(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public boolean appLockSaveWhitelist(String jsonArrayStr) {
+            return FocusAppLockManager.saveWhitelistFromJson(MainActivity.this, jsonArrayStr);
+        }
+
+        @JavascriptInterface
+        public String appLockSetEnabled(boolean enabled, String sessionId, String themeId, long pomEndAt) {
+            if (enabled) {
+                return FocusAppLockManager.activate(MainActivity.this, sessionId, themeId, pomEndAt).toString();
+            }
+            return FocusAppLockManager.deactivate(MainActivity.this, "user_disabled").toString();
+        }
+
+        @JavascriptInterface
+        public void appLockUpdateTheme(String themeId) {
+            FocusAppLockManager.updateTheme(MainActivity.this, themeId);
+        }
+
+        @JavascriptInterface
+        public void appLockOnSessionPaused(String sessionId, boolean paused, long pomEndAt) {
+            FocusAppLockManager.onSessionPausedChanged(MainActivity.this, sessionId, paused, pomEndAt);
+        }
+
+        @JavascriptInterface
+        public void appLockOnSessionEnded(String sessionId) {
+            FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
+        }
+
+        @JavascriptInterface
+        public void appLockOnSessionCancelled(String sessionId) {
+            NotificationHelper.cancelBreakAlarm(MainActivity.this);
+            NotificationHelper.clearTimerNotification(MainActivity.this);
+            FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
         }
 
         @JavascriptInterface
@@ -822,6 +907,19 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void deliverAppLockAppsCallback(String callbackId, String jsonResult) {
+        if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
+        final String safeJson = jsonResult != null ? jsonResult : "[]";
+        runSafeUi(() -> {
+            if (web == null) return;
+            String encoded = JSONObject.quote(safeJson);
+            web.evaluateJavascript(
+                    "window.__appLockAppsCallback && window.__appLockAppsCallback('" + callbackId + "', " + encoded + ")",
+                    null
+            );
+        });
+    }
+
     private void deliverAiCallback(String callbackId, String jsonEvent) {
         if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
         final String safeJson = jsonEvent != null ? jsonEvent : "{}";
@@ -1169,9 +1267,10 @@ public class MainActivity extends Activity {
         activeInstance = new WeakReference<>(this);
         if (web != null) {
             web.onResume();
-            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.NATIVE&&NATIVE.reloadFromNativeDb&&NATIVE.reloadFromNativeDb();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
+            web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.NATIVE&&NATIVE.reloadFromNativeDb&&NATIVE.reloadFromNativeDb();window.FOCUS_APP_LOCK&&FOCUS_APP_LOCK.onNativeResume&&FOCUS_APP_LOCK.onNativeResume();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
             dispatchPendingWidgetRouteIfReady();
         }
+        FocusAppLockManager.recoverIfNeeded(this);
         WidgetUpdateScheduler.ensureScheduled(this);
         // Automatically flush any queued offline profile sync once connectivity returns
         GitHubCommunitySync.retryPendingSyncIfNeeded(this, json -> notifyAutoSync());

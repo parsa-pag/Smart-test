@@ -6,6 +6,7 @@ import android.util.Log;
 import com.smarttestsheet.app.MainActivity;
 import com.smarttestsheet.app.NotificationHelper;
 import com.smarttestsheet.app.SmartTestDatabase;
+import com.smarttestsheet.app.applock.FocusAppLockManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -185,6 +186,7 @@ public final class WidgetTimerController {
 
                 if (notifySystem && context != null) {
                     NotificationHelper.clearTimerNotification(context);
+                    FocusAppLockManager.onSessionPausedChanged(context, curSid, true, focus.optLong("endAt", 0L));
                     MainActivity.notifyDatabaseReloadFromNative();
                 }
                 return new ActionResult(true, "paused", curSid, studyDateKey, elapsedSec);
@@ -246,6 +248,7 @@ public final class WidgetTimerController {
                 long elapsed = WidgetDataRepository.computeFocusElapsedSec(focus, nowMs);
                 if (notifySystem && context != null) {
                     syncRunningNotification(context, root, focus, nowMs);
+                    FocusAppLockManager.onSessionPausedChanged(context, curSid, false, focus.optLong("endAt", 0L));
                     MainActivity.notifyDatabaseReloadFromNative();
                 }
                 return new ActionResult(true, "resumed", curSid, studyDateKey, elapsed);
@@ -310,6 +313,7 @@ public final class WidgetTimerController {
                 if (notifySystem && context != null) {
                     NotificationHelper.cancelBreakAlarm(context);
                     NotificationHelper.clearTimerNotification(context);
+                    FocusAppLockManager.onSessionEndedOrCancelled(context, curSid);
                     MainActivity.notifyDatabaseReloadFromNative();
                 }
                 return new ActionResult(true, "work".equals(phase) ? "stopped" : "break_cancelled", curSid, studyDateKey, committedSec);

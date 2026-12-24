@@ -2210,6 +2210,182 @@ html, body { overflow-x: clip; }
   min-width: 52px; text-align: center;
 }
 
+/* ==================== PHASE 4D: FOCUS APP LOCK & SAFE CANCEL ==================== */
+.focus-secondary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.btn-applock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 800;
+  font-size: 12.5px;
+}
+.btn-applock.active {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok-text);
+}
+.applock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.applock-dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.btn-cancel-subtle {
+  min-height: 44px;
+  background: color-mix(in srgb, var(--bad) 10%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent);
+  color: var(--bad-text);
+  font-weight: 800;
+  font-size: 12.5px;
+}
+.btn-cancel-subtle:hover {
+  background: color-mix(in srgb, var(--bad) 16%, var(--surface-2));
+}
+.applock-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.applock-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border-soft);
+}
+.applock-status-pill.on {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+.applock-status-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+.applock-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.applock-perm-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--surface-input);
+  border: 1px solid var(--border-soft);
+  margin-bottom: 8px;
+}
+.applock-perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.applock-apps-list {
+  max-height: 270px;
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-input);
+  padding: 4px;
+}
+.applock-app-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+.applock-app-item:hover {
+  background: var(--surface-2);
+}
+.applock-app-item input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.applock-app-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-2);
+}
+.applock-app-meta {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+.applock-app-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.applock-app-pkg {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: ltr;
+  text-align: right;
+}
+.applock-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+@media (max-width: 360px) {
+  .focus-secondary-row {
+    gap: 6px;
+  }
+  .btn-applock, .btn-cancel-subtle {
+    font-size: 11.5px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+
   </style>
 </head>
 <body class="theme-midnight">
@@ -6778,6 +6954,11 @@ function applyTheme(id, opts = {}) {
     THEME_ENGINE.recordRecent(normId);
   }
   const spec = THEME_ENGINE.applyVisuals(normId, DB.settings.appearance);
+  try {
+    if (typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.syncTheme === 'function') {
+      FOCUS_APP_LOCK.syncTheme(normId);
+    }
+  } catch (e) {}
   if (!opts || !opts.skipSave) {
     saveDB();
   }
@@ -7398,6 +7579,8 @@ function closeModal() {
   bg.innerHTML = '';
   modalConfirmCb = null;
   UI.totalAdjustDraft = null;
+  UI.cancelFocusDraft = null;
+  UI.appLockOpen = false;
 }
 function confirmBox(title, body, onYes, yesLabel='بله، انجام بده', danger=true) {
   modalConfirmCb = onYes;
@@ -7508,7 +7691,14 @@ const UI = {
   themePreview: null,     // null | { themeId, appearance, custom, fullscreen }
   advAppearanceOpen: false,
   timerBusy: false,
-  totalAdjustDraft: null
+  totalAdjustDraft: null,
+  cancelFocusDraft: null,
+  appLockOpen: false,
+  appLockSearch: '',
+  appLockApps: [],
+  appLockLoading: false,
+  appLockWhitelist: new Set(),
+  appLockStatus: null
 };
 
 /* ==================== FOCUS & BREAK ENGINE ==================== */
@@ -7913,6 +8103,11 @@ function toggleFocusPause(atTs, opts = {}) {
     else setFocusMonoAnchor(f, now);
     NB.syncTimer();
     NB.syncWidget();
+    try {
+      if (typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.onSessionPaused === 'function') {
+        FOCUS_APP_LOCK.onSessionPaused(f.sessionId, f.isPaused, f.isPom ? (f.endAt || 0) : 0);
+      }
+    } catch (e) {}
     renderAll(true);
     return { ok: true, state: f.state, pausedElapsedSec: f.pausedElapsedSec };
   } finally {
@@ -7958,12 +8153,74 @@ function stopFocusSession(atTs, opts = {}) {
     NB.cancelBreak();
     NB.syncTimer();
     NB.syncWidget();
+    try {
+      if (typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.onSessionEnded === 'function') {
+        FOCUS_APP_LOCK.onSessionEnded(prevSid);
+      }
+    } catch (e) {}
     renderAll(true);
     if (!opts.silent && sec >= TIMER_MIN_COMMIT_SEC) {
       toast(`به ساعت مطالعه اضافه شد: ${fmtHMS(sec)}`, 'ok');
     }
     if (hadWork) COMMUNITY.scheduleAutoSync();
     return { ok: true, sec, reason: hadWork ? 'completed' : 'cancelled_break' };
+  } finally {
+    _timerTransitionInFlight = false;
+    UI.timerBusy = false;
+    if ($('#focusClock') && !DB.focus) renderAll(true);
+  }
+}
+
+/**
+ * Atomic, idempotent stopwatch cancellation.
+ * Completely discards the active session WITHOUT creating a session record,
+ * WITHOUT adding any duration to daily/weekly/monthly/total stats, and WITHOUT
+ * touching previously completed sessions or tasks.
+ */
+function cancelFocusSession(opts = {}) {
+  if (_timerTransitionInFlight) return { ok: false, reason: 'busy' };
+  const f = DB.focus;
+  if (!f || f.phase !== 'work') return { ok: false, reason: 'idle' };
+  const prevSid = (f.sessionId || '').trim();
+  if (opts && opts.expectedSessionId && prevSid && String(opts.expectedSessionId) !== prevSid) {
+    return { ok: false, reason: 'session_mismatch' };
+  }
+  const curState = f.isPaused ? 'paused' : (VALID_TIMER_STATES.has(f.state) ? f.state : 'running');
+  if (curState === 'stopping' || curState === 'completed') {
+    return { ok: false, reason: 'already_finalizing' };
+  }
+
+  _timerTransitionInFlight = true;
+  UI.timerBusy = true;
+  const snap = cloneTimerStateSnapshot(f.taskId);
+  try {
+    // Mark session ID completed in dedup map so delayed notification stop/break events
+    // can never resurrect or commit a cancelled session.
+    if (prevSid) {
+      markFocusSessionCompleted(prevSid, Number(opts.nowTs) || Date.now());
+    }
+    DB.focus = null;
+    if (!saveDB()) {
+      restoreTimerStateSnapshot(snap);
+      return { ok: false, reason: 'persist_failed' };
+    }
+    clearFocusMonoAnchor(prevSid);
+    NB.cancelBreak();
+    NB.syncTimer();
+    NB.syncWidget();
+    try {
+      if (typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.onSessionCancelled === 'function') {
+        FOCUS_APP_LOCK.onSessionCancelled(prevSid);
+      }
+    } catch (e) {}
+    if (!opts.skipCloseModal && typeof closeModal === 'function') {
+      closeModal();
+    }
+    renderAll(true);
+    if (!opts.silent) {
+      toast('جلسه مطالعه لغو شد و زمانی در آمار ثبت نشد', 'warn');
+    }
+    return { ok: true, reason: 'cancelled', sessionId: prevSid };
   } finally {
     _timerTransitionInFlight = false;
     UI.timerBusy = false;
@@ -8008,6 +8265,11 @@ function startBreakSession(mins, atTs, opts = {}) {
       return { ok: false, reason: 'persist_failed' };
     }
     clearFocusMonoAnchor(prevSid);
+    try {
+      if (wasWork && typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.onSessionEnded === 'function') {
+        FOCUS_APP_LOCK.onSessionEnded(prevSid);
+      }
+    } catch (e) {}
     closeModal();
     NB.syncTimer();
     NB.scheduleBreak(DB.focus.endAt);
@@ -8128,6 +8390,15 @@ function renderTodayTab() {
             <button class="btn btn-soft" data-testid="focus_pause_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.toggleFocusPause()">${f.isPaused ? '▶ ادامه' : '⏸ مکث'}</button>
             <button class="btn btn-soft" data-testid="focus_break_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
             <button class="btn btn-danger-solid" data-testid="focus_stop_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.stopFocus()">${UI.timerBusy || f.state === 'stopping' ? '⏳ ثبت...' : '⏹ پایان'}</button>
+          </div>
+          <div class="focus-secondary-row">
+            <button type="button" class="btn btn-applock ${typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK.isActiveForCurrentSession() ? 'active' : ''}" data-testid="focus_applock_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openFocusAppLockModal()" aria-label="قفل برنامه‌ها">
+              <span class="applock-dot ${typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK.isActiveForCurrentSession() ? 'on' : ''}"></span>
+              <span>🔒 قفل برنامه‌ها</span>
+            </button>
+            <button type="button" class="btn btn-cancel-subtle" data-testid="focus_cancel_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openCancelFocusStep1()" aria-label="لغو کرنومتر">
+              ✕ لغو کرنومتر
+            </button>
           </div>
         </div>
         <div id="soundStudioBox" class="sound-studio">${renderSoundStudioInner()}</div>
@@ -11112,6 +11383,85 @@ window.APP = {
   },
   toggleFocusPause,
   stopFocus() { stopFocusSession(); },
+  openCancelFocusStep1() {
+    const f = DB.focus;
+    if (!f || f.phase !== 'work') return;
+    if (_timerTransitionInFlight || f.state === 'stopping') return;
+    UI.cancelFocusDraft = { sessionId: (f.sessionId || '').trim(), step: 1 };
+    openModal(`
+      <h3>لغو جلسه مطالعه؟</h3>
+      <p class="sec-text small" style="margin-bottom:16px;line-height:1.8">
+        با لغو این جلسه، زمان ثبت‌نشده آن به آمار مطالعه اضافه نمی‌شود.
+      </p>
+      <div class="grid-2">
+        <button type="button" class="btn btn-soft" data-testid="cancel_focus_back_1" onclick="APP.closeModal()">بازگشت</button>
+        <button type="button" class="btn btn-danger-solid" data-testid="cancel_focus_continue_1" onclick="APP.openCancelFocusStep2()">ادامه لغو</button>
+      </div>
+    `);
+  },
+  openCancelFocusStep2() {
+    const f = DB.focus;
+    const draft = UI.cancelFocusDraft;
+    if (!f || f.phase !== 'work' || !draft) { closeModal(); return; }
+    if (draft.sessionId && (f.sessionId || '').trim() !== draft.sessionId) {
+      closeModal();
+      toast('جلسه فعال تغییر کرده است. لطفاً دوباره امتحان کن.', 'warn');
+      return;
+    }
+    draft.step = 2;
+    openModal(`
+      <h3>مطمئنی می‌خوای این جلسه رو کاملاً لغو کنی؟</h3>
+      <p class="sec-text small" style="margin-bottom:16px;line-height:1.8">
+        کل زمان ثبت‌نشده این جلسه کرنومتر به‌طور کامل دور ریخته می‌شود و قابل بازیابی نیست. جلسات و آمار ثبت‌شده قبلی هیچ تغییری نمی‌کنند.
+      </p>
+      <div class="grid-2">
+        <button type="button" class="btn btn-soft" data-testid="cancel_focus_back_2" onclick="APP.closeModal()">خیر، برگرد</button>
+        <button type="button" class="btn btn-danger-solid" data-testid="cancel_focus_confirm_2" onclick="APP.confirmCancelFocus()">بله، لغو کامل جلسه</button>
+      </div>
+    `);
+  },
+  confirmCancelFocus() {
+    const draft = UI.cancelFocusDraft;
+    if (!draft || draft.step !== 2) { closeModal(); return; }
+    const expectedSessionId = draft.sessionId || '';
+    UI.cancelFocusDraft = null;
+    const res = cancelFocusSession({ expectedSessionId });
+    if (!res.ok) {
+      closeModal();
+      if (res.reason === 'persist_failed') {
+        toast('خطا در ذخیره‌سازی. جلسه همچنان فعال است.', 'err');
+      } else if (res.reason === 'session_mismatch') {
+        toast('جلسه فعال تغییر کرده است.', 'warn');
+      }
+    }
+  },
+  openFocusAppLockModal() {
+    FOCUS_APP_LOCK.openModal();
+  },
+  appLockToggle(el) {
+    FOCUS_APP_LOCK.setEnabled(!!(el && el.checked));
+  },
+  appLockOpenUsagePerm() {
+    FOCUS_APP_LOCK.openUsageSettings();
+  },
+  appLockOpenOverlayPerm() {
+    FOCUS_APP_LOCK.openOverlaySettings();
+  },
+  appLockRequestNotifPerm() {
+    FOCUS_APP_LOCK.requestNotifPermission();
+  },
+  appLockSearchInput(val) {
+    FOCUS_APP_LOCK.setSearch(val);
+  },
+  appLockTogglePkg(pkg, checked) {
+    FOCUS_APP_LOCK.togglePackage(pkg, !!checked);
+  },
+  appLockSelectAll() {
+    FOCUS_APP_LOCK.selectAllVisible();
+  },
+  appLockDeselectAll() {
+    FOCUS_APP_LOCK.deselectAllVisible();
+  },
   openDailyAdjustModal(targetDateKeyOpt) {
     const todayKey = dateKey();
     const targetDay = normalizeDateKeyStr(targetDateKeyOpt) || todayKey;
@@ -13750,6 +14100,384 @@ window.WIDGET_BRIDGE = {
       }
     } catch(e) {
       return false;
+    }
+  }
+};
+
+/* ==================== PHASE 4D: SMART FOCUS APP LOCK CONTROLLER ==================== */
+const _appLockCallbacks = {};
+let _appLockCbSeq = 1;
+window.__appLockAppsCallback = function(cbId, payloadStr) {
+  const fn = _appLockCallbacks[cbId];
+  if (!fn) return;
+  delete _appLockCallbacks[cbId];
+  let parsed = [];
+  try { parsed = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : (payloadStr || []); } catch (e) { parsed = []; }
+  try { fn(Array.isArray(parsed) ? parsed : []); } catch (e) {}
+};
+
+function _normalizeAppSearch(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/\u200c/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const FOCUS_APP_LOCK = {
+  isSupported() {
+    return !!(AB && typeof AB.appLockGetStatus === 'function');
+  },
+  getStatus() {
+    if (!this.isSupported()) {
+      return {
+        supported: false,
+        platform: ((typeof window !== 'undefined' && window.STS_DESKTOP_AI) || (typeof navigator !== 'undefined' && navigator.userAgent && navigator.userAgent.includes('Electron'))) ? 'desktop' : 'pwa',
+        active: false,
+        serviceRunning: false,
+        sessionId: '',
+        whitelistCount: 0,
+        permissions: { supported: false, usageAccess: false, overlay: false, notifications: false, allRequiredGranted: false },
+        emergency: { emergencyUnlockUsed: false, emergencyUnlockState: 'NONE' }
+      };
+    }
+    try {
+      const parsed = JSON.parse(AB.appLockGetStatus() || '{}');
+      UI.appLockStatus = parsed;
+      return parsed;
+    } catch (e) {
+      return { supported: true, active: false, permissions: { allRequiredGranted: false } };
+    }
+  },
+  isActiveForCurrentSession() {
+    const f = DB.focus;
+    if (!f || f.phase !== 'work' || !f.sessionId) return false;
+    const st = UI.appLockStatus || this.getStatus();
+    return !!(st && st.supported && st.active && String(st.sessionId) === String(f.sessionId));
+  },
+  loadWhitelist() {
+    if (!this.isSupported()) return new Set();
+    try {
+      const arr = JSON.parse(AB.appLockGetWhitelist() || '[]');
+      UI.appLockWhitelist = new Set(Array.isArray(arr) ? arr.filter(Boolean) : []);
+    } catch (e) {
+      UI.appLockWhitelist = new Set();
+    }
+    return UI.appLockWhitelist;
+  },
+  saveWhitelist() {
+    if (!this.isSupported()) return false;
+    try {
+      const arr = Array.from(UI.appLockWhitelist || []);
+      return !!AB.appLockSaveWhitelist(JSON.stringify(arr));
+    } catch (e) {
+      return false;
+    }
+  },
+  loadInstalledApps(force = false) {
+    if (!this.isSupported()) return;
+    if (!force && Array.isArray(UI.appLockApps) && UI.appLockApps.length > 0) return;
+    UI.appLockLoading = true;
+    this.renderModalBodyIfOpen();
+    const cbId = 'al_' + (_appLockCbSeq++);
+    _appLockCallbacks[cbId] = apps => {
+      UI.appLockApps = Array.isArray(apps) ? apps : [];
+      UI.appLockLoading = false;
+      this.renderModalBodyIfOpen();
+    };
+    try {
+      AB.appLockGetInstalledApps(cbId);
+    } catch (e) {
+      delete _appLockCallbacks[cbId];
+      UI.appLockLoading = false;
+      this.renderModalBodyIfOpen();
+    }
+  },
+  filteredApps() {
+    const q = _normalizeAppSearch(UI.appLockSearch);
+    const list = Array.isArray(UI.appLockApps) ? UI.appLockApps : [];
+    if (!q) return list;
+    return list.filter(a => {
+      if (!a) return false;
+      return _normalizeAppSearch(a.label).includes(q) || _normalizeAppSearch(a.packageName).includes(q);
+    });
+  },
+  openModal() {
+    UI.appLockOpen = true;
+    UI.appLockSearch = '';
+    if (this.isSupported()) {
+      this.getStatus();
+      this.loadWhitelist();
+      this.loadInstalledApps(false);
+    }
+    openModal(`<div id="appLockModalBody">${this.buildModalHtml()}</div>`);
+  },
+  renderModalBodyIfOpen() {
+    if (!UI.appLockOpen) return;
+    const host = $('#appLockModalBody');
+    if (!host) return;
+    const searchEl = $('#appLockSearchIn');
+    const keepFocus = searchEl && document.activeElement === searchEl;
+    const selStart = keepFocus ? searchEl.selectionStart : 0;
+    const listEl = $('#appLockAppsList');
+    const prevScroll = listEl ? listEl.scrollTop : 0;
+    host.innerHTML = this.buildModalHtml();
+    const nextList = $('#appLockAppsList');
+    if (nextList) nextList.scrollTop = prevScroll;
+    if (keepFocus) {
+      const nextSearch = $('#appLockSearchIn');
+      if (nextSearch) {
+        try { nextSearch.focus(); nextSearch.setSelectionRange(selStart, selStart); } catch (e) {}
+      }
+    }
+  },
+  buildModalHtml() {
+    const st = this.getStatus();
+    if (!st.supported) {
+      const isDesktop = st.platform === 'desktop';
+      return `
+        <div class="applock-panel-head">
+          <h3>🔒 قفل برنامه‌ها</h3>
+          <span class="applock-status-pill">در دسترس نیست</span>
+        </div>
+        <div class="applock-perm-card" style="line-height:1.85">
+          <div class="small" style="font-weight:800;margin-bottom:6px">پشتیبانی مخصوص اندروید</div>
+          <p class="xs sec-text">
+            ${isDesktop
+              ? 'قفل برنامه‌های خارجی در نسخه دسکتاپ پشتیبانی نمی‌شود و صرفاً در اپلیکیشن اندروید PAG Smart Sheet فعال است.'
+              : 'قفل برنامه‌های خارجی در مرورگر و نسخه PWA توسط سیستم‌عامل پشتیبانی نمی‌شود. برای استفاده از این قابلیت، نسخه اندروید برنامه را نصب کنید.'}
+          </p>
+        </div>
+        <p class="xs muted" style="margin:10px 0 14px;line-height:1.7">
+          زمان‌سنج مطالعه و لغو دو مرحله‌ای کرنومتر روی همه پلتفرم‌ها بدون محدودیت کار می‌کنند.
+        </p>
+        <button type="button" class="btn btn-primary btn-full" onclick="APP.closeModal()">متوجه شدم</button>
+      `;
+    }
+
+    const perms = st.permissions || {};
+    const active = this.isActiveForCurrentSession();
+    const f = DB.focus;
+    const hasWork = !!(f && f.phase === 'work' && f.sessionId);
+    const wl = UI.appLockWhitelist || new Set();
+    const selectedCount = wl.size;
+    const filtered = this.filteredApps();
+    const pillClass = active ? 'on' : (!perms.allRequiredGranted ? 'warn' : '');
+    const pillText = active ? 'فعال' : (!perms.allRequiredGranted ? 'نیاز به دسترسی' : 'غیرفعال');
+    const em = st.emergency || {};
+    let emNote = '';
+    if (active && em.emergencyUnlockState === 'COUNTDOWN') {
+      emNote = `<div class="applock-perm-card" style="border-color:var(--warn)"><span class="xs">⏳ شمارش معکوس ۳۰ ثانیه‌ای دسترسی اضطراری فعال است.</span></div>`;
+    } else if (active && em.emergencyUnlockState === 'ACTIVE') {
+      emNote = `<div class="applock-perm-card" style="border-color:var(--warn)"><span class="xs">⚠ دسترسی موقت ۵ دقیقه‌ای یک‌باره برای یک برنامه فعال است.</span></div>`;
+    } else if (active && em.emergencyUnlockUsed) {
+      emNote = `<div class="applock-perm-card"><span class="xs muted">مهلت اضطراری این جلسه مطالعه مصرف شده است.</span></div>`;
+    }
+
+    return `
+      <div class="applock-panel-head">
+        <h3>🔒 قفل برنامه‌ها</h3>
+        <span class="applock-status-pill ${pillClass}" data-testid="applock_status_pill">${pillText}</span>
+      </div>
+
+      <label class="applock-toggle-row" for="appLockToggle">
+        <div>
+          <div class="small" style="font-weight:900">فعال‌سازی قفل برنامه‌ها</div>
+          <div class="xs muted" style="margin-top:2px;line-height:1.5">
+            ${hasWork
+              ? 'در طول این جلسه مطالعه (حتی هنگام مکث)، برنامه‌های غیرمجاز قفل می‌شوند.'
+              : 'برای فعال‌سازی قفل، ابتدا یک جلسه مطالعه شروع کن.'}
+          </div>
+        </div>
+        <input id="appLockToggle" data-testid="applock_toggle" type="checkbox" style="width:22px;height:22px;accent-color:var(--ok);flex-shrink:0" ${active ? 'checked' : ''} ${!hasWork ? 'disabled' : ''} onchange="APP.appLockToggle(this)">
+      </label>
+
+      ${emNote}
+
+      ${(!perms.usageAccess || !perms.overlay || !perms.notifications) ? `
+        <div style="margin-bottom:10px">
+          ${!perms.usageAccess ? `
+            <div class="applock-perm-card">
+              <div class="applock-perm-row">
+                <div style="flex:1;min-width:0">
+                  <div class="xs" style="font-weight:800">دسترسی به آمار استفاده (Usage Access)</div>
+                  <div class="xs muted" style="margin-top:2px;line-height:1.5">برای تشخیص باز شدن برنامه‌های غیرمجاز لازم است.</div>
+                </div>
+                <button type="button" class="btn btn-xs btn-primary" data-testid="applock_perm_usage_btn" onclick="APP.appLockOpenUsagePerm()">تنظیم</button>
+              </div>
+            </div>
+          ` : ''}
+          ${!perms.overlay ? `
+            <div class="applock-perm-card">
+              <div class="applock-perm-row">
+                <div style="flex:1;min-width:0">
+                  <div class="xs" style="font-weight:800">نمایش روی سایر برنامه‌ها (Overlay)</div>
+                  <div class="xs muted" style="margin-top:2px;line-height:1.5">برای نمایش صفحه قفل روی برنامه‌های غیرمجاز لازم است.</div>
+                </div>
+                <button type="button" class="btn btn-xs btn-primary" data-testid="applock_perm_overlay_btn" onclick="APP.appLockOpenOverlayPerm()">تنظیم</button>
+              </div>
+            </div>
+          ` : ''}
+          ${!perms.notifications ? `
+            <div class="applock-perm-card">
+              <div class="applock-perm-row">
+                <div style="flex:1;min-width:0">
+                  <div class="xs" style="font-weight:800">دسترسی اعلان‌ها (پیشنهادی)</div>
+                  <div class="xs muted" style="margin-top:2px;line-height:1.5">برای نمایش وضعیت سرویس قفل در نوار اعلان.</div>
+                </div>
+                <button type="button" class="btn btn-xs btn-soft" onclick="APP.appLockRequestNotifPerm()">اجازه</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <div class="xs sec-text" style="padding:8px 10px;border-radius:12px;background:var(--accent-soft);line-height:1.65;margin-bottom:8px">
+        برنامه‌های انتخاب‌شده از قفل <b>مستثنی</b> هستند و در طول جلسه باز می‌مانند. تماس اضطراری، تنظیمات، مجوزها، صفحه‌کلید و لانچر همیشه آزادند.
+      </div>
+
+      <input id="appLockSearchIn" data-testid="applock_search" class="input" type="search" placeholder="جستجوی برنامه (فارسی یا انگلیسی)..." value="${esc(UI.appLockSearch)}" oninput="APP.appLockSearchInput(this.value)" style="margin-bottom:6px">
+
+      <div class="applock-toolbar">
+        <span class="xs" style="font-weight:800" data-testid="applock_selected_count">${fa(selectedCount)} برنامه مستثنی انتخاب شده</span>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn btn-xs btn-soft" data-testid="applock_select_all" onclick="APP.appLockSelectAll()">انتخاب همه</button>
+          <button type="button" class="btn btn-xs btn-soft" data-testid="applock_deselect_all" onclick="APP.appLockDeselectAll()">لغو همه</button>
+        </div>
+      </div>
+
+      <div id="appLockAppsList" class="applock-apps-list">
+        ${UI.appLockLoading
+          ? `<div class="xs muted" style="text-align:center;padding:24px 10px">در حال دریافت لیست برنامه‌های نصب‌شده...</div>`
+          : (filtered.length === 0
+              ? `<div class="xs muted" style="text-align:center;padding:24px 10px">برنامه‌ای با این جستجو یافت نشد.</div>`
+              : filtered.map(app => {
+                  const checked = wl.has(app.packageName);
+                  const safePkgAttr = esc(app.packageName).replace(/'/g, '&#39;');
+                  return `
+                    <label class="applock-app-item">
+                      <input type="checkbox" ${checked ? 'checked' : ''} onchange="APP.appLockTogglePkg('${safePkgAttr}', this.checked)">
+                      ${app.icon ? `<img class="applock-app-icon" src="${esc(app.icon)}" alt="${esc(app.label)}">` : `<div class="applock-app-icon" style="display:flex;align-items:center;justify-content:center;font-size:14px">📱</div>`}
+                      <div class="applock-app-meta">
+                        <div class="applock-app-name">${esc(app.label)}</div>
+                        <div class="applock-app-pkg">${esc(app.packageName)}</div>
+                      </div>
+                    </label>`;
+                }).join(''))}
+      </div>
+
+      <div style="margin-top:12px">
+        <button type="button" class="btn btn-primary btn-full" onclick="APP.closeModal()">بستن</button>
+      </div>
+    `;
+  },
+  setEnabled(enabled) {
+    if (!this.isSupported()) {
+      toast('قفل برنامه‌ها فقط در نسخه اندروید پشتیبانی می‌شود.', 'warn');
+      return false;
+    }
+    const f = DB.focus;
+    if (enabled && (!f || f.phase !== 'work' || !f.sessionId)) {
+      toast('ابتدا یک جلسه مطالعه شروع کن.', 'warn');
+      this.renderModalBodyIfOpen();
+      return false;
+    }
+    try {
+      const res = JSON.parse(AB.appLockSetEnabled(
+        !!enabled,
+        enabled ? String(f.sessionId) : '',
+        DB.settings.theme || 'midnight',
+        enabled && f.isPom ? Number(f.endAt || 0) : 0
+      ) || '{}');
+      this.getStatus();
+      if (!res.ok) {
+        if (res.error === 'missing_permissions') {
+          const miss = Array.isArray(res.missingPermissions) ? res.missingPermissions : [];
+          const names = miss.map(m => m === 'usageAccess' ? 'آمار استفاده' : 'نمایش روی سایر برنامه‌ها').join(' و ');
+          toast(`برای فعال‌سازی قفل برنامه‌ها، دسترسی «${names}» را فعال کنید.`, 'warn');
+        } else {
+          toast('فعالسازی قفل برنامه‌ها ناموفق بود.', 'warn');
+        }
+        this.renderModalBodyIfOpen();
+        renderAll(true);
+        return false;
+      }
+      toast(enabled ? 'قفل برنامه‌ها برای این جلسه فعال شد 🔒' : 'قفل برنامه‌ها غیرفعال شد', enabled ? 'ok' : '');
+      this.renderModalBodyIfOpen();
+      renderAll(true);
+      return true;
+    } catch (e) {
+      toast('خطا در تغییر وضعیت قفل برنامه‌ها', 'err');
+      this.renderModalBodyIfOpen();
+      return false;
+    }
+  },
+  openUsageSettings() {
+    if (!this.isSupported()) return;
+    const ok = AB.appLockOpenUsageSettings();
+    if (!ok) toast('امکان باز کردن تنظیمات آمار استفاده وجود ندارد.', 'warn');
+  },
+  openOverlaySettings() {
+    if (!this.isSupported()) return;
+    const ok = AB.appLockOpenOverlaySettings();
+    if (!ok) toast('امکان باز کردن تنظیمات نمایش روی سایر برنامه‌ها وجود ندارد.', 'warn');
+  },
+  requestNotifPermission() {
+    if (!this.isSupported()) return;
+    if (typeof AB.appLockRequestNotifPermission === 'function') AB.appLockRequestNotifPermission();
+  },
+  setSearch(val) {
+    UI.appLockSearch = String(val || '');
+    this.renderModalBodyIfOpen();
+  },
+  togglePackage(pkg, checked) {
+    if (!pkg) return;
+    if (!(UI.appLockWhitelist instanceof Set)) UI.appLockWhitelist = new Set();
+    if (checked) UI.appLockWhitelist.add(pkg);
+    else UI.appLockWhitelist.delete(pkg);
+    this.saveWhitelist();
+    this.renderModalBodyIfOpen();
+  },
+  selectAllVisible() {
+    if (!(UI.appLockWhitelist instanceof Set)) UI.appLockWhitelist = new Set();
+    this.filteredApps().forEach(a => { if (a && a.packageName) UI.appLockWhitelist.add(a.packageName); });
+    this.saveWhitelist();
+    this.renderModalBodyIfOpen();
+  },
+  deselectAllVisible() {
+    if (!(UI.appLockWhitelist instanceof Set)) UI.appLockWhitelist = new Set();
+    this.filteredApps().forEach(a => { if (a && a.packageName) UI.appLockWhitelist.delete(a.packageName); });
+    this.saveWhitelist();
+    this.renderModalBodyIfOpen();
+  },
+  syncTheme(themeId) {
+    if (!this.isSupported() || !themeId) return;
+    try { AB.appLockUpdateTheme(String(themeId)); } catch (e) {}
+  },
+  onSessionPaused(sessionId, paused, pomEndAt) {
+    if (!this.isSupported() || !sessionId) return;
+    try { AB.appLockOnSessionPaused(String(sessionId), !!paused, Number(pomEndAt || 0)); } catch (e) {}
+  },
+  onSessionEnded(sessionId) {
+    if (!this.isSupported()) return;
+    try { AB.appLockOnSessionEnded(String(sessionId || '')); } catch (e) {}
+    this.getStatus();
+  },
+  onSessionCancelled(sessionId) {
+    if (!this.isSupported()) return;
+    try { AB.appLockOnSessionCancelled(String(sessionId || '')); } catch (e) {}
+    this.getStatus();
+  },
+  onNativeResume() {
+    if (!this.isSupported()) return;
+    const prevActive = !!(UI.appLockStatus && UI.appLockStatus.active);
+    const st = this.getStatus();
+    if (UI.appLockOpen) {
+      this.renderModalBodyIfOpen();
+    } else if (prevActive !== !!(st && st.active)) {
+      renderAll(true);
     }
   }
 };
