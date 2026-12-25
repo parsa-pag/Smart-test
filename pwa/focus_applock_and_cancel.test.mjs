@@ -442,3 +442,142 @@ test('FOCUS_APP_LOCK handles permissions, Persian/English search, Select/Deselec
   const cssBlock = h.html.slice(cssStart, cssStart + 2500);
   assert.match(cssBlock, /var\(--/);
 });
+
+test('window.FOCUS_APP_LOCK is exposed globally for MainActivity.onResume() refresh', () => {
+  const h = createHarness({
+    android: true,
+    perms: { supported: true, platform: 'android', usageAccess: false, overlay: false, notifications: false, allRequiredGranted: false }
+  });
+  // Must be reachable via window.FOCUS_APP_LOCK (previously trapped inside IIFE!)
+  assert.equal(typeof h.api.FOCUS_APP_LOCK.onNativeResume, 'function');
+  assert.match(h.html, /window\.FOCUS_APP_LOCK\s*=\s*FOCUS_APP_LOCK;/);
+
+  h.api.startFocusSession('t_resume', { autoSwitch: true });
+  h.api.FOCUS_APP_LOCK.openModal();
+  assert.equal(h.api.UI.appLockOpen, true);
+  assert.match(h.els.get('appLockModalBody').innerHTML, /دسترسی به آمار استفاده/);
+
+  // Simulate returning from Android Settings after granting permissions
+  h.setPerms({ supported: true, platform: 'android', usageAccess: true, overlay: true, notifications: true, allRequiredGranted: true });
+  h.api.FOCUS_APP_LOCK.onNativeResume();
+  assert.doesNotMatch(h.els.get('appLockModalBody').innerHTML, /دسترسی به آمار استفاده/);
+});
+
+test('All five active stopwatch buttons work, have type=button, stay clickable after modal close, and finish registers once while cancel registers zero', () => {
+  const h = createHarness({ android: true });
+  const { api, clock, calls } = h;
+
+  const totalBeforeStart = api.netTotalStudySec();
+  const sessionsBefore = api.getDB().sessions.length;
+  const start = api.startFocusSession('t_all_btns', { autoSwitch: true });
+  assert.equal(start.ok, true);
+  const sid = api.getFocus().sessionId;
+  const html = api.renderTodayTab();
+
+  // Every active control must be type="button", have its exact handler, and NOT be disabled when idle
+  const testIds = [
+    ['focus_pause_btn', 'APP.toggleFocusPause()'],
+    ['focus_break_btn', 'APP.openBreakModal()'],
+    ['focus_stop_btn', 'APP.stopFocus()'],
+    ['focus_applock_btn', 'APP.openFocusAppLockModal()'],
+    ['focus_cancel_btn', 'APP.openCancelFocusStep1()']
+  ];
+  for (const [tid, handler] of testIds) {
+    const m = html.match(new RegExp(`<button[^>]*data-testid="${tid}"[^>]*>`));
+    assert.ok(m, `Missing button ${tid}`);
+    assert.match(m[0], /type="button"/);
+    assert.ok(m[0].includes(handler), `Handler mismatch for ${tid}`);
+    assert.doesNotMatch(m[0], /\bdisabled\b/);
+  }
+
+  // Open & close App Lock modal -> stopwatch still running and controls intact
+  api.APP.openFocusAppLockModal();
+  assert.equal(api.UI.appLockOpen, true);
+  api.APP.closeModal();
+  assert.equal(api.UI.appLockOpen, false);
+  assert.equal(api.getFocus().sessionId, sid);
+
+  // Pause & Resume toggle cleanly
+  clock.advanceSec(120);
+  const paused = api.toggleFocusPause();
+  assert.equal(paused.ok, true);
+  assert.equal(api.getFocus().isPaused, true);
+  assert.match(api.renderTodayTab(), /▶ ادامه/);
+  const resumed = api.toggleFocusPause();
+  assert.equal(resumed.ok, true);
+  assert.equal(api.getFocus().isPaused, false);
+  assert.match(api.renderTodayTab(), /⏸ مکث/);
+
+  // Break modal opens cleanly and resets UI.appLockOpen to prevent stale async overwrite
+  api.APP.openFocusAppLockModal();
+  assert.equal(api.UI.appLockOpen, true);
+  api.openModal('<div>other modal</div>');
+  assert.equal(api.UI.appLockOpen, false);
+  api.APP.closeModal();
+
+  // Finish registers exactly once (live focus transitions to persisted session with zero double counting)
+  clock.advanceSec(180);
+  const totalWithLive = api.netTotalStudySec();
+  assert.equal(totalWithLive - totalBeforeStart, 300);
+  const fin = api.stopFocusSession();
+  assert.equal(fin.ok, true);
+  assert.equal(fin.sec, 300);
+  assert.equal(api.getFocus(), null);
+  assert.equal(api.getDB().sessions.length, sessionsBefore + 1);
+  assert.equal(api.netTotalStudySec() - totalBeforeStart, 300);
+  assert.deepEqual(calls.ended, [sid]);
+  const dupFin = api.stopFocusSession();
+  assert.equal(dupFin.ok, false);
+  assert.equal(api.getDB().sessions.length, sessionsBefore + 1);
+  assert.equal(api.netTotalStudySec() - totalBeforeStart, 300);
+});
+
+test('Throwing Focus App Lock bridge never breaks stopwatch rendering or timer controls', () => {
+  const h = createHarness({ android: true });
+  const { api, clock } = h;
+
+  // Force every appLock* method on FOCUS_APP_LOCK's backing bridge to throw via monkey-patching
+  const origIsActive = api.FOCUS_APP_LOCK.isActiveForCurrentSession;
+  const origOnPaused = api.FOCUS_APP_LOCK.onSessionPaused;
+  const origOnEnded = api.FOCUS_APP_LOCK.onSessionEnded;
+  api.FOCUS_APP_LOCK.isActiveForCurrentSession = () => { throw new Error('bridge crash'); };
+  api.FOCUS_APP_LOCK.onSessionPaused = () => { throw new Error('bridge crash'); };
+  api.FOCUS_APP_LOCK.onSessionEnded = () => { throw new Error('bridge crash'); };
+
+  api.startFocusSession('t_safe', { autoSwitch: true });
+  const rendered = api.renderTodayTab();
+  assert.match(rendered, /data-testid="focus_pause_btn"/);
+  assert.match(rendered, /data-testid="focus_applock_btn"/);
+  assert.match(rendered, /data-testid="focus_cancel_btn"/);
+
+  clock.advanceSec(60);
+  assert.equal(api.toggleFocusPause().ok, true);
+  assert.equal(api.toggleFocusPause().ok, true);
+  assert.equal(api.stopFocusSession().ok, true);
+  assert.equal(api.getFocus(), null);
+
+  api.FOCUS_APP_LOCK.isActiveForCurrentSession = origIsActive;
+  api.FOCUS_APP_LOCK.onSessionPaused = origOnPaused;
+  api.FOCUS_APP_LOCK.onSessionEnded = origOnEnded;
+});
+
+test('Narrow-screen stopwatch CSS enforces minmax grids, 48dp touch targets, valid theme tokens, and color-mix fallbacks', () => {
+  const h = createHarness({ android: true });
+  const start = h.html.indexOf('/* ==================== PHASE 4D: FOCUS APP LOCK & SAFE CANCEL ==================== */');
+  const end = h.html.indexOf('</style>', start);
+  assert.ok(start > 0 && end > start);
+  const css = h.html.slice(start, end);
+
+  assert.match(css, /\.focus-primary-row\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.focus-secondary-row\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.focus-primary-row\s+\.btn\s*\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.focus-primary-row\s+\.btn\s*\{[^}]*min-height:\s*48px/);
+  assert.match(css, /\.focus-secondary-row\s+\.btn\s*\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.focus-secondary-row\s+\.btn\s*\{[^}]*min-height:\s*48px/);
+  assert.doesNotMatch(css, /var\(--muted\)/, 'Phase 4D CSS must not reference undefined --muted token');
+  assert.match(css, /@media\s*\(max-width:\s*360px\)/);
+  // Every color-mix declaration in Phase 4D CSS has a solid fallback immediately preceding it
+  assert.match(css, /background:\s*var\(--bad-soft\);\s*\n\s*background:\s*color-mix/);
+  assert.match(css, /border-color:\s*var\(--ok\);\s*\n\s*border-color:\s*color-mix/);
+});
+

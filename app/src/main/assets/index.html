@@ -2216,26 +2216,63 @@ html, body { overflow-x: clip; }
 }
 
 /* ==================== PHASE 4D: FOCUS APP LOCK & SAFE CANCEL ==================== */
+.focus-stage {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.focus-primary-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.focus-primary-row .btn {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 6px;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
 .focus-secondary-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.focus-secondary-row .btn {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
 }
 .btn-applock {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: 48px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text);
   font-weight: 800;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .btn-applock.active {
   background: var(--ok-soft);
+  border-color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 55%, transparent);
   color: var(--ok-text);
 }
@@ -2243,7 +2280,7 @@ html, body { overflow-x: clip; }
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--text-3);
   flex-shrink: 0;
 }
 .applock-dot.on {
@@ -2251,14 +2288,17 @@ html, body { overflow-x: clip; }
   box-shadow: 0 0 0 3px var(--ok-soft);
 }
 .btn-cancel-subtle {
-  min-height: 44px;
+  min-height: 48px;
+  background: var(--bad-soft);
   background: color-mix(in srgb, var(--bad) 10%, var(--surface-2));
+  border: 1px solid var(--bad);
   border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent);
   color: var(--bad-text);
   font-weight: 800;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .btn-cancel-subtle:hover {
+  background: var(--bad-soft);
   background: color-mix(in srgb, var(--bad) 16%, var(--surface-2));
 }
 .applock-panel-head {
@@ -2277,17 +2317,19 @@ html, body { overflow-x: clip; }
   font-size: 11px;
   font-weight: 800;
   background: var(--surface-2);
-  color: var(--muted);
+  color: var(--text-3);
   border: 1px solid var(--border-soft);
 }
 .applock-status-pill.on {
   background: var(--ok-soft);
   color: var(--ok-text);
+  border-color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
 }
 .applock-status-pill.warn {
   background: var(--warn-soft);
   color: var(--warn);
+  border-color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 45%, transparent);
 }
 .applock-toggle-row {
@@ -2365,7 +2407,7 @@ html, body { overflow-x: clip; }
 }
 .applock-app-pkg {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2381,13 +2423,22 @@ html, body { overflow-x: clip; }
   margin: 8px 0;
 }
 @media (max-width: 360px) {
+  .focus-primary-row {
+    gap: 5px;
+  }
+  .focus-primary-row .btn {
+    font-size: 11px;
+    padding: 8px 4px;
+  }
   .focus-secondary-row {
     gap: 6px;
   }
-  .btn-applock, .btn-cancel-subtle {
-    font-size: 11.5px;
-    padding-left: 8px;
-    padding-right: 8px;
+  .focus-secondary-row .btn,
+  .btn-applock,
+  .btn-cancel-subtle {
+    font-size: 11px;
+    padding: 8px 6px;
+    gap: 4px;
   }
 }
 
@@ -7574,6 +7625,7 @@ function toast(msg, type='') {
 
 let modalConfirmCb = null;
 function openModal(html) {
+  UI.appLockOpen = false;
   const bg = $('#modalBg');
   bg.innerHTML = `<div class="modal-box" onclick="event.stopPropagation()">${html}</div>`;
   bg.classList.add('on');
@@ -8384,6 +8436,13 @@ function renderTodayTab() {
     const displaySec = f.isPom
       ? Math.max(0, (f.isPaused ? (f.pomRemainingMs || 0) : (f.endAt - Date.now())) / 1000)
       : elapsed;
+    let appLockActive = false;
+    try {
+      appLockActive = typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK && typeof FOCUS_APP_LOCK.isActiveForCurrentSession === 'function'
+        ? !!FOCUS_APP_LOCK.isActiveForCurrentSession()
+        : false;
+    } catch (e) { appLockActive = false; }
+    const controlsDisabled = !!(UI.timerBusy || f.state === 'stopping');
     focusHtml = `
       <div class="card">
         <div class="focus-stage">
@@ -8391,17 +8450,17 @@ function renderTodayTab() {
           <div class="small" style="font-weight:800;margin-top:4px">${f.isPom ? `پومودورو • دور ${fa((f.cycle || 0) + 1)}` : 'در حال مطالعه'} ${f.isPaused ? '(متوقف‌شده)' : ''}</div>
           <div class="xs muted">${task ? esc(task.title) : 'مطالعه آزاد'}</div>
           <div id="focusClock" class="focus-clock num">${fmtHMS(displaySec)}</div>
-          <div class="grid-3" style="margin-top:10px">
-            <button class="btn btn-soft" data-testid="focus_pause_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.toggleFocusPause()">${f.isPaused ? '▶ ادامه' : '⏸ مکث'}</button>
-            <button class="btn btn-soft" data-testid="focus_break_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
-            <button class="btn btn-danger-solid" data-testid="focus_stop_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.stopFocus()">${UI.timerBusy || f.state === 'stopping' ? '⏳ ثبت...' : '⏹ پایان'}</button>
+          <div class="focus-primary-row">
+            <button type="button" class="btn btn-soft" data-testid="focus_pause_btn" ${controlsDisabled ? 'disabled' : ''} onclick="APP.toggleFocusPause()">${f.isPaused ? '▶ ادامه' : '⏸ مکث'}</button>
+            <button type="button" class="btn btn-soft" data-testid="focus_break_btn" ${controlsDisabled ? 'disabled' : ''} onclick="APP.openBreakModal()">☕ استراحت</button>
+            <button type="button" class="btn btn-danger-solid" data-testid="focus_stop_btn" ${controlsDisabled ? 'disabled' : ''} onclick="APP.stopFocus()">${controlsDisabled ? '⏳ ثبت...' : '⏹ پایان'}</button>
           </div>
           <div class="focus-secondary-row">
-            <button type="button" class="btn btn-applock ${typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK.isActiveForCurrentSession() ? 'active' : ''}" data-testid="focus_applock_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openFocusAppLockModal()" aria-label="قفل برنامه‌ها">
-              <span class="applock-dot ${typeof FOCUS_APP_LOCK !== 'undefined' && FOCUS_APP_LOCK.isActiveForCurrentSession() ? 'on' : ''}"></span>
+            <button type="button" class="btn btn-applock ${appLockActive ? 'active' : ''}" data-testid="focus_applock_btn" ${controlsDisabled ? 'disabled' : ''} onclick="APP.openFocusAppLockModal()" aria-label="قفل برنامه‌ها">
+              <span class="applock-dot ${appLockActive ? 'on' : ''}"></span>
               <span>🔒 قفل برنامه‌ها</span>
             </button>
-            <button type="button" class="btn btn-cancel-subtle" data-testid="focus_cancel_btn" ${UI.timerBusy || f.state === 'stopping' ? 'disabled' : ''} onclick="APP.openCancelFocusStep1()" aria-label="لغو کرنومتر">
+            <button type="button" class="btn btn-cancel-subtle" data-testid="focus_cancel_btn" ${controlsDisabled ? 'disabled' : ''} onclick="APP.openCancelFocusStep1()" aria-label="لغو کرنومتر">
               ✕ لغو کرنومتر
             </button>
           </div>
@@ -14157,10 +14216,14 @@ const FOCUS_APP_LOCK = {
     }
   },
   isActiveForCurrentSession() {
-    const f = DB.focus;
-    if (!f || f.phase !== 'work' || !f.sessionId) return false;
-    const st = UI.appLockStatus || this.getStatus();
-    return !!(st && st.supported && st.active && String(st.sessionId) === String(f.sessionId));
+    try {
+      const f = DB.focus;
+      if (!f || f.phase !== 'work' || !f.sessionId) return false;
+      const st = UI.appLockStatus || this.getStatus();
+      return !!(st && st.supported && st.active && String(st.sessionId) === String(f.sessionId));
+    } catch (e) {
+      return false;
+    }
   },
   loadWhitelist() {
     if (!this.isSupported()) return new Set();
@@ -14210,14 +14273,17 @@ const FOCUS_APP_LOCK = {
     });
   },
   openModal() {
-    UI.appLockOpen = true;
     UI.appLockSearch = '';
     if (this.isSupported()) {
       this.getStatus();
       this.loadWhitelist();
-      this.loadInstalledApps(false);
     }
     openModal(`<div id="appLockModalBody">${this.buildModalHtml()}</div>`);
+    // Set appLockOpen AFTER openModal() (which resets it to false when switching modals)
+    UI.appLockOpen = true;
+    if (this.isSupported()) {
+      this.loadInstalledApps(false);
+    }
   },
   renderModalBodyIfOpen() {
     if (!UI.appLockOpen) return;
@@ -14421,17 +14487,27 @@ const FOCUS_APP_LOCK = {
   },
   openUsageSettings() {
     if (!this.isSupported()) return;
-    const ok = AB.appLockOpenUsageSettings();
-    if (!ok) toast('امکان باز کردن تنظیمات آمار استفاده وجود ندارد.', 'warn');
+    try {
+      const ok = AB.appLockOpenUsageSettings();
+      if (!ok) toast('امکان باز کردن تنظیمات آمار استفاده وجود ندارد.', 'warn');
+    } catch (e) {
+      toast('امکان باز کردن تنظیمات آمار استفاده وجود ندارد.', 'warn');
+    }
   },
   openOverlaySettings() {
     if (!this.isSupported()) return;
-    const ok = AB.appLockOpenOverlaySettings();
-    if (!ok) toast('امکان باز کردن تنظیمات نمایش روی سایر برنامه‌ها وجود ندارد.', 'warn');
+    try {
+      const ok = AB.appLockOpenOverlaySettings();
+      if (!ok) toast('امکان باز کردن تنظیمات نمایش روی سایر برنامه‌ها وجود ندارد.', 'warn');
+    } catch (e) {
+      toast('امکان باز کردن تنظیمات نمایش روی سایر برنامه‌ها وجود ندارد.', 'warn');
+    }
   },
   requestNotifPermission() {
     if (!this.isSupported()) return;
-    if (typeof AB.appLockRequestNotifPermission === 'function') AB.appLockRequestNotifPermission();
+    try {
+      if (typeof AB.appLockRequestNotifPermission === 'function') AB.appLockRequestNotifPermission();
+    } catch (e) {}
   },
   setSearch(val) {
     UI.appLockSearch = String(val || '');
@@ -14486,6 +14562,7 @@ const FOCUS_APP_LOCK = {
     }
   }
 };
+window.FOCUS_APP_LOCK = FOCUS_APP_LOCK;
 
 window.handleAndroidBack = function() {
   if ($('#diffPop')) { closePopMenu(); return true; }

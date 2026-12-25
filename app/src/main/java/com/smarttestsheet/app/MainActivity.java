@@ -39,6 +39,7 @@ import org.json.JSONObject;
 import com.smarttestsheet.app.ai.AiBridgeRouter;
 import com.smarttestsheet.app.applock.FocusAppLockManager;
 import com.smarttestsheet.app.applock.FocusAppLockPermissions;
+import com.smarttestsheet.app.applock.FocusAppLockService;
 import com.smarttestsheet.app.applock.FocusAppLockStore;
 import com.smarttestsheet.app.applock.InstalledAppsLoader;
 import com.smarttestsheet.app.widget.WidgetDeepLink;
@@ -371,82 +372,133 @@ public class MainActivity extends Activity {
         // ==================== FOCUS APP LOCK BRIDGE ====================
         @JavascriptInterface
         public String appLockGetStatus() {
-            return FocusAppLockManager.getStatusJson(MainActivity.this);
+            try {
+                return FocusAppLockManager.getStatusJson(MainActivity.this);
+            } catch (Exception ignored) {
+                return "{\"supported\":true,\"active\":false,\"permissions\":{\"allRequiredGranted\":false}}";
+            }
         }
 
         @JavascriptInterface
         public String appLockGetPermissions() {
-            return FocusAppLockPermissions.getStatusJson(MainActivity.this).toString();
+            try {
+                return FocusAppLockPermissions.getStatusJson(MainActivity.this).toString();
+            } catch (Exception ignored) {
+                return "{\"supported\":true,\"usageAccess\":false,\"overlay\":false,\"notifications\":false,\"allRequiredGranted\":false}";
+            }
         }
 
         @JavascriptInterface
         public boolean appLockOpenUsageSettings() {
-            return FocusAppLockPermissions.openUsageAccessSettings(MainActivity.this);
+            try {
+                return FocusAppLockPermissions.openUsageAccessSettings(MainActivity.this);
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface
         public boolean appLockOpenOverlaySettings() {
-            return FocusAppLockPermissions.openOverlaySettings(MainActivity.this);
+            try {
+                return FocusAppLockPermissions.openOverlaySettings(MainActivity.this);
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface
         public void appLockRequestNotifPermission() {
-            requestNotif();
+            try {
+                requestNotif();
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
         public void appLockGetInstalledApps(String callbackId) {
             if (callbackId == null || !SAFE_CALLBACK_ID.matcher(callbackId).matches()) return;
-            ExecutorService exec = imageExecutor;
-            Runnable task = () -> {
-                String json = InstalledAppsLoader.loadLaunchableAppsJson(MainActivity.this);
-                deliverAppLockAppsCallback(callbackId, json);
-            };
-            if (exec != null && !exec.isShutdown()) {
-                exec.execute(task);
-            } else {
-                new Thread(task, "sts-applock-apps").start();
+            try {
+                ExecutorService exec = imageExecutor;
+                Runnable task = () -> {
+                    String json = "[]";
+                    try {
+                        json = InstalledAppsLoader.loadLaunchableAppsJson(MainActivity.this);
+                    } catch (Exception ignored) {
+                    }
+                    deliverAppLockAppsCallback(callbackId, json);
+                };
+                if (exec != null && !exec.isShutdown()) {
+                    exec.execute(task);
+                } else {
+                    new Thread(task, "sts-applock-apps").start();
+                }
+            } catch (Exception ignored) {
+                deliverAppLockAppsCallback(callbackId, "[]");
             }
         }
 
         @JavascriptInterface
         public String appLockGetWhitelist() {
-            return FocusAppLockStore.getWhitelistJson(MainActivity.this).toString();
+            try {
+                return FocusAppLockStore.getWhitelistJson(MainActivity.this).toString();
+            } catch (Exception ignored) {
+                return "[]";
+            }
         }
 
         @JavascriptInterface
         public boolean appLockSaveWhitelist(String jsonArrayStr) {
-            return FocusAppLockManager.saveWhitelistFromJson(MainActivity.this, jsonArrayStr);
+            try {
+                return FocusAppLockManager.saveWhitelistFromJson(MainActivity.this, jsonArrayStr);
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface
         public String appLockSetEnabled(boolean enabled, String sessionId, String themeId, long pomEndAt) {
-            if (enabled) {
-                return FocusAppLockManager.activate(MainActivity.this, sessionId, themeId, pomEndAt).toString();
+            try {
+                if (enabled) {
+                    return FocusAppLockManager.activate(MainActivity.this, sessionId, themeId, pomEndAt).toString();
+                }
+                return FocusAppLockManager.deactivate(MainActivity.this, "user_disabled").toString();
+            } catch (Exception ignored) {
+                return "{\"ok\":false,\"error\":\"bridge_exception\"}";
             }
-            return FocusAppLockManager.deactivate(MainActivity.this, "user_disabled").toString();
         }
 
         @JavascriptInterface
         public void appLockUpdateTheme(String themeId) {
-            FocusAppLockManager.updateTheme(MainActivity.this, themeId);
+            try {
+                FocusAppLockManager.updateTheme(MainActivity.this, themeId);
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
         public void appLockOnSessionPaused(String sessionId, boolean paused, long pomEndAt) {
-            FocusAppLockManager.onSessionPausedChanged(MainActivity.this, sessionId, paused, pomEndAt);
+            try {
+                FocusAppLockManager.onSessionPausedChanged(MainActivity.this, sessionId, paused, pomEndAt);
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
         public void appLockOnSessionEnded(String sessionId) {
-            FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
+            try {
+                FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
         public void appLockOnSessionCancelled(String sessionId) {
-            NotificationHelper.cancelBreakAlarm(MainActivity.this);
-            NotificationHelper.clearTimerNotification(MainActivity.this);
-            FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
+            try {
+                NotificationHelper.cancelBreakAlarm(MainActivity.this);
+                NotificationHelper.clearTimerNotification(MainActivity.this);
+                FocusAppLockManager.onSessionEndedOrCancelled(MainActivity.this, sessionId);
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
@@ -1265,6 +1317,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         activeInstance = new WeakReference<>(this);
+        FocusAppLockService.onAppResumed(this);
         if (web != null) {
             web.onResume();
             web.evaluateJavascript("window.NATIVE&&NATIVE.poll&&NATIVE.poll();window.NATIVE&&NATIVE.reloadFromNativeDb&&NATIVE.reloadFromNativeDb();window.FOCUS_APP_LOCK&&FOCUS_APP_LOCK.onNativeResume&&FOCUS_APP_LOCK.onNativeResume();window.ACCOUNT_SYNC&&window.ACCOUNT_SYNC.onAppResume&&window.ACCOUNT_SYNC.onAppResume();", null);
@@ -1278,6 +1331,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        FocusAppLockService.onAppPaused(this);
         if (web != null) {
             web.evaluateJavascript("window.APP&&APP.flushDB&&APP.flushDB()", null);
         }
@@ -1293,6 +1347,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        FocusAppLockService.onAppPaused(this);
         if (db != null) {
             db.flush();
         }
@@ -1338,6 +1393,7 @@ public class MainActivity extends Activity {
         if (activeInstance.get() == this) {
             activeInstance.clear();
         }
+        FocusAppLockService.onAppPaused(this);
         if (db != null) {
             db.flush();
         }

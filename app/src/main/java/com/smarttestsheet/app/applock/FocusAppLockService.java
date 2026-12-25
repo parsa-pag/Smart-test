@@ -22,6 +22,7 @@ import com.smarttestsheet.app.MainActivity;
 import com.smarttestsheet.app.NotificationHelper;
 import com.smarttestsheet.app.R;
 
+import java.lang.ref.WeakReference;
 import java.util.Set;
 
 /**
@@ -43,8 +44,13 @@ public class FocusAppLockService extends Service {
 
     private static final long POLL_INTERVAL_MS = 950L;
     private static final long DB_RECONCILE_INTERVAL_MS = 4_500L;
+    private static final long RETURN_TO_APP_GRACE_MS = 2_500L;
 
     private static volatile boolean running = false;
+    private static volatile boolean appInForeground = false;
+    private static volatile long returningToAppUntilMs = 0L;
+    private static volatile WeakReference<Object> foregroundOwner = new WeakReference<>(null);
+    private static volatile WeakReference<FocusAppLockService> activeServiceRef = new WeakReference<>(null);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FocusAppLockOverlay overlay;
@@ -53,6 +59,8 @@ public class FocusAppLockService extends Service {
     private Set<String> safePackages;
 
     private long lastEventQueryMs = 0L;
+    private long lastProcessedEventTs = 0L;
+    private int lastProcessedEventType = -1;
     private long lastDbReconcileMs = 0L;
     private String lastForegroundPkg = "";
     private boolean screenInteractive = true;
@@ -89,14 +97,86 @@ public class FocusAppLockService extends Service {
         return running;
     }
 
+    public static boolean isAppInForeground() {
+        return appInForeground;
+    }
+
+    public static boolean isReturningToApp() {
+        return System.currentTimeMillis() < returningToAppUntilMs;
+    }
+
+    public static boolean shouldSuppressOverlay() {
+        return appInForeground || isReturningToApp();
+    }
+
+    /**
+     * Marks PAG Smart Sheet as actively foregrounded and immediately clears any stale
+     * blocked package and removes any visible blocking overlay so stopwatch controls
+     * can never be intercepted by our own lock window.
+     */
+    public static void onAppResumed(Object owner) {
+        foregroundOwner = new WeakReference<>(owner);
+        appInForeground = true;
+        returningToAppUntilMs = 0L;
+        FocusAppLockService svc = activeServiceRef.get();
+        if (svc != null) {
+            svc.lastForegroundPkg = svc.getPackageName();
+            if (svc.overlay != null) {
+                svc.overlay.hideAll();
+            }
+        }
+    }
+
+    /**
+     * Marks PAG Smart Sheet as no longer foregrounded, guarded by owner identity so a
+     * recreating Activity's onPause/onStop cannot override a newer resumed instance.
+     */
+    public static void onAppPaused(Object owner) {
+        Object cur = foregroundOwner.get();
+        if (owner == null || cur == null || cur == owner) {
+            appInForeground = false;
+            foregroundOwner = new WeakReference<>(null);
+            FocusAppLockService svc = activeServiceRef.get();
+            if (svc != null && running && svc.screenInteractive) {
+                svc.scheduleNextPoll(250L);
+            }
+        }
+    }
+
+    /**
+     * Clears stale foreground state synchronously before launching MainActivity from the
+     * lock overlay's "بازگشت به مطالعه" button.
+     */
+    public static void onReturningToApp() {
+        returningToAppUntilMs = System.currentTimeMillis() + RETURN_TO_APP_GRACE_MS;
+        FocusAppLockService svc = activeServiceRef.get();
+        if (svc != null) {
+            svc.lastForegroundPkg = svc.getPackageName();
+            if (svc.overlay != null) {
+                svc.overlay.hideAll();
+            }
+        }
+    }
+
+    static void resetStateForTesting() {
+        running = false;
+        appInForeground = false;
+        returningToAppUntilMs = 0L;
+        foregroundOwner = new WeakReference<>(null);
+        activeServiceRef = new WeakReference<>(null);
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        activeServiceRef = new WeakReference<>(this);
         overlay = new FocusAppLockOverlay(this);
         usageStatsManager = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
         powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
         safePackages = FocusAppLockPolicy.resolveDynamicSafePackages(this);
         lastEventQueryMs = System.currentTimeMillis() - 10_000L;
+        lastProcessedEventTs = 0L;
+        lastProcessedEventType = -1;
         screenInteractive = powerManager == null || powerManager.isInteractive();
         ensureLockChannel();
         registerScreenReceiver();
@@ -157,6 +237,13 @@ public class FocusAppLockService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (activeServiceRef.get() == this) {
+            activeServiceRef.clear();
+        }
+        lastForegroundPkg = "";
+        lastProcessedEventTs = 0L;
+        lastProcessedEventType = -1;
+        lastEventQueryMs = 0L;
         handler.removeCallbacks(monitorRunnable);
         unregisterScreenReceiver();
         if (overlay != null) {
@@ -201,10 +288,31 @@ public class FocusAppLockService extends Service {
         FocusAppLockStore.EmergencySnapshot em = FocusAppLockStore.getEmergencySnapshot(this, lock.sessionId);
         updateNotificationForEmergencyIfNeeded(em);
 
-        // 4. Detect foreground application transition via UsageStatsManager
-        String detected = queryLatestForegroundPackage(now);
-        if (detected != null && !detected.isEmpty()) {
-            lastForegroundPkg = detected;
+        // 4. Drain foreground application transitions chronologically via UsageStatsManager
+        //    even while PAG is foregrounded so stale blocked-app events cannot replay later.
+        queryLatestForegroundPackage(now);
+
+        // 5. Hard guard: NEVER show any blocking overlay while PAG Smart Sheet itself is
+        //    in the foreground or immediately returning to foreground.
+        if (shouldSuppressOverlay()) {
+            lastForegroundPkg = getPackageName();
+            if (overlay != null) {
+                overlay.hideAll();
+            }
+            return true;
+        }
+
+        // If no foreground package is currently known (missing/paused events), never block blindly.
+        if (lastForegroundPkg == null || lastForegroundPkg.isEmpty()) {
+            if (overlay != null) {
+                if (FocusAppLockPolicy.EMERGENCY_ACTIVE.equals(em.state)) {
+                    overlay.hideLockOverlay();
+                    overlay.showEmergencyBadge(lock.sessionId, lock.themeId);
+                } else {
+                    overlay.hideAll();
+                }
+            }
+            return true;
         }
 
         Set<String> whitelist = FocusAppLockStore.getWhitelist(this);
@@ -253,31 +361,94 @@ public class FocusAppLockService extends Service {
         return true;
     }
 
-    private String queryLatestForegroundPackage(long nowMs) {
-        if (usageStatsManager == null) return null;
+    private void queryLatestForegroundPackage(long nowMs) {
+        if (usageStatsManager == null) return;
         long start = lastEventQueryMs > 0L ? Math.max(nowMs - 30_000L, lastEventQueryMs - 500L) : (nowMs - 10_000L);
-        String latestPkg = null;
-        long latestTs = -1L;
         try {
             UsageEvents events = usageStatsManager.queryEvents(start, nowMs);
             if (events != null) {
                 UsageEvents.Event ev = new UsageEvents.Event();
                 while (events.hasNextEvent()) {
                     events.getNextEvent(ev);
-                    int type = ev.getEventType();
-                    if (type == UsageEvents.Event.ACTIVITY_RESUMED
-                            || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                        if (ev.getTimeStamp() >= latestTs && ev.getPackageName() != null) {
-                            latestTs = ev.getTimeStamp();
-                            latestPkg = ev.getPackageName();
-                        }
-                    }
+                    applyUsageEvent(ev.getEventType(), ev.getPackageName(), ev.getTimeStamp());
                 }
             }
             lastEventQueryMs = nowMs;
         } catch (Exception ignored) {
         }
-        return latestPkg;
+    }
+
+    static boolean isResumeEventType(int type) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (type == UsageEvents.Event.ACTIVITY_RESUMED) return true;
+        }
+        return type == UsageEvents.Event.MOVE_TO_FOREGROUND;
+    }
+
+    static boolean isPauseOrStopEventType(int type) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (type == UsageEvents.Event.ACTIVITY_PAUSED
+                    || type == UsageEvents.Event.ACTIVITY_STOPPED) {
+                return true;
+            }
+        }
+        return type == UsageEvents.Event.MOVE_TO_BACKGROUND;
+    }
+
+    /**
+     * Reconciles a single usage event with strict chronological ordering so delayed,
+     * duplicate, or out-of-order events can never overwrite newer foreground state.
+     * Clears lastForegroundPkg when the currently tracked app pauses/stops so stale
+     * blocked packages cannot persist into PAG Smart Sheet or Home.
+     */
+    void applyUsageEvent(int type, String pkg, long eventTs) {
+        if (pkg == null) return;
+        String cleanPkg = pkg.trim();
+        if (cleanPkg.isEmpty() || eventTs <= 0L) return;
+
+        boolean isResume = isResumeEventType(type);
+        boolean isPause = isPauseOrStopEventType(type);
+        if (!isResume && !isPause) return;
+
+        // Reject out-of-order older events strictly.
+        if (eventTs < lastProcessedEventTs) return;
+
+        // Deduplicate identical millisecond repeats.
+        if (eventTs == lastProcessedEventTs) {
+            if (isResume && isResumeEventType(lastProcessedEventType) && cleanPkg.equals(lastForegroundPkg)) {
+                return;
+            }
+            if (isPause && !cleanPkg.equals(lastForegroundPkg)) {
+                return;
+            }
+        }
+
+        if (isResume) {
+            lastForegroundPkg = cleanPkg;
+            lastProcessedEventTs = eventTs;
+            lastProcessedEventType = type;
+        } else {
+            // Only clear if the paused/stopped app is the one we believed was in foreground.
+            if (cleanPkg.equals(lastForegroundPkg)) {
+                lastForegroundPkg = "";
+            }
+            lastProcessedEventTs = eventTs;
+            lastProcessedEventType = type;
+        }
+    }
+
+    String getLastForegroundPackageForTesting() {
+        return lastForegroundPkg;
+    }
+
+    void setLastForegroundPackageForTesting(String pkg, long ts) {
+        this.lastForegroundPkg = pkg != null ? pkg : "";
+        this.lastProcessedEventTs = ts;
+        this.lastProcessedEventType = UsageEvents.Event.MOVE_TO_FOREGROUND;
+    }
+
+    long getLastProcessedEventTsForTesting() {
+        return lastProcessedEventTs;
     }
 
     private void updateNotificationForEmergencyIfNeeded(FocusAppLockStore.EmergencySnapshot em) {
@@ -387,6 +558,10 @@ public class FocusAppLockService extends Service {
 
     private void stopAndCleanup() {
         running = false;
+        lastForegroundPkg = "";
+        lastProcessedEventTs = 0L;
+        lastProcessedEventType = -1;
+        lastEventQueryMs = 0L;
         handler.removeCallbacks(monitorRunnable);
         if (overlay != null) {
             overlay.hideAll();

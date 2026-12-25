@@ -68,6 +68,7 @@ public class FocusAppLockSystemTest {
             }
         });
         FocusAppLockStore.resetMonoAnchorsForTesting();
+        FocusAppLockService.resetStateForTesting();
         setPermissions(false, false);
     }
 
@@ -75,6 +76,7 @@ public class FocusAppLockSystemTest {
     public void tearDown() {
         FocusAppLockStore.setClockForTesting(null);
         FocusAppLockStore.resetMonoAnchorsForTesting();
+        FocusAppLockService.resetStateForTesting();
         setPermissions(false, false);
     }
 
@@ -550,5 +552,153 @@ public class FocusAppLockSystemTest {
         FocusAppLockOverlay overlay = new FocusAppLockOverlay(context);
         overlay.updateTheme("cyberpunk");
         overlay.hideAll(); // idempotent when not shown
+    }
+
+    @Test
+    public void returningToAppClearsStaleBlockedPackageAndSuppressesOverlay() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_stale_fix", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_stale_fix", "midnight", 0L);
+
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        // Simulate blocked third-party app previously detected in foreground
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 1_000L);
+        assertEquals("com.social.distraction", service.getLastForegroundPackageForTesting());
+
+        // User returns to PAG Smart Sheet while UsageStatsManager has NO new event
+        Object mainActivityOwner = new Object();
+        FocusAppLockService.onAppResumed(mainActivityOwner);
+        assertTrue(FocusAppLockService.isAppInForeground());
+        assertTrue(FocusAppLockService.shouldSuppressOverlay());
+        assertEquals(context.getPackageName(), service.getLastForegroundPackageForTesting());
+
+        // Overlay must refuse to render on top of PAG Smart Sheet
+        FocusAppLockOverlay overlay = new FocusAppLockOverlay(context);
+        overlay.showLockScreen("com.social.distraction", "s_stale_fix", "midnight", 0L, false);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertFalse(overlay.isLockOverlayShowing());
+
+        // Overlay must ALSO refuse to render with PAG's own package name even if not marked foregrounded
+        FocusAppLockService.onAppPaused(mainActivityOwner);
+        assertFalse(FocusAppLockService.isAppInForeground());
+        overlay.showLockScreen(context.getPackageName(), "s_stale_fix", "midnight", 0L, false);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertFalse(overlay.isLockOverlayShowing());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void onReturningToAppGraceWindowBlocksStaleTickBeforeOnResume() throws Exception {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 2_000L);
+
+        // User taps "بازگشت به مطالعه" inside overlay before MainActivity.onResume() fires
+        FocusAppLockService.onReturningToApp();
+        assertTrue(FocusAppLockService.shouldSuppressOverlay());
+        assertEquals(context.getPackageName(), service.getLastForegroundPackageForTesting());
+
+        // MainActivity.onResume() arrives and transitions seamlessly to appInForeground
+        Object owner = new Object();
+        FocusAppLockService.onAppResumed(owner);
+        assertTrue(FocusAppLockService.isAppInForeground());
+        assertTrue(FocusAppLockService.shouldSuppressOverlay());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void delayedDuplicateAndOutOfOrderUsageEventsNeverOverwriteNewerState() {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        String selfPkg = context.getPackageName();
+
+        // User opens blocked app at T=5000
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 5_000L);
+        assertEquals("com.social.distraction", service.getLastForegroundPackageForTesting());
+        assertEquals(5_000L, service.getLastProcessedEventTsForTesting());
+
+        // User returns to PAG at T=6000
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, selfPkg, 6_000L);
+        assertEquals(selfPkg, service.getLastForegroundPackageForTesting());
+
+        // Delayed/out-of-order event from blocked app at T=5500 arrives late -> MUST be ignored
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 5_500L);
+        assertEquals(selfPkg, service.getLastForegroundPackageForTesting());
+        assertEquals(6_000L, service.getLastProcessedEventTsForTesting());
+
+        // Duplicate identical timestamp event -> ignored
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, selfPkg, 6_000L);
+        assertEquals(selfPkg, service.getLastForegroundPackageForTesting());
+
+        // Newer event opening blocked app at T=7000 -> legitimately tracked again
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 7_000L);
+        assertEquals("com.social.distraction", service.getLastForegroundPackageForTesting());
+
+        // Blocked app pauses at T=7500 without a fresh RESUMED event -> stale pkg cleared!
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, "com.social.distraction", 7_500L);
+        assertEquals("", service.getLastForegroundPackageForTesting());
+
+        // Pause for an unrelated app does NOT affect current foreground app
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.other.app", 8_000L);
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, "com.unrelated.app", 8_100L);
+        assertEquals("com.other.app", service.getLastForegroundPackageForTesting());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void configChangeRecreationDoesNotClearForegroundStateOfNewActivity() {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        Object oldActivity = new Object();
+        Object newActivity = new Object();
+
+        FocusAppLockService.onAppResumed(oldActivity);
+        assertTrue(FocusAppLockService.isAppInForeground());
+
+        // New Activity resumes before old Activity's onStop/onDestroy finishes
+        FocusAppLockService.onAppResumed(newActivity);
+        FocusAppLockService.onAppPaused(oldActivity);
+        assertTrue(FocusAppLockService.isAppInForeground());
+
+        // When the active new Activity actually pauses, foreground state clears normally
+        FocusAppLockService.onAppPaused(newActivity);
+        assertFalse(FocusAppLockService.isAppInForeground());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void leavingAppStillLegitimatelyBlocksUnapprovedApps() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_legit_block", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_legit_block", "midnight", 0L);
+
+        Object owner = new Object();
+        FocusAppLockService.onAppResumed(owner);
+        FocusAppLockService.onAppPaused(owner);
+        assertFalse(FocusAppLockService.shouldSuppressOverlay());
+
+        FocusAppLockPolicy.Decision decision = FocusAppLockPolicy.evaluate(
+                true,
+                "s_legit_block",
+                "com.social.distraction",
+                context.getPackageName(),
+                Collections.emptySet(),
+                Collections.emptySet(),
+                null
+        );
+        assertEquals(FocusAppLockPolicy.Decision.BLOCK, decision);
+    }
+
+    @Test
+    public void serviceDestroyClearsTrackedForegroundPackageAndTimestamp() {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, "com.social.distraction", 9_000L);
+        assertEquals("com.social.distraction", service.getLastForegroundPackageForTesting());
+
+        service.onDestroy();
+        assertEquals("", service.getLastForegroundPackageForTesting());
+        assertEquals(0L, service.getLastProcessedEventTsForTesting());
+        assertFalse(FocusAppLockService.isRunning());
     }
 }

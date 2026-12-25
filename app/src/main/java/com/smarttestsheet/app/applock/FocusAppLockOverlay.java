@@ -113,6 +113,12 @@ public final class FocusAppLockOverlay {
             String targetPkg, String sessionId, String themeId, long pomEndAt, boolean expiredMode
     ) {
         if (targetPkg == null || targetPkg.trim().isEmpty()) return;
+        // Defense in depth: never cover PAG Smart Sheet itself with the lock overlay.
+        if (targetPkg.trim().equals(appContext.getPackageName())
+                || FocusAppLockService.shouldSuppressOverlay()) {
+            hideAll();
+            return;
+        }
         if (!FocusAppLockPermissions.hasOverlayPermission(appContext)) {
             hideAll();
             return;
@@ -122,6 +128,13 @@ public final class FocusAppLockOverlay {
         final String cleanTheme = (themeId != null && !themeId.trim().isEmpty()) ? themeId.trim() : currentThemeId;
 
         mainHandler.post(() -> {
+            if (FocusAppLockService.shouldSuppressOverlay()) {
+                hideLockOverlayInternal();
+                hideBadgeInternal();
+                stopTicker();
+                currentBlockedPkg = "";
+                return;
+            }
             FocusAppLockStore.EmergencySnapshot em = FocusAppLockStore.getEmergencySnapshot(appContext, cleanSid);
             ScreenMode mode;
             if (expiredMode || (cleanPkg.equals(em.appPackage) && FocusAppLockPolicy.EMERGENCY_EXPIRED.equals(em.state))) {
@@ -229,19 +242,29 @@ public final class FocusAppLockOverlay {
     }
 
     public void hideLockOverlay() {
-        mainHandler.post(() -> {
+        Runnable task = () -> {
             hideLockOverlayInternal();
             if (badgeView == null) stopTicker();
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            mainHandler.post(task);
+        }
     }
 
     public void hideAll() {
-        mainHandler.post(() -> {
+        Runnable task = () -> {
             hideLockOverlayInternal();
             hideBadgeInternal();
             stopTicker();
             currentBlockedPkg = "";
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            mainHandler.post(task);
+        }
     }
 
     private void renderLockOverlay(
@@ -517,6 +540,11 @@ public final class FocusAppLockOverlay {
                 return;
             }
             if (FocusAppLockPolicy.EMERGENCY_EXPIRED.equals(em.state) && currentBlockedPkg.equals(em.appPackage)) {
+                if (FocusAppLockService.shouldSuppressOverlay()) {
+                    hideLockOverlayInternal();
+                    stopTicker();
+                    return;
+                }
                 renderLockOverlay(currentBlockedPkg, currentSessionId, currentThemeId, currentPomEndAt, ScreenMode.EMERGENCY_EXPIRED);
                 return;
             }
@@ -530,7 +558,9 @@ public final class FocusAppLockOverlay {
             if (FocusAppLockPolicy.EMERGENCY_EXPIRED.equals(em.state)) {
                 String expiredPkg = em.appPackage;
                 hideBadgeInternal();
-                if (!expiredPkg.isEmpty()) {
+                if (!expiredPkg.isEmpty()
+                        && !expiredPkg.equals(appContext.getPackageName())
+                        && !FocusAppLockService.shouldSuppressOverlay()) {
                     renderLockOverlay(expiredPkg, currentSessionId, currentThemeId, currentPomEndAt, ScreenMode.EMERGENCY_EXPIRED);
                 }
                 return;
@@ -552,7 +582,11 @@ public final class FocusAppLockOverlay {
     }
 
     private void returnToApp() {
+        FocusAppLockService.onReturningToApp();
         hideLockOverlayInternal();
+        hideBadgeInternal();
+        stopTicker();
+        currentBlockedPkg = "";
         try {
             Intent intent = new Intent(appContext, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
