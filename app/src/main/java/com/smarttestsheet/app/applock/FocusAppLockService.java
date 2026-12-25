@@ -23,6 +23,9 @@ import com.smarttestsheet.app.NotificationHelper;
 import com.smarttestsheet.app.R;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -45,10 +48,38 @@ public class FocusAppLockService extends Service {
     private static final long POLL_INTERVAL_MS = 950L;
     private static final long DB_RECONCILE_INTERVAL_MS = 4_500L;
     private static final long RETURN_TO_APP_GRACE_MS = 2_500L;
+    private static final long BOOTSTRAP_LOOKBACK_MS = 10L * 60_000L;
+    private static final long INCREMENTAL_FALLBACK_WINDOW_MS = 60_000L;
+    private static final long EVENT_OVERLAP_MS = 2_000L;
+
+    private static final class UsageEventRecord {
+        final int type;
+        final String pkg;
+        final String className;
+        final long ts;
+
+        UsageEventRecord(int type, String pkg, String className, long ts) {
+            this.type = type;
+            this.pkg = pkg;
+            this.className = className;
+            this.ts = ts;
+        }
+    }
+
+    private static final Comparator<UsageEventRecord> EVENT_ORDER = (a, b) -> {
+        int cmp = Long.compare(a.ts, b.ts);
+        if (cmp != 0) return cmp;
+        // At identical millisecond, apply PAUSE before RESUME so warm re-entry stays active.
+        boolean aRes = isResumeEventType(a.type);
+        boolean bRes = isResumeEventType(b.type);
+        if (aRes == bRes) return 0;
+        return aRes ? 1 : -1;
+    };
 
     private static volatile boolean running = false;
     private static volatile boolean appInForeground = false;
     private static volatile long returningToAppUntilMs = 0L;
+    private static volatile long returningBlockedEventBaselineTs = 0L;
     private static volatile WeakReference<Object> foregroundOwner = new WeakReference<>(null);
     private static volatile WeakReference<FocusAppLockService> activeServiceRef = new WeakReference<>(null);
 
@@ -59,10 +90,12 @@ public class FocusAppLockService extends Service {
     private Set<String> safePackages;
 
     private long lastEventQueryMs = 0L;
-    private long lastProcessedEventTs = 0L;
-    private int lastProcessedEventType = -1;
+    private long lastResumedTs = 0L;
+    private long lastPausedTs = 0L;
     private long lastDbReconcileMs = 0L;
     private String lastForegroundPkg = "";
+    private String lastForegroundClass = "";
+    private boolean reconcileWideLookback = true;
     private boolean screenInteractive = true;
     private boolean receiverRegistered = false;
     private String lastNotifState = "";
@@ -77,6 +110,7 @@ public class FocusAppLockService extends Service {
                 handler.removeCallbacks(monitorRunnable);
             } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
                 screenInteractive = true;
+                reconcileWideLookback = true;
                 scheduleNextPoll(150L);
             }
         }
@@ -118,9 +152,11 @@ public class FocusAppLockService extends Service {
         foregroundOwner = new WeakReference<>(owner);
         appInForeground = true;
         returningToAppUntilMs = 0L;
+        returningBlockedEventBaselineTs = 0L;
         FocusAppLockService svc = activeServiceRef.get();
         if (svc != null) {
             svc.lastForegroundPkg = svc.getPackageName();
+            svc.lastForegroundClass = "";
             if (svc.overlay != null) {
                 svc.overlay.hideAll();
             }
@@ -145,16 +181,21 @@ public class FocusAppLockService extends Service {
 
     /**
      * Clears stale foreground state synchronously before launching MainActivity from the
-     * lock overlay's "بازگشت به مطالعه" button.
+     * lock overlay's "بازگشت به مطالعه" button. Grace window ONLY suppresses stale events
+     * from before this call; any newer non-PAG RESUMED event cancels it immediately.
      */
     public static void onReturningToApp() {
         returningToAppUntilMs = System.currentTimeMillis() + RETURN_TO_APP_GRACE_MS;
         FocusAppLockService svc = activeServiceRef.get();
         if (svc != null) {
+            returningBlockedEventBaselineTs = svc.lastResumedTs;
             svc.lastForegroundPkg = svc.getPackageName();
+            svc.lastForegroundClass = "";
             if (svc.overlay != null) {
                 svc.overlay.hideAll();
             }
+        } else {
+            returningBlockedEventBaselineTs = 0L;
         }
     }
 
@@ -162,6 +203,7 @@ public class FocusAppLockService extends Service {
         running = false;
         appInForeground = false;
         returningToAppUntilMs = 0L;
+        returningBlockedEventBaselineTs = 0L;
         foregroundOwner = new WeakReference<>(null);
         activeServiceRef = new WeakReference<>(null);
     }
@@ -174,9 +216,12 @@ public class FocusAppLockService extends Service {
         usageStatsManager = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
         powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
         safePackages = FocusAppLockPolicy.resolveDynamicSafePackages(this);
-        lastEventQueryMs = System.currentTimeMillis() - 10_000L;
-        lastProcessedEventTs = 0L;
-        lastProcessedEventType = -1;
+        lastEventQueryMs = 0L;
+        lastResumedTs = 0L;
+        lastPausedTs = 0L;
+        lastForegroundPkg = "";
+        lastForegroundClass = "";
+        reconcileWideLookback = true;
         screenInteractive = powerManager == null || powerManager.isInteractive();
         ensureLockChannel();
         registerScreenReceiver();
@@ -219,6 +264,7 @@ public class FocusAppLockService extends Service {
         startForegroundSafely(buildNotification("قفل برنامه‌ها فعال است", "برنامه‌های غیرمجاز تا پایان جلسه مطالعه قفل هستند."));
 
         running = true;
+        reconcileWideLookback = true;
         if (overlay != null) {
             overlay.updateTheme(session.lockState.themeId);
         }
@@ -241,9 +287,11 @@ public class FocusAppLockService extends Service {
             activeServiceRef.clear();
         }
         lastForegroundPkg = "";
-        lastProcessedEventTs = 0L;
-        lastProcessedEventType = -1;
+        lastForegroundClass = "";
+        lastResumedTs = 0L;
+        lastPausedTs = 0L;
         lastEventQueryMs = 0L;
+        reconcileWideLookback = true;
         handler.removeCallbacks(monitorRunnable);
         unregisterScreenReceiver();
         if (overlay != null) {
@@ -363,18 +411,44 @@ public class FocusAppLockService extends Service {
 
     private void queryLatestForegroundPackage(long nowMs) {
         if (usageStatsManager == null) return;
-        long start = lastEventQueryMs > 0L ? Math.max(nowMs - 30_000L, lastEventQueryMs - 500L) : (nowMs - 10_000L);
+        long start;
+        if (reconcileWideLookback || lastEventQueryMs <= 0L) {
+            start = Math.max(0L, nowMs - BOOTSTRAP_LOOKBACK_MS);
+        } else {
+            start = Math.max(0L, Math.max(nowMs - INCREMENTAL_FALLBACK_WINDOW_MS, lastEventQueryMs - EVENT_OVERLAP_MS));
+        }
         try {
             UsageEvents events = usageStatsManager.queryEvents(start, nowMs);
+            List<UsageEventRecord> batch = null;
             if (events != null) {
                 UsageEvents.Event ev = new UsageEvents.Event();
                 while (events.hasNextEvent()) {
                     events.getNextEvent(ev);
-                    applyUsageEvent(ev.getEventType(), ev.getPackageName(), ev.getTimeStamp());
+                    int type = ev.getEventType();
+                    if (!isResumeEventType(type) && !isPauseEventType(type)) continue;
+                    String pkg = ev.getPackageName();
+                    if (pkg == null || pkg.trim().isEmpty()) continue;
+                    if (batch == null) batch = new ArrayList<>();
+                    batch.add(new UsageEventRecord(
+                            type,
+                            pkg.trim(),
+                            ev.getClassName() != null ? ev.getClassName().trim() : "",
+                            ev.getTimeStamp()
+                    ));
+                }
+            }
+            if (batch != null && !batch.isEmpty()) {
+                if (batch.size() > 1) {
+                    batch.sort(EVENT_ORDER);
+                }
+                for (UsageEventRecord rec : batch) {
+                    applyUsageEvent(rec.type, rec.pkg, rec.className, rec.ts);
                 }
             }
             lastEventQueryMs = nowMs;
+            reconcileWideLookback = false;
         } catch (Exception ignored) {
+            reconcileWideLookback = true;
         }
     }
 
@@ -385,55 +459,73 @@ public class FocusAppLockService extends Service {
         return type == UsageEvents.Event.MOVE_TO_FOREGROUND;
     }
 
-    static boolean isPauseOrStopEventType(int type) {
+    static boolean isPauseEventType(int type) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (type == UsageEvents.Event.ACTIVITY_PAUSED
-                    || type == UsageEvents.Event.ACTIVITY_STOPPED) {
-                return true;
-            }
+            if (type == UsageEvents.Event.ACTIVITY_PAUSED) return true;
         }
         return type == UsageEvents.Event.MOVE_TO_BACKGROUND;
     }
 
-    /**
-     * Reconciles a single usage event with strict chronological ordering so delayed,
-     * duplicate, or out-of-order events can never overwrite newer foreground state.
-     * Clears lastForegroundPkg when the currently tracked app pauses/stops so stale
-     * blocked packages cannot persist into PAG Smart Sheet or Home.
-     */
     void applyUsageEvent(int type, String pkg, long eventTs) {
+        applyUsageEvent(type, pkg, "", eventTs);
+    }
+
+    /**
+     * Reconciles a single UsageEvent with separate resume/pause timestamps and activity
+     * class matching so:
+     *  - ACTIVITY_STOPPED from a previous Activity NEVER clears a newly resumed Activity.
+     *  - Delayed/out-of-order PAUSE events from an older Activity NEVER dismiss a lock.
+     *  - Duplicate events across overlap windows never flicker or bypass enforcement.
+     *  - Re-entering a blocked app (Back, Home, Recents) immediately cancels the
+     *    return-to-app grace window and re-triggers enforcement.
+     */
+    void applyUsageEvent(int type, String pkg, String className, long eventTs) {
         if (pkg == null) return;
         String cleanPkg = pkg.trim();
         if (cleanPkg.isEmpty() || eventTs <= 0L) return;
+        String cleanClass = className != null ? className.trim() : "";
 
         boolean isResume = isResumeEventType(type);
-        boolean isPause = isPauseOrStopEventType(type);
+        boolean isPause = isPauseEventType(type);
+        // Explicitly ignore ACTIVITY_STOPPED and other non-resume/non-pause events.
         if (!isResume && !isPause) return;
 
-        // Reject out-of-order older events strictly.
-        if (eventTs < lastProcessedEventTs) return;
-
-        // Deduplicate identical millisecond repeats.
-        if (eventTs == lastProcessedEventTs) {
-            if (isResume && isResumeEventType(lastProcessedEventType) && cleanPkg.equals(lastForegroundPkg)) {
-                return;
-            }
-            if (isPause && !cleanPkg.equals(lastForegroundPkg)) {
-                return;
-            }
-        }
-
         if (isResume) {
-            lastForegroundPkg = cleanPkg;
-            lastProcessedEventTs = eventTs;
-            lastProcessedEventType = type;
-        } else {
-            // Only clear if the paused/stopped app is the one we believed was in foreground.
-            if (cleanPkg.equals(lastForegroundPkg)) {
-                lastForegroundPkg = "";
+            if (eventTs < lastResumedTs) return;
+            if (eventTs == lastResumedTs
+                    && cleanPkg.equals(lastForegroundPkg)
+                    && (cleanClass.isEmpty() || cleanClass.equals(lastForegroundClass))) {
+                return;
             }
-            lastProcessedEventTs = eventTs;
-            lastProcessedEventType = type;
+            lastForegroundPkg = cleanPkg;
+            lastForegroundClass = cleanClass;
+            lastResumedTs = eventTs;
+
+            // If user bounced back into a non-PAG app after pressing "بازگشت به مطالعه",
+            // cancel the short grace window immediately so no bypass window remains.
+            if (!appInForeground
+                    && !cleanPkg.equals(getPackageName())
+                    && isReturningToApp()
+                    && eventTs > returningBlockedEventBaselineTs) {
+                returningToAppUntilMs = 0L;
+                returningBlockedEventBaselineTs = 0L;
+            }
+        } else {
+            // Stale pause from before the active resume must never clear foreground state.
+            if (eventTs < lastResumedTs) return;
+            if (eventTs == lastPausedTs && !cleanPkg.equals(lastForegroundPkg)) return;
+
+            boolean pkgMatches = cleanPkg.equals(lastForegroundPkg);
+            boolean classMatches = cleanClass.isEmpty()
+                    || lastForegroundClass.isEmpty()
+                    || cleanClass.equals(lastForegroundClass);
+            if (pkgMatches && classMatches) {
+                lastForegroundPkg = "";
+                lastForegroundClass = "";
+            }
+            if (eventTs > lastPausedTs) {
+                lastPausedTs = eventTs;
+            }
         }
     }
 
@@ -443,12 +535,20 @@ public class FocusAppLockService extends Service {
 
     void setLastForegroundPackageForTesting(String pkg, long ts) {
         this.lastForegroundPkg = pkg != null ? pkg : "";
-        this.lastProcessedEventTs = ts;
-        this.lastProcessedEventType = UsageEvents.Event.MOVE_TO_FOREGROUND;
+        this.lastForegroundClass = "";
+        this.lastResumedTs = ts;
     }
 
     long getLastProcessedEventTsForTesting() {
-        return lastProcessedEventTs;
+        return Math.max(lastResumedTs, lastPausedTs);
+    }
+
+    boolean isWideLookbackNeededForTesting() {
+        return reconcileWideLookback;
+    }
+
+    void triggerScreenReceiverForTesting(String action) {
+        screenReceiver.onReceive(this, new Intent(action));
     }
 
     private void updateNotificationForEmergencyIfNeeded(FocusAppLockStore.EmergencySnapshot em) {
@@ -559,9 +659,11 @@ public class FocusAppLockService extends Service {
     private void stopAndCleanup() {
         running = false;
         lastForegroundPkg = "";
-        lastProcessedEventTs = 0L;
-        lastProcessedEventType = -1;
+        lastForegroundClass = "";
+        lastResumedTs = 0L;
+        lastPausedTs = 0L;
         lastEventQueryMs = 0L;
+        reconcileWideLookback = true;
         handler.removeCallbacks(monitorRunnable);
         if (overlay != null) {
             overlay.hideAll();

@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -103,7 +104,9 @@ public final class FocusAppLockOverlay {
         if (themeId == null || themeId.trim().isEmpty()) return;
         this.currentThemeId = themeId.trim();
         mainHandler.post(() -> {
-            if (overlayView != null && !currentBlockedPkg.isEmpty()) {
+            if (overlayView != null
+                    && !currentBlockedPkg.isEmpty()
+                    && !FocusAppLockService.shouldSuppressOverlay()) {
                 renderLockOverlay(currentBlockedPkg, currentSessionId, currentThemeId, currentPomEndAt, currentMode);
             }
         });
@@ -145,7 +148,10 @@ public final class FocusAppLockOverlay {
                 mode = ScreenMode.LOCKED;
             }
 
-            if (overlayView != null
+            boolean viewHealthy = overlayView != null
+                    && overlayView.getVisibility() == View.VISIBLE
+                    && overlayView.isAttachedToWindow();
+            if (viewHealthy
                     && cleanPkg.equals(currentBlockedPkg)
                     && cleanSid.equals(currentSessionId)
                     && cleanTheme.equals(currentThemeId)
@@ -271,20 +277,35 @@ public final class FocusAppLockOverlay {
             String targetPkg, String sessionId, String themeId, long pomEndAt, ScreenMode mode
     ) {
         if (windowManager == null) return;
+        hideLockOverlayInternal();
+
         currentBlockedPkg = targetPkg;
         currentSessionId = sessionId;
         currentThemeId = themeId;
         currentPomEndAt = pomEndAt;
         currentMode = mode;
 
-        hideLockOverlayInternal();
-
         WidgetThemePalette.ResolvedPalette p = resolveOverlayPalette(themeId);
         FocusAppLockStore.EmergencySnapshot em = FocusAppLockStore.getEmergencySnapshot(appContext, sessionId);
         String targetAppLabel = InstalledAppsLoader.getAppLabel(appContext, targetPkg);
         Drawable targetIcon = InstalledAppsLoader.getAppIconDrawable(appContext, targetPkg);
 
-        FrameLayout root = new FrameLayout(appContext);
+        FrameLayout root = new FrameLayout(appContext) {
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent event) {
+                if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                    if (event.getAction() == KeyEvent.ACTION_UP) {
+                        // Dismiss visual overlay ONLY and return safely to PAG; never alter lock state.
+                        if (currentMode == ScreenMode.EMERGENCY_COUNTDOWN) {
+                            FocusAppLockStore.cancelEmergencyCountdown(appContext, currentSessionId);
+                        }
+                        returnToApp();
+                    }
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+            }
+        };
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -618,6 +639,8 @@ public final class FocusAppLockOverlay {
         overlayView = null;
         liveTimerView = null;
         emergencyCountdownView = null;
+        currentBlockedPkg = "";
+        currentMode = ScreenMode.LOCKED;
     }
 
     private void hideBadgeInternal() {

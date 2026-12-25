@@ -701,4 +701,238 @@ public class FocusAppLockSystemTest {
         assertEquals(0L, service.getLastProcessedEventTsForTesting());
         assertFalse(FocusAppLockService.isRunning());
     }
+
+    @Test
+    public void exactBugRepro_reenteringLockedAppAfterBackOrRecentsAlwaysReEnforcesLock() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_reentry", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_reentry", "midnight", 0L);
+
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        FocusAppLockOverlay overlay = new FocusAppLockOverlay(context);
+        String blockedPkg = "com.social.distraction";
+        String launcherPkg = "com.android.launcher3";
+        String selfPkg = context.getPackageName();
+        Set<String> safe = Collections.singleton(launcherPkg);
+        Set<String> whitelist = Collections.emptySet();
+
+        // 1. User enters blocked app -> warning appears
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "MainActivity", 10_000L);
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+        assertEquals(FocusAppLockPolicy.Decision.BLOCK,
+                FocusAppLockPolicy.evaluate(true, "s_reentry", service.getLastForegroundPackageForTesting(), selfPkg, whitelist, safe, null));
+        overlay.showLockScreen(blockedPkg, "s_reentry", "midnight", 0L, false);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(overlay.isLockOverlayShowing());
+
+        // 2. User presses Back / leaves without killing app (returns to launcher) -> visual warning hides ONLY
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, blockedPkg, "MainActivity", 11_000L);
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, launcherPkg, "Launcher", 11_020L);
+        assertEquals(FocusAppLockPolicy.Decision.ALLOW,
+                FocusAppLockPolicy.evaluate(true, "s_reentry", service.getLastForegroundPackageForTesting(), selfPkg, whitelist, safe, null));
+        overlay.hideLockOverlay();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertFalse(overlay.isLockOverlayShowing());
+        assertEquals("", overlay.getCurrentBlockedPackage());
+        // Authorization state MUST remain active!
+        assertTrue(FocusAppLockStore.getLockState(context).enabled);
+
+        // 3. Delayed ACTIVITY_STOPPED from previous task arrives -> must NOT affect state
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED, blockedPkg, "MainActivity", 11_500L);
+
+        // 4. User re-enters SAME blocked app from Recents / Launcher (warm task) -> warning MUST appear again!
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "MainActivity", 12_000L);
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+        assertEquals(FocusAppLockPolicy.Decision.BLOCK,
+                FocusAppLockPolicy.evaluate(true, "s_reentry", service.getLastForegroundPackageForTesting(), selfPkg, whitelist, safe, null));
+        overlay.showLockScreen(blockedPkg, "s_reentry", "midnight", 0L, false);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(overlay.isLockOverlayShowing());
+        assertEquals(blockedPkg, overlay.getCurrentBlockedPackage());
+
+        // 5. Repeat enter/leave 5 more times via Back, Launcher, and Recents -> NEVER bypassed
+        long ts = 13_000L;
+        for (int i = 0; i < 5; i++) {
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, blockedPkg, "MainActivity", ts);
+            overlay.hideLockOverlay();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse(overlay.isLockOverlayShowing());
+
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, launcherPkg, "Launcher", ts + 20L);
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED, blockedPkg, "MainActivity", ts + 100L);
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "MainActivity", ts + 500L);
+
+            assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+            assertEquals(FocusAppLockPolicy.Decision.BLOCK,
+                    FocusAppLockPolicy.evaluate(true, "s_reentry", blockedPkg, selfPkg, whitelist, safe, null));
+            overlay.showLockScreen(blockedPkg, "s_reentry", "midnight", 0L, false);
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue("Overlay must re-appear on re-entry iteration " + i, overlay.isLockOverlayShowing());
+            ts += 2_000L;
+        }
+
+        overlay.hideAll();
+        service.onDestroy();
+    }
+
+    @Test
+    public void fastBounceBackAfterDismissingOverlayCancelsGraceWindowImmediately() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_bounce", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_bounce", "midnight", 0L);
+
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        String blockedPkg = "com.social.distraction";
+
+        // Enter blocked app
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "Main", 1_000L);
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+
+        // Tap "بازگشت به مطالعه" (dismiss warning visually, sets short grace window)
+        FocusAppLockService.onReturningToApp();
+        assertTrue(FocusAppLockService.isReturningToApp());
+        assertEquals(context.getPackageName(), service.getLastForegroundPackageForTesting());
+
+        // Stale event from T=1000 must NOT cancel grace window
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "Main", 1_000L);
+        assertTrue(FocusAppLockService.isReturningToApp());
+
+        // Brand-new re-entry into blocked app at T=1400 (within 2.5s!) MUST cancel grace window immediately
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "Main", 1_400L);
+        assertFalse(FocusAppLockService.isReturningToApp());
+        assertFalse(FocusAppLockService.shouldSuppressOverlay());
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void activityStoppedAndOldActivityPauseNeverClearNewActivityInSameBlockedApp() {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        String blockedPkg = "com.social.distraction";
+
+        // Open FeedActivity
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "FeedActivity", 1_000L);
+        // Transition to SearchActivity inside the same blocked package
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, blockedPkg, "FeedActivity", 1_500L);
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "SearchActivity", 1_510L);
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+
+        // Old FeedActivity emits ACTIVITY_STOPPED and delayed ACTIVITY_PAUSED AFTER SearchActivity resumed
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED, blockedPkg, "FeedActivity", 2_000L);
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, blockedPkg, "FeedActivity", 2_050L);
+
+        // SearchActivity MUST remain tracked as blocked!
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+
+        // Only pausing SearchActivity itself clears foreground state
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, blockedPkg, "SearchActivity", 2_500L);
+        assertEquals("", service.getLastForegroundPackageForTesting());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void delayedPauseWithLaterTsDoesNotDropNewerResumeEvent() {
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        String blockedPkg = "com.social.distraction";
+        String launcherPkg = "com.android.launcher3";
+
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, launcherPkg, "Launcher", 1_000L);
+        // Delayed PAUSE from launcher arrives with T=1500 before RESUME of blocked app at T=1490
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, launcherPkg, "Launcher", 1_500L);
+        assertEquals("", service.getLastForegroundPackageForTesting());
+
+        // Blocked app RESUME at T=1490 is strictly newer than lastResumedTs (1000) -> MUST be accepted!
+        service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, blockedPkg, "Main", 1_490L);
+        assertEquals(blockedPkg, service.getLastForegroundPackageForTesting());
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void screenOffAndOnTriggersWideLookbackAndPreservesLockState() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_screen", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_screen", "midnight", 0L);
+
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        service.onStartCommand(new Intent(context, FocusAppLockService.class).setAction(FocusAppLockService.ACTION_START), 0, 1);
+        assertFalse(service.isWideLookbackNeededForTesting());
+
+        service.triggerScreenReceiverForTesting(Intent.ACTION_SCREEN_OFF);
+        assertTrue(FocusAppLockStore.getLockState(context).enabled);
+
+        service.triggerScreenReceiverForTesting(Intent.ACTION_SCREEN_ON);
+        assertTrue(service.isWideLookbackNeededForTesting());
+        assertTrue(FocusAppLockStore.getLockState(context).enabled);
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void switchingActivitiesDoesNotResetEmergencyFiveMinuteTimer() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_em_switch", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_em_switch", "midnight", 0L);
+
+        String targetApp = "com.social.target";
+        assertTrue(FocusAppLockStore.requestEmergencyUnlock(context, "s_em_switch", targetApp).ok);
+        advanceBoth(30_000L); // unlock active for 5 minutes
+
+        FocusAppLockStore.EmergencySnapshot initial = FocusAppLockStore.getEmergencySnapshot(context, "s_em_switch");
+        assertEquals(FocusAppLockPolicy.EMERGENCY_ACTIVE, initial.state);
+        assertEquals(300_000L, initial.remainingMs);
+
+        // User advances 2m while switching between activities, launcher, and Recents repeatedly
+        FocusAppLockService service = Robolectric.buildService(FocusAppLockService.class).create().get();
+        for (int i = 0; i < 4; i++) {
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND, targetApp, "Act" + i, 10_000L + i * 100L);
+            service.applyUsageEvent(android.app.usage.UsageEvents.Event.MOVE_TO_BACKGROUND, targetApp, "Act" + i, 10_050L + i * 100L);
+            advanceBoth(30_000L);
+        }
+
+        FocusAppLockStore.EmergencySnapshot afterSwitches = FocusAppLockStore.getEmergencySnapshot(context, "s_em_switch");
+        assertEquals(FocusAppLockPolicy.EMERGENCY_ACTIVE, afterSwitches.state);
+        assertEquals(180_000L, afterSwitches.remainingMs);
+
+        // Remaining 3 minutes pass -> permanently relocked for session
+        advanceBoth(180_000L);
+        FocusAppLockStore.EmergencySnapshot expired = FocusAppLockStore.getEmergencySnapshot(context, "s_em_switch");
+        assertEquals(FocusAppLockPolicy.EMERGENCY_EXPIRED, expired.state);
+        assertEquals(FocusAppLockPolicy.Decision.BLOCK_EMERGENCY_EXPIRED,
+                FocusAppLockPolicy.evaluate(true, "s_em_switch", targetApp, context.getPackageName(),
+                        Collections.emptySet(), Collections.emptySet(), expired));
+
+        service.onDestroy();
+    }
+
+    @Test
+    public void serviceRestartRestoresActiveLockSessionAndRevocationStopsWithoutBreakingDb() throws Exception {
+        setPermissions(true, true);
+        writeDbWithFocus("work", "s_restart_srv", false, false, 0L);
+        FocusAppLockManager.activate(context, "s_restart_srv", "ocean", 0L);
+
+        // First service instance stops/dies
+        FocusAppLockService first = Robolectric.buildService(FocusAppLockService.class).create().get();
+        first.onDestroy();
+        assertTrue(FocusAppLockStore.getLockState(context).enabled);
+
+        // Restarted service with null sticky intent restores monitoring cleanly
+        FocusAppLockService second = Robolectric.buildService(FocusAppLockService.class).create().get();
+        second.onStartCommand(null, 0, 1);
+        assertTrue(FocusAppLockService.isRunning());
+        assertTrue(FocusAppLockStore.getLockState(context).enabled);
+
+        // Revoke overlay permission -> service stops gracefully, DB focus session remains intact!
+        setPermissions(true, false);
+        second.onStartCommand(new Intent(context, FocusAppLockService.class).setAction(FocusAppLockService.ACTION_START), 0, 2);
+        assertFalse(FocusAppLockService.isRunning());
+        assertFalse(FocusAppLockStore.getLockState(context).enabled);
+        JSONObject dbAfter = new JSONObject(db.getKv("sts_v5_db"));
+        assertEquals("work", dbAfter.getJSONObject("focus").getString("phase"));
+        assertEquals("s_restart_srv", dbAfter.getJSONObject("focus").getString("sessionId"));
+
+        second.onDestroy();
+    }
 }
